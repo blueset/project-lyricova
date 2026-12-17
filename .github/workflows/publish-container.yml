@@ -32,7 +32,7 @@ on:
 concurrency:
   # Never let two publishes race for the same mutable `:nightly` tag. This one
   # does not cancel in progress: a half-pushed image is worse than a slow queue.
-  group: publish-container-${{ github.event.pull_request.number || 'release' }}
+  group: ${{ github.event_name == 'pull_request' && format('validate-container-pr-{0}', github.event.pull_request.number) || 'publish-container' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
