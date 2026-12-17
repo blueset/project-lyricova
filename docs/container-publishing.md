@@ -5,6 +5,13 @@ push to `master` (and on manual dispatch), smoke-tests it, then pushes it to
 `ghcr.io/<owner>/<repo>:nightly` plus an immutable `sha-<short>` tag. GHCR
 storage and bandwidth are free for public packages.
 
+On pull requests that change the Docker build inputs listed in the workflow
+(including npm and Cargo dependency files), a separate **read-only** job
+builds `runtime` and runs the same smoke tests. It loads the candidate only
+on the runner: no registry login, image push, cache writes, or release
+secrets. Use the PR check for pre-merge validation, not manual dispatch,
+which publishes an image.
+
 ## Required Remote Cache setup
 
 The publish workflow requires a Vercel Turborepo Remote Cache connection:
