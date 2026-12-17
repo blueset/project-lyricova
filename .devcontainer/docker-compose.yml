@@ -37,7 +37,7 @@ services:
     # Overrides default command so things don't shut down after the process ends.
     command: sleep infinity
   mysql:
-    image: mysql:9.7
+    image: mysql:9.7.4.1@sha256:2649e23cc0ddb47550b1d4159662390e43a2326a190ae40365479ef94bded9c0
     environment:
       MYSQL_ROOT_PASSWORD: root
       MYSQL_DATABASE: lyricova

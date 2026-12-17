@@ -35,7 +35,7 @@ x-lyricova-common: &lyricova-common
 services:
   # MySQL 8.0+ is required by the schema.
   mysql:
-    image: mysql:9.7
+    image: mysql:9.7.4.1@sha256:2649e23cc0ddb47550b1d4159662390e43a2326a190ae40365479ef94bded9c0
     # The Drizzle migrations do not specify a per-table CHARSET/COLLATE, so every
     # table inherits the *database* default. Pinned to utf8mb4_0900_ai_ci — the
     # MySQL 8.0+ default (UCA 9.0.0)
