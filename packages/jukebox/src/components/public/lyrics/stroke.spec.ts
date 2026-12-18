@@ -1,28 +1,28 @@
-import { describe, expect, it, vi } from "vitest";
-import type { Scene } from "react-scenejs";
-import { synchronizeStrokeScene } from "./stroke";
+import { describe, expect, it } from "vitest";
+import { createStrokeScene, synchronizeStrokeScene } from "./stroke";
 
-function sceneStub() {
-  const item = {
-    setPlaySpeed: vi.fn(),
-  };
-  const scene = {
-    getItem: () => item,
-    pause: vi.fn(),
-    play: vi.fn(),
-    setTime: vi.fn(),
-  } as unknown as Scene;
-  return { item, scene };
+function strokeLine() {
+  const svg = "http://www.w3.org/2000/svg";
+  const text = document.createElementNS(svg, "text");
+  const [first, second] = ["A", "B"].map((letter) => {
+    const span = document.createElementNS(svg, "tspan");
+    span.classList.add("char");
+    span.textContent = letter;
+    text.append(span);
+    return span;
+  });
+  return { scene: createStrokeScene(text), first, second };
 }
 
 describe("synchronizeStrokeScene", () => {
-  it("keeps SceneJS paused and seeks from the media clock", () => {
-    const { item, scene } = sceneStub();
+  it("seeks the staggered characters of just this line from the media clock", () => {
+    const { scene, first, second } = strokeLine();
+    const other = strokeLine();
 
     synchronizeStrokeScene(
       scene,
       {
-        currentTime: 12,
+        currentTime: 10.3,
         duration: 20,
         playbackRate: 1.5,
         state: "playing",
@@ -31,14 +31,17 @@ describe("synchronizeStrokeScene", () => {
       false,
     );
 
-    expect(scene.pause).toHaveBeenCalledOnce();
-    expect(scene.setTime).toHaveBeenCalledWith(2);
-    expect(scene.play).not.toHaveBeenCalled();
-    expect(item.setPlaySpeed).toHaveBeenCalledWith(1.5);
+    expect(scene.isPaused()).toBe(true);
+    expect(scene.getPlaySpeed()).toBe(1.5);
+    expect(scene.getTime()).toBeCloseTo(0.3);
+    expect(first.style.fillOpacity).toBe("1");
+    expect(Number(second.style.fillOpacity)).toBeGreaterThan(0);
+    expect(Number(second.style.fillOpacity)).toBeLessThan(1);
+    expect(other.first.style.fillOpacity).toBe("");
   });
 
-  it("seeks a completed scene to the end without starting playback", () => {
-    const { scene } = sceneStub();
+  it("reveals the last character on completion without starting playback", () => {
+    const { scene, second } = strokeLine();
 
     synchronizeStrokeScene(
       scene,
@@ -52,8 +55,8 @@ describe("synchronizeStrokeScene", () => {
       true,
     );
 
-    expect(scene.pause).toHaveBeenCalledOnce();
-    expect(scene.setTime).toHaveBeenCalledWith("100%");
-    expect(scene.play).not.toHaveBeenCalled();
+    expect(scene.isPaused()).toBe(true);
+    expect(scene.getTime()).toBe(scene.getDuration());
+    expect(second.style.fillOpacity).toBe("1");
   });
 });

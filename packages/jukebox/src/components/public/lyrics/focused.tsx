@@ -201,7 +201,6 @@ const GlowLineElementGenerator = (full: boolean) =>
             )}
             style={{
               fontVariationSettings: "'wght' 150, 'palt' 1",
-              // @ts-expect-error - TS doesn't recognize auto-phrase yet
               wordBreak: "auto-phrase",
             }}
             transition={TRANSITION}

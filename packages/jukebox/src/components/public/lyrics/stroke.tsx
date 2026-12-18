@@ -4,11 +4,10 @@ import type {
 } from "@lyricova/components/gql/schema";
 import { useAppContext } from "../AppContext";
 import { usePlainPlayerLyricsState } from "../../../hooks/usePlainPlayerLyricsState";
-import Balancer from "react-wrap-balancer";
-import type React from "react";
-import { useCallback, useRef, useEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
+import { useMediaQuery } from "../../../hooks/useMediaQuery";
 import { useResizeObserver } from "../../../hooks/useResizeObserver";
-import { Scene } from "react-scenejs";
+import Scene, { SceneItem } from "scenejs";
 import { cn } from "@lyricova/components/utils";
 import {
   readPlaybackSnapshot,
@@ -18,31 +17,40 @@ import type { PlaybackSnapshot } from "../../../hooks/types";
 
 const ANIMATION_THRESHOLD = 0.25;
 
-const keyframes: { [key: string]: ((idx: number) => unknown) | unknown } = {
-  ".char": (i: number) => ({
-    0: {
-      "stroke-dashoffset": 700,
-      "fill-opacity": 0,
-    },
-    0.125: {
-      "stroke-dashoffset": 350,
-      "fill-opacity": 0,
-    },
-    0.25: {
-      "stroke-dashoffset": 0,
-      "fill-opacity": 0.5,
-      "stroke-opacity": 1,
-    },
-    0.275: {
-      "stroke-dashoffset": 0,
-      "fill-opacity": 1,
-      "stroke-opacity": 0,
-    },
-    options: {
-      delay: 0.1 * i,
-    },
-  }),
+const characterKeyframes = {
+  0: {
+    "stroke-dashoffset": 700,
+    "fill-opacity": 0,
+  },
+  0.125: {
+    "stroke-dashoffset": 350,
+    "fill-opacity": 0,
+  },
+  0.25: {
+    "stroke-dashoffset": 0,
+    "fill-opacity": 0.5,
+    "stroke-opacity": 1,
+  },
+  0.275: {
+    "stroke-dashoffset": 0,
+    "fill-opacity": 1,
+    "stroke-opacity": 0,
+  },
 };
+
+export function createStrokeScene(text: SVGTextElement) {
+  const scene = new Scene();
+  text.querySelectorAll<SVGTSpanElement>(".char").forEach((element, index) => {
+    scene.setItem(
+      index,
+      new SceneItem(characterKeyframes, {
+        elements: [element],
+        delay: 0.1 * index,
+      }),
+    );
+  });
+  return scene;
+}
 
 /**
  * Measure line wraps in a text node.
@@ -153,7 +161,7 @@ interface LyricsLineElementProps {
   line: LyricsKitLyricsLine | null;
   duration: number;
   width: number;
-  onProgressorReady?: (scene: Scene | null) => void;
+  onProgressorReady: (scene: Scene | null) => void;
 }
 
 /**
@@ -172,17 +180,10 @@ function LyricsLineElement({
   const textRef = useRef<SVGTextElement>(null);
   const sizerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<SVGSVGElement>(null);
-  const [progressorScene, setProgressorScene] = useState<Scene | null>(null);
-  const animate = duration >= ANIMATION_THRESHOLD;
-  const setProgressor = useCallback(
-    (scene: Scene | null) => {
-      setProgressorScene(scene);
-      onProgressorReady?.(scene);
-    },
-    [onProgressorReady],
-  );
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const animate = !reducedMotion && duration >= ANIMATION_THRESHOLD;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (textRef.current && sizerRef.current) {
       if (!line) return;
       const sizerSpan = sizerRef.current.querySelector("span");
@@ -194,8 +195,8 @@ function LyricsLineElement({
         : [];
       const ownerWindow = textRef.current.ownerDocument.defaultView;
       if (!ownerWindow) return;
-      const lineHeight =
-        parseFloat(ownerWindow.getComputedStyle(textRef.current).fontSize) * 1.2;
+      const fontSize = ownerWindow.getComputedStyle(textRef.current).fontSize;
+      const lineHeight = parseFloat(fontSize) * 1.2;
 
       // Generate segmented lyrics line
       const segmentedLines = lines
@@ -223,9 +224,15 @@ function LyricsLineElement({
         );
       }
 
-      progressorScene?.getItem().load(animate ? keyframes : {});
+      if (!animate) return;
+      const scene = createStrokeScene(textRef.current);
+      onProgressorReady(scene);
+      return () => {
+        onProgressorReady(null);
+        scene.clear();
+      };
     }
-  }, [animate, line, progressorScene, width]);
+  }, [animate, line, onProgressorReady, width]);
 
   return (
     <div>
@@ -236,43 +243,32 @@ function LyricsLineElement({
         >
           <span className="inline-block" />
         </div>
-        {/* @ts-expect-error Scene is an JSX element. */}
-        <Scene
-          keyframes={animate ? keyframes : undefined}
-          ref={animate ? setProgressor : undefined}
-          autoplay={false}
+        <svg
+          width={width}
+          height="300"
+          style={{ maxWidth: "100%" }}
+          ref={canvasRef}
         >
-          <svg
-            width={width}
-            height="300"
-            style={{ maxWidth: "100%" }}
-            ref={canvasRef}
-          >
-            <text
-              x="0"
-              y="1em"
-              id="svgText"
-              lang="ja"
-              className="font-semibold leading-[1.2] text-[4em] fill-white/80 stroke-white/80 stroke-1"
-              style={{
-                // strokeDasharray and strokeDashoffset are likely initial animation values, keep inline
-                strokeDasharray: 600,
-                strokeDashoffset: 600,
-              }}
-              ref={textRef}
-            ></text>
-          </svg>
-        </Scene>
+          <text
+            x="0"
+            y="1em"
+            id="svgText"
+            lang="ja"
+            className="font-semibold leading-[1.2] text-[4em] fill-white/80 stroke-white/80 stroke-1"
+            style={{ strokeDasharray: 600, strokeDashoffset: 600 }}
+            ref={textRef}
+          />
+        </svg>
       </div>
       {line?.attachments?.translation && (
         <div
           lang="zh"
           className={cn(
-            "block text-4xl leading-tight font-semibold text-white/60",
+            "block text-4xl leading-tight font-semibold text-balance text-white/60",
             translationClassName,
           )}
         >
-          <Balancer>{line.attachments.translation}</Balancer>
+          {line.attachments.translation}
         </div>
       )}
     </div>
@@ -295,7 +291,7 @@ export function synchronizeStrokeScene(
     return;
   }
 
-  scene.getItem().setPlaySpeed(snapshot.playbackRate);
+  scene.setPlaySpeed(snapshot.playbackRate);
   scene.setTime(snapshot.currentTime - startTime);
 }
 
@@ -305,57 +301,52 @@ export function synchronizeStrokeScene(
 export function StrokeLyrics({ lyrics }: Props) {
   const { playerRef } = useAppContext();
   const { ref: measureRef, width } = useResizeObserver<HTMLDivElement>();
-  const [progressorScene, setProgressorScene] = useState<Scene | null>(null);
-
-  const { currentFrame, currentFrameId, endTime, playerState } =
-    usePlainPlayerLyricsState(lyrics, playerRef);
-
-  useMediaClock(playerRef, (snapshot) => {
-    if (!progressorScene) return;
-    synchronizeStrokeScene(
-      progressorScene,
-      snapshot,
-      currentFrame?.start ?? 0,
-      currentFrameId >= lyrics.lines.length,
-    );
-  });
-
-  useEffect(() => {
-    const player = playerRef.current;
-    if (!progressorScene || !player) return;
-    synchronizeStrokeScene(
-      progressorScene,
-      readPlaybackSnapshot(player),
-      currentFrame?.start ?? 0,
-      currentFrameId >= lyrics.lines.length,
-    );
-  }, [
-    currentFrame,
-    currentFrameId,
-    lyrics.lines.length,
+  const sceneRef = useRef<Scene | null>(null);
+  const { currentFrame, currentFrameId, endTime } = usePlainPlayerLyricsState(
+    lyrics,
     playerRef,
-    playerState,
-    progressorScene,
-  ]);
+  );
+  const startTime = currentFrame?.start ?? 0;
+  const isComplete = currentFrameId >= lyrics.lines.length;
 
-  let lineElement: (width: number) => React.ReactNode | null = () => null;
-  if (currentFrame !== null) {
-    const start = currentFrame.start;
-    const end = endTime;
-    lineElement = (width) => (
-      <LyricsLineElement
-        // translationClassName={"coverMask"}
-        line={currentFrame.data}
-        duration={end - start}
-        width={width}
-        onProgressorReady={setProgressorScene}
-      />
-    );
-  }
+  const synchronize = useCallback(
+    (snapshot: PlaybackSnapshot) => {
+      if (sceneRef.current) {
+        synchronizeStrokeScene(
+          sceneRef.current,
+          snapshot,
+          startTime,
+          isComplete,
+        );
+      }
+    },
+    [startTime, isComplete],
+  );
+  useMediaClock(playerRef, synchronize);
+
+  const setScene = useCallback(
+    (scene: Scene | null) => {
+      sceneRef.current = scene;
+      // A resize can rebuild the SVG while the media clock is paused.
+      if (scene && playerRef.current) {
+        synchronize(readPlaybackSnapshot(playerRef.current));
+      }
+    },
+    [playerRef, synchronize],
+  );
 
   return (
     <div className="p-8 w-full h-full flex flex-col justify-center">
-      <div ref={measureRef}>{lineElement(width)}</div>
+      <div ref={measureRef}>
+        {currentFrame && (
+          <LyricsLineElement
+            line={currentFrame.data}
+            duration={endTime - startTime}
+            width={width}
+            onProgressorReady={setScene}
+          />
+        )}
+      </div>
     </div>
   );
 }
