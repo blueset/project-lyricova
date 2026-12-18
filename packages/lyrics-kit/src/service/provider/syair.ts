@@ -2,7 +2,7 @@ import { LyricsProvider } from "./index.js";
 import type { LyricsSearchRequest } from "../lyricsSearchRequest.js";
 import { Lyrics } from "../../core/lyrics.js";
 import axios from "axios";
-import cheerio from "cheerio";
+import { load } from "cheerio";
 
 import { LyricsProviderSourceId } from "../lyricsProviderSourceId.js";
 import type { SyairResponseSearchResult } from "../types/syair/searchResult.js";
@@ -36,7 +36,7 @@ export class SyairProvider extends LyricsProvider<SyairResponseSearchResult> {
         return [];
       }
       const data: string = response.data;
-      const $ = cheerio.load(data);
+      const $ = load(data);
       return $(".li > a.title")
         .map((_, x): SyairResponseSearchResult => {
           return { url: $(x).attr("href") ?? "", name: $(x).text() };
@@ -63,7 +63,7 @@ export class SyairProvider extends LyricsProvider<SyairResponseSearchResult> {
       if (!content) {
         throw new Error("lyric is empty");
       }
-      const $ = cheerio.load(content);
+      const $ = load(content);
       let lyricsText = $("#entry").text();
 
       lyricsText = lyricsText.replace(/\r\n/g, "\n");

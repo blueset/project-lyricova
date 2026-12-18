@@ -71,7 +71,7 @@
     "ai": "^6.0.219",
     "better-auth": "^1.7.30",
     "budoux": "^0.9.3",
-    "cheerio": "^1.0.0-rc.3",
+    "cheerio": "^1.2.0",
     "compression": "^1.8.2",
     "cors": "^2.8.5",
     "dotenv": "^17.4.2",

@@ -1,5 +1,5 @@
 import { getJson, getText, HttpError } from "../../../utils/httpFetch.js";
-import cheerio from "cheerio";
+import { load } from "cheerio";
 import { eq } from "drizzle-orm";
 import { db } from "../../../drizzle/client.js";
 import { Songs } from "../../../drizzle/schema.js";
@@ -202,7 +202,7 @@ builder.queryField("hmikuLyricsSearch", (t) =>
         throw new GraphQLError(`${response.status}: ${response.data}`);
       }
       const urlRegex = /(?<=pageid=)\d+/;
-      const $ = cheerio.load(response.data);
+      const $ = load(response.data);
       const nodes = $("#wikibody ul li");
       const data = nodes
         .filter((_idx, elm) => {
@@ -245,7 +245,7 @@ builder.queryField("hmikuLyrics", (t) =>
       if (response.status !== 200) {
         throw new GraphQLError(`${response.status}: ${response.data}`);
       }
-      const $ = cheerio.load(response.data);
+      const $ = load(response.data);
       const titleNode = $("h2");
       if (!titleNode) {
         return null;

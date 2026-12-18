@@ -21,7 +21,7 @@ import {
   WordTimeTagLabel,
 } from "../../core/lyricsLineAttachment.js";
 import { URLSearchParams } from "url";
-import cheerio from "cheerio";
+import { load } from "cheerio";
 import { decodeQrc } from "./helpers/qqMusic/decoder.js";
 import { LyricsLine } from "../../core/index.js";
 
@@ -282,7 +282,7 @@ export class QQMusicProvider extends LyricsProvider<QQSongItem> {
   }
 
   private parseQqLyrics(content: string): Lyrics {
-    const $ = cheerio.load(content, { xmlMode: true });
+    const $ = load(content, { xml: true });
     const lyricContent = $("Lyric_1").attr("LyricContent") || content;
     if (lyricContent.split("\n").some((line) => line.match(timeTagPattern))) {
       return new QQMusicQLyrics(lyricContent);
@@ -521,16 +521,15 @@ export class QQMusicProvider extends LyricsProvider<QQSongItem> {
         .replace(/<miniversion.*\/>/, "")
         .trim();
 
-      let $ = cheerio.load(xml, { xmlMode: true });
+      const $ = load(xml, { xml: true });
       const lyrics = $("lyric");
       for (const lyricEntry of lyrics) {
         // let content = getChildElementCDATA(lyricEntry, 'content');
         const contentHex = $(lyricEntry).find("content")?.text();
         const contentHexTs = $(lyricEntry).find("contentts")?.text();
 
-        const contentXml = decodeQrc(contentHex);
-        $ = cheerio.load(contentXml, { xmlMode: true });
-        const content = $("Lyric_1").attr("LyricContent");
+        const $content = load(decodeQrc(contentHex), { xml: true });
+        const content = $content("Lyric_1").attr("LyricContent");
         const lrc = new QQMusicQLyrics(content ?? "");
         this.applyTokenMetadata(lrc, token);
 

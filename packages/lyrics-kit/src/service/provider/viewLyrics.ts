@@ -2,7 +2,7 @@ import { LyricsProvider } from "./index.js";
 import type { LyricsSearchRequest } from "../lyricsSearchRequest.js";
 import { Lyrics } from "../../core/lyrics.js";
 import axios from "axios";
-import cheerio from "cheerio";
+import { load } from "cheerio";
 
 import { LyricsProviderSourceId } from "../lyricsProviderSourceId.js";
 import stringMD5 from "../../utils/stringMD5.js";
@@ -60,7 +60,7 @@ export class ViewLyricsProvider extends LyricsProvider<ViewLyricsResponseSearchR
       }
       const data = response.data;
 
-      const $ = cheerio.load(data);
+      const $ = load(data);
       const results = $("fileinfo").get();
       const lyrics: ViewLyricsResponseSearchResult[] = [];
 

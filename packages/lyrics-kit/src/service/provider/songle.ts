@@ -23,8 +23,7 @@ import {
   WordTimeTagLabel,
 } from "../../core/index.js";
 import { LyricsProviderSourceId } from "../lyricsProviderSourceId.js";
-import type { Element } from "cheerio";
-import cheerio from "cheerio";
+import { load } from "cheerio";
 
 const CHORD_PROGRESSION_REGEXP = new RegExp(
   "\\b([CDEFGAB](?:b|bb)*(?:#|##|sus|maj|min|aug|m|M)*[\\d/]*(?:[CDEFGAB](?:b|bb)*(?:#|##|sus|maj|min|aug|m|M)*[\\d/]*)*\\-){2}",
@@ -101,13 +100,10 @@ class SongleLyricsScraper {
       throw new Error("HTTP error: " + status);
     }
 
-    if (format === "xml") {
-      if (this.createElement(data)("parsererror").length != 0) {
-        throw new Error("failed to parse XML");
-      }
-    } else if (format === "html") {
-      if (this.createElement(data)("parsererror").length != 0) {
-        throw new Error("failed to parse HTML");
+    if (format === "xml" || format === "html") {
+      const $ = load(data, { xml: format === "xml" });
+      if ($("parsererror").length) {
+        throw new Error(`failed to parse ${format.toUpperCase()}`);
       }
     }
 
@@ -155,13 +151,8 @@ class SongleLyricsScraper {
     return this.format(data.results[0].lyrics);
   }
 
-  private createElement(data: string) {
-    const div = cheerio.load(data);
-    return div;
-  }
-
   private parseAtwiki(data: string) {
-    const $ = cheerio.load(data);
+    const $ = load(data);
     const doc = $("#wikibody");
 
     if ($("div > div", doc).length === 0) {
@@ -176,22 +167,10 @@ class SongleLyricsScraper {
       throw new Error("lyric not found");
     }
 
-    const elements: Element[] = [];
-    let el = h3[0];
-
-    while ((el = el.next as Element)) {
-      if (el.type === "text") continue;
-
-      const tagName = el.tagName.toUpperCase();
-
-      if (tagName === "H3") {
-        break;
-      } else if (tagName === "DIV") {
-        elements.push(el);
-      }
-    }
-
-    const parsed = elements
+    const parsed = h3
+      .first()
+      .nextUntil("h3", "div")
+      .get()
       .filter(function (el) {
         return $("a", el).length === 0 && $("form", el).length === 0;
       })
@@ -212,7 +191,7 @@ class SongleLyricsScraper {
   }
 
   private parsePiapro(data: string) {
-    const $ = cheerio.load(data);
+    const $ = load(data);
     const doc = $(".contents_text_txt p");
     const parsed = (doc.html() ?? "")
       .replace(/<br><br>/g, "\n")
