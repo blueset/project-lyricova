@@ -21,9 +21,12 @@ supervisor and needs neither the Rust toolchain nor downloaded WASM tools.
 
 Dependabot checks npm, Cargo, Actions, Docker, Compose and the Python
 requirements weekly. Review the full commit behind each action tag and keep
-the Node image in sync with `.nvmrc`. Update the Debian package versions in
-`Dockerfile` when Bookworm security revisions replace them. The yt-dlp
-`pin` and `pin-curl-cffi` extras select the publisher's matching dependencies.
+the Node image in sync with `.nvmrc`. Update the media package versions in
+`Dockerfile` when Bookworm security revisions replace them. A fresh base
+build also applies security updates to installed Debian packages; these are
+not frozen to the date of the Node image. The yt-dlp `pin` and `pin-curl-cffi`
+extras select the publisher's matching dependencies; the runtime venv
+does not keep the installer tools.
 For a dictionary update, verify both source archives, update the SHA-256
 pins and keep the dictionary build offline. For Rust and WASM see the
 [glyph tool update procedure](../packages/glyph-renderer/README.md#updating-the-build-tools).

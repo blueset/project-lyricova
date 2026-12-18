@@ -172,7 +172,7 @@ jobs:
             ./node_modules/.bin/concurrently --version
             deno --version
             "$YTDLP_PATH" --version
-            dpkg-query -W ffmpeg mecab mecab-ipadic-utf8 python3
+            dpkg-query -W ffmpeg mecab mecab-ipadic-utf8 python3 libc6 libpam0g passwd util-linux
             if command -v rustc || command -v cargo || command -v wasm-pack; then
               echo "Unexpected build tools in runtime" >&2
               exit 1

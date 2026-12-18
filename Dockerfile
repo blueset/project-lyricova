@@ -34,7 +34,11 @@ WORKDIR /app
 
 ARG FFMPEG_VERSION=7:5.1.9-0+deb12u1
 ARG MECAB_VERSION=0.996-14+b14
-RUN apt-get update && apt-get install -y \
+# Pick up Bookworm security updates issued after the pinned Node image was cut.
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade \
+      '?and(?installed,?upgradable,?codename(^bookworm-security$))' && \
+    apt-get install -y \
     mecab=${MECAB_VERSION} libmecab-dev=${MECAB_VERSION} \
     mecab-ipadic-utf8=2.7.0-20070801+main-3 ffmpeg=${FFMPEG_VERSION} \
     make curl xz-utils file python3 python3-venv \
@@ -54,6 +58,7 @@ RUN --mount=type=bind,source=docker/requirements.txt,target=/tmp/requirements.tx
     python3 -m venv /opt/yt-dlp && \
     /opt/yt-dlp/bin/pip install --no-cache-dir --only-binary=:all: -r /tmp/requirements.txt && \
     /opt/yt-dlp/bin/pip check && \
+    /opt/yt-dlp/bin/python -m pip uninstall --yes pip setuptools && \
     ln -s /opt/yt-dlp/bin/yt-dlp /usr/local/bin/yt-dlp
 
 # Corepack does not shim npm by default. Enable its npm shim so every stage uses
