@@ -46,7 +46,7 @@ export class PlaylistController {
    *           Content-Disposition:
    *             schema:
    *               type: string
-   *               example: "attachment; filename=\"favorites.m3u8\""
+   *               example: "attachment; filename=favorites.m3u8"
    *             description: Suggests the browser to download the file with the playlist slug as filename
    *       404:
    *         description: Playlist not found
