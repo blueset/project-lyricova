@@ -1,6 +1,6 @@
 import { drizzle } from "drizzle-orm/mysql2";
-import mysql from "mysql2/promise";
 import { DB_URI } from "../utils/secret.js";
+import { createMysqlPool } from "./mysqlPool.js";
 import * as schema from "./schema.js";
 import * as relations from "./relations.js";
 
@@ -11,7 +11,7 @@ import * as relations from "./relations.js";
  * The pool connects lazily (first query), so importing this module never blocks
  * even when the DB is unreachable (e.g. during `pothos:emit`).
  */
-export const pool = mysql.createPool(DB_URI);
+export const pool = createMysqlPool(DB_URI);
 
 export const fullSchema = { ...schema, ...relations };
 

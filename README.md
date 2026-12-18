@@ -34,15 +34,55 @@ in VocaDB.net.</small>
 ## Install
 
 - Database
-  - `docker compose` now ships a `mysql` service (MySQL 9.7) with a persistent
-    `mysql_data` volume, so you no longer need to provision one by hand. It is
-    published on `127.0.0.1:3306` only.
+  - `docker compose` ships a `mysql` service (MySQL 9.7) with a persistent
+    `mysql_data` volume. Its port is internal to Compose by default.
   - Create a MySQL user and grant it access to the database (the compose
     service does this from `MYSQL_USER`/`MYSQL_PASSWORD`, default
     `lyricova`/`lyricova`).
-  - `DB_URI` must resolve to the database from wherever it runs: use the
-    `mysql` service name from inside compose, and `127.0.0.1:3306` from the
-    host.
+  - `DB_URI` must resolve to the database from wherever the API or migration
+    runs. Use `mysql:3306` inside Compose. **Verified TLS and Unix sockets**
+    need no additional key or Compose file.
+  - **For the default non-TLS TCP connection** (`ssl=false`), pin MySQL's
+    authentication public key before starting the application or migrating.
+    Otherwise `mysql2` can report `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` on a
+    fresh connection or after MySQL restarts, even if a warm connection worked.
+
+    1. On a **new installation only**, create `.env` and start the database
+       with `docker compose up -d --wait mysql`. For an existing deployment,
+       use the running server; no restart or password change is necessary.
+    2. From the deployment directory, copy **only the public key** from the
+       trusted database container. Skip the copy if already exported. Verify
+       that the file matches the running server:
+
+       ```bash
+       docker compose cp mysql:/var/lib/mysql/public_key.pem ./mysql-public-key.pem
+       docker compose exec -T mysql cat /var/lib/mysql/public_key.pem | cmp - ./mysql-public-key.pem
+       ```
+
+    3. Put [`docker-compose.mysql-key.yml`](docker-compose.mysql-key.yml)
+       alongside `docker-compose.yml`. On Linux/macOS, set the following in
+       the deployment `.env` (append the override to your existing file list
+       if you already use one):
+
+       ```dotenv
+       COMPOSE_FILE=docker-compose.yml:docker-compose.mysql-key.yml
+       ```
+
+       Alternatively, pass `-f docker-compose.yml -f docker-compose.mysql-key.yml`
+       to **every** Compose command. Check with `docker compose --profile migrate config -q`.
+       The override mounts the single file read-only and sets
+       `MYSQL_SERVER_PUBLIC_KEY_FILE=/run/lyricova/mysql-public-key.pem` in the
+       app (including build and bind-mount variants) and migration service.
+       Recreate the app container with the updated image and configuration;
+       a process restart alone does not add the mount. To leave an existing
+       database running, use `docker compose up -d --no-deps lyricova` at rollout.
+
+    This protects the password exchange, **not subsequent traffic**. Prefer
+    verified TLS across hosts. Do not enable automatic public-key retrieval.
+    If the server key changes (e.g. a new data volume), verify the new key
+    through the trusted host, replace the exported file and recreate the app.
+    Never mount the private key or the database volume into the app.
+
   - Initialize (or update) the schema with Drizzle. From a deployment that runs
     the published image, use the one-shot `migrate` service — it runs the very
     image you are deploying, so the migration files always match the running
@@ -58,11 +98,13 @@ in VocaDB.net.</small>
     npm run db:migrate --workspace @lyricova/api
     ```
 
-    Point it at the published port when the database is the compose service:
+    For a non-TLS server reachable from the host, set an absolute path
+    visible to the local API, admin CLI and migration scripts. For example:
 
     ```bash
-    DB_URI="mysql://lyricova:lyricova@127.0.0.1:3306/lyricova?ssl=false" \
-      npm run db:migrate --workspace @lyricova/api
+    export MYSQL_SERVER_PUBLIC_KEY_FILE="$PWD/mysql-public-key.pem"
+    export DB_URI="mysql://lyricova:lyricova@127.0.0.1:3306/lyricova?ssl=false"
+    npm run db:migrate --workspace @lyricova/api
     ```
 - Music file storage
   - Create a directory for storing music files (defaulted to
@@ -83,13 +125,14 @@ in VocaDB.net.</small>
     processes share one network namespace). `FFMPEG_PATH` is left unset on
     purpose — the code falls back to `ffmpeg` on `PATH`, which the image
     provides.
-  - For the production sibling domains, set `AUTH_ALLOWED_HOSTS` to both hosts,
+  - For the production sibling domains, set `AUTH_ALLOWED_HOSTS` to both hosts
+    and the internal API host (`localhost:8083` by default),
     `AUTH_TRUSTED_ORIGINS` and `WEBAUTHN_ORIGINS` to their exact HTTPS origins,
     set `AUTH_IP_ADDRESS_HEADERS` to
     `cf-connecting-ip,x-forwarded-for` when routing through Cloudflare, and set
     both `WEBAUTHN_RP_ID` and `AUTH_COOKIE_DOMAIN` to `1a23.studio`.
 - Node.js
-  - Install Node.js 24 LTS (24.22.3 or newer) and npm 12.0.0 or newer.
+  - Install Node.js 24 LTS (24.24.0 or newer) and use the npm version pinned in `package.json`.
   - Install dependencies:
     ```bash
     npm install
