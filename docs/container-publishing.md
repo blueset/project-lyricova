@@ -12,6 +12,41 @@ on the runner: no registry login, image push, cache writes, or release
 secrets. Use the PR check for pre-merge validation, not manual dispatch,
 which publishes an image.
 
+## Runtime image upgrade
+
+The published and bind-mount images use Debian 13 slim with the same Node
+executable as the builder, FFmpeg 7.1 and Python 3.13. They do not include
+npm, npx, Corepack, or the compiler toolchain. The devcontainer still has
+the full build tools.
+
+Before adopting this image, update any deployment's local Compose copy:
+the `migrate` service uses `command: ["node", "--run", "db:migrate"]` with
+`working_dir: /app/packages/api`. This command is compatible with the
+previous Node 24 image. The operator command `docker compose --profile
+migrate run --rm migrate` is unchanged; **there is no new database migration**.
+Remove any custom startup command that calls npm so the image can run its
+default supervisor, including the explicit jukebox prestart check.
+
+For non-TLS MySQL with the public-key overlay, check the **effective**
+configuration from the deployment directory before recreating the app.
+`config -q` alone also succeeds without the overlay. This checks the command
+and both read-only mounts without printing the database URI:
+
+```bash
+docker compose --profile migrate config --format json | jq -e '
+  .services as $s |
+  ($s.migrate.command == ["node", "--run", "db:migrate"]) and
+  ([$s.lyricova, $s.migrate] | all(
+    .environment.MYSQL_SERVER_PUBLIC_KEY_FILE == "/run/lyricova/mysql-public-key.pem" and
+    any(.volumes[]?; .target == "/run/lyricova/mysql-public-key.pem" and .read_only)
+  ))'
+```
+
+After pulling the selected app image, use `docker compose up -d --no-deps
+lyricova` to leave MySQL alone. Check `/feed`, `/api/glyph-renderer/wasm`
+on the jukebox, and playback of a known track. Keep the previous image
+reference for an app-only rollback.
+
 ## Refreshing build inputs
 
 The devcontainer builds the `toolchain` stage. It shares the runtime's
@@ -22,7 +57,7 @@ supervisor and needs neither the Rust toolchain nor downloaded WASM tools.
 Dependabot checks npm, Cargo, Actions, Docker, Compose and the Python
 requirements weekly. Review the full commit behind each action tag and keep
 the Node image in sync with `.nvmrc`. Update the media package versions in
-`Dockerfile` when Bookworm security revisions replace them. A fresh base
+`Dockerfile` when Trixie security revisions replace them. A fresh base
 build also applies security updates to installed Debian packages; these are
 not frozen to the date of the Node image. The yt-dlp `pin` and `pin-curl-cffi`
 extras select the publisher's matching dependencies; the runtime venv
@@ -31,9 +66,11 @@ For a dictionary update, verify both source archives, update the SHA-256
 pins and keep the dictionary build offline. For Rust and WASM see the
 [glyph tool update procedure](../packages/glyph-renderer/README.md#updating-the-build-tools).
 
-The image smoke test logs the local image ID and runtime versions, exercises
-Japanese segmentation and a synthetic MP3 download without network access,
-and verifies jukebox prestart. The PR job also reports known package advisories
+The image smoke test logs the local image ID, size and runtime versions, exercises
+Japanese segmentation and a synthetic MP3 round trip without network access,
+and verifies jukebox prestart. The PR job starts the actual supervisor against
+disposable MySQL and checks both web apps, the API and the admin CLI.
+It also reports known package advisories
 with Grype. Findings are for review, not an automatic release blocker; an
 incomplete scan fails the job. The registry digest is recorded by `docker push`
 only on publication.

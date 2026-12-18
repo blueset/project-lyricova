@@ -2,11 +2,12 @@
 
 # Project Lyricova image, built in stages:
 #
-#   os-base    - runtime OS dependencies (mecab + neologd, ffmpeg, yt-dlp).
+#   manifests  - unmodified workspace manifests for both npm installs.
+#   media-build - compile the dictionary and install the yt-dlp environment.
 #   toolchain  - pinned Rust/WASM tools; also the devcontainer base.
 #   builder    - full npm install + Rust/wasm toolchain; compiles every package.
-#   prod-deps  - the same lockfile installed with `--omit=dev`.
-#   serve-base - the process supervisor + ports + CMD shared by both runtimes.
+#   prod-deps  - production dependency graph from the same lockfile.
+#   serve-base - slim Debian, Node without npm, and runtime media dependencies.
 #   runtime    - DEFAULT. Self-contained: ships the compiled apps.
 #   host-build - SECONDARY. OS deps only, for the legacy bind-mount workflow.
 #
@@ -17,9 +18,10 @@
 # A database is still required at *runtime* (and for `db:migrate`).
 
 
-##############################################################################
-# Stage: os-base - OS packages shared by the build and the runtime.
-##############################################################################
+ARG FFMPEG_VERSION=7:7.1.6-0+deb13u1
+ARG MECAB_VERSION=0.996-15.1+b6
+ARG IPADIC_VERSION=2.7.0-20070801+main-3
+
 FROM denoland/deno:bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 AS deno
 
 FROM scratch AS dictionary-sources
@@ -28,19 +30,30 @@ ADD --checksum=sha256:65335eea9ba75cdcf9707b0a4727db95df1b359073377674939fb27a7c
 ADD --checksum=sha256:b62f527d881c504576baed9c6ef6561554658b175ce6ae0096a60307e49e3523 \
     https://deb.debian.org/debian/pool/main/m/mecab-ipadic/mecab-ipadic_2.7.0-20070801+main.orig.tar.gz /ipadic.tar.gz
 
-FROM node:24.24.0-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624 AS os-base
-
+FROM node:24.24.0-trixie@sha256:a9ccfa0a937cdfbe4d6ffe4ed62802b88bdb2fcaf3d4ab7ac300e6d3f006c70d AS node-base
 WORKDIR /app
+# Make npm honor the root packageManager pin in build and development stages.
+RUN corepack enable npm
 
-ARG FFMPEG_VERSION=7:5.1.9-0+deb12u1
-ARG MECAB_VERSION=0.996-14+b14
-# Pick up Bookworm security updates issued after the pinned Node image was cut.
+FROM node-base AS manifests
+COPY package.json package-lock.json ./
+COPY packages/api/package.json ./packages/api/
+COPY packages/components/package.json ./packages/components/
+COPY packages/glyph-renderer/package.json ./packages/glyph-renderer/
+COPY packages/jukebox/package.json ./packages/jukebox/
+COPY packages/lyricova/package.json ./packages/lyricova/
+COPY packages/lyrics-kit/package.json ./packages/lyrics-kit/
+
+FROM node-base AS media-build
+ARG FFMPEG_VERSION
+ARG MECAB_VERSION
+ARG IPADIC_VERSION
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade \
-      '?and(?installed,?upgradable,?codename(^bookworm-security$))' && \
+      '?and(?installed,?upgradable,?codename(^trixie-security$))' && \
     apt-get install -y \
     mecab=${MECAB_VERSION} libmecab-dev=${MECAB_VERSION} \
-    mecab-ipadic-utf8=2.7.0-20070801+main-3 ffmpeg=${FFMPEG_VERSION} \
+    mecab-ipadic-utf8=${IPADIC_VERSION} ffmpeg=${FFMPEG_VERSION} \
     make curl xz-utils file python3 python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
@@ -58,17 +71,8 @@ RUN --mount=type=bind,source=docker/requirements.txt,target=/tmp/requirements.tx
     python3 -m venv /opt/yt-dlp && \
     /opt/yt-dlp/bin/pip install --no-cache-dir --only-binary=:all: -r /tmp/requirements.txt && \
     /opt/yt-dlp/bin/pip check && \
-    /opt/yt-dlp/bin/python -m pip uninstall --yes pip setuptools && \
+    /opt/yt-dlp/bin/python -m pip uninstall --yes pip && \
     ln -s /opt/yt-dlp/bin/yt-dlp /usr/local/bin/yt-dlp
-
-# Corepack does not shim npm by default. Enable its npm shim so every stage uses
-# the exact version from the root package.json `packageManager` field instead
-# of whichever npm happens to ship with the current `node:24` image.
-#
-# Deliberately copied AFTER the apt/neologd/yt-dlp layers so package metadata
-# changes do not rebuild ~60s of OS provisioning.
-COPY package.json ./
-RUN corepack enable npm && npm --version
 
 COPY mecabrc /etc/
 COPY packages/api/mecabUserDict/CustomDictWeightedCombined.dic ./packages/api/mecabUserDict/
@@ -80,7 +84,7 @@ ENV MUSIC_FILES_PATH=/var/music/
 ##############################################################################
 # Stage: toolchain - also used by the devcontainer, never by the runtime.
 ##############################################################################
-FROM os-base AS toolchain
+FROM media-build AS toolchain
 
 # Keep rustup's default home: Turbo's strict environment forwards PATH,
 # but not relocated RUSTUP_HOME or CARGO_HOME values.
@@ -105,17 +109,8 @@ FROM toolchain AS builder
 COPY packages/glyph-renderer/scripts/build-wasm.mjs ./packages/glyph-renderer/scripts/
 RUN node packages/glyph-renderer/scripts/build-wasm.mjs --prepare
 
-# Install dependencies from the manifests alone so this layer is cached until
-# the lockfile or a package.json actually changes. The root package.json was
-# copied above to select the npm version through Corepack.
-COPY package-lock.json ./
-COPY packages/api/package.json ./packages/api/
-COPY packages/components/package.json ./packages/components/
-COPY packages/glyph-renderer/package.json ./packages/glyph-renderer/
-COPY packages/jukebox/package.json ./packages/jukebox/
-COPY packages/lyricova/package.json ./packages/lyricova/
-COPY packages/lyrics-kit/package.json ./packages/lyrics-kit/
-RUN npm ci --no-audit --no-fund
+COPY --from=manifests /app/ ./
+RUN npm --version && npm ci --no-audit --no-fund
 
 # @posthog/cli ships a JS wrapper that downloads its real (Rust) binary on first
 # invocation. Trigger that download HERE, in the cached dependency layer, rather
@@ -206,33 +201,48 @@ RUN --mount=type=secret,id=turbo_token,env=TURBO_TOKEN \
 
 
 ##############################################################################
-# Stage: prod-deps - the runtime dependency tree (no devDependencies).
-#
-# Only the manifests are copied: no workspace defines a prepare/postinstall
-# script, so npm never needs the sources here. The result is a /app containing
-# the root node_modules *and* the per-package node_modules that npm could not
-# hoist - both are required at runtime.
+# Stage: prod-deps - retain optional native binaries, not optional dev peers.
 ##############################################################################
-FROM os-base AS prod-deps
-
+FROM manifests AS prod-deps
 ENV NODE_ENV=production
 
-COPY package.json package-lock.json ./
-COPY packages/api/package.json ./packages/api/
-COPY packages/components/package.json ./packages/components/
-COPY packages/glyph-renderer/package.json ./packages/glyph-renderer/
-COPY packages/jukebox/package.json ./packages/jukebox/
-COPY packages/lyricova/package.json ./packages/lyricova/
-COPY packages/lyrics-kit/package.json ./packages/lyrics-kit/
-RUN npm ci --omit=dev --no-audit --no-fund
+# npm otherwise treats Drizzle Kit and Vitest as installed optional peers of
+# Better Auth even with --omit=dev. Project only this install's manifests;
+# restore the originals for Node scripts and the glyph prestart fingerprint.
+RUN npm pkg delete devDependencies --workspaces --include-workspace-root && \
+    npm ci --omit=dev --no-audit --no-fund
+COPY --from=manifests /app/ ./
 
 
 ##############################################################################
 # Stage: serve-base - everything both runtime variants share.
 ##############################################################################
-FROM os-base AS serve-base
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS serve-base
+WORKDIR /app
+ARG FFMPEG_VERSION
+ARG MECAB_VERSION
+ARG IPADIC_VERSION
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade \
+      '?and(?installed,?upgradable,?codename(^trixie-security$))' && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ca-certificates libatomic1 libstdc++6 procps python3 tzdata \
+      mecab=${MECAB_VERSION} mecab-ipadic-utf8=${IPADIC_VERSION} ffmpeg=${FFMPEG_VERSION} && \
+    rm -rf /var/lib/apt/lists/*
 
-ENV NODE_ENV=production
+# Copy the same Node executable as the build, without npm, Corepack or Yarn.
+COPY --from=node-base /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-base /usr/local/LICENSE /usr/local/share/doc/node/LICENSE
+COPY --from=node-base /usr/local/bin/docker-entrypoint.sh /usr/local/bin/
+COPY --from=deno /deno /usr/local/bin/deno
+COPY --from=media-build /opt/yt-dlp /opt/yt-dlp
+RUN ln -s /opt/yt-dlp/bin/yt-dlp /usr/local/bin/yt-dlp
+COPY --from=media-build /usr/local/share/mecab-ipadic-neologd /usr/local/share/mecab-ipadic-neologd
+COPY --from=media-build /etc/mecabrc /etc/
+COPY --from=media-build /app/packages/api/mecabUserDict/ /app/packages/api/mecabUserDict/
+
+ENV NODE_ENV=production YTDLP_PATH=/usr/local/bin/yt-dlp MUSIC_FILES_PATH=/var/music/
+ENTRYPOINT ["docker-entrypoint.sh"]
 
 # Defaults matching docker-compose; override via the environment.
 ENV LYRICOVA_PORT=8001
@@ -249,9 +259,8 @@ EXPOSE 8001 8002
 
 VOLUME ["/var/music"]
 
-# Start the API, the blog and the jukebox concurrently. concurrently runs each
-# command through a shell, so the $PORT variables expand at container start.
-CMD ["./node_modules/.bin/concurrently", "-n", "api,lyricova,jukebox", "-c", "yellow,green,blue", "--restart-tries", "-1", "cd packages/api && npm run start", "cd packages/lyricova && npm run start -- -p $LYRICOVA_PORT", "cd packages/jukebox && npm run start -- -p $JUKEBOX_PORT"]
+# Node's script runner doesn't run lifecycle hooks implicitly.
+CMD ["./node_modules/.bin/concurrently", "-n", "api,lyricova,jukebox", "-c", "yellow,green,blue", "--restart-tries", "-1", "cd packages/api && node --run serve", "cd packages/lyricova && node --run start -- -p $LYRICOVA_PORT", "cd packages/jukebox && node --run prestart && node --run start -- -p $JUKEBOX_PORT"]
 
 
 ##############################################################################
@@ -259,7 +268,7 @@ CMD ["./node_modules/.bin/concurrently", "-n", "api,lyricova,jukebox", "-c", "ye
 #
 # Provisions runtime OS deps only; it does NOT compile the apps or the wasm
 # crate. docker-compose's `bindmount` profile mounts the repo at /app and runs
-# `npm run start`, so the container serves artifacts built on the HOST
+# the same supervisor, so the container serves artifacts built on the HOST
 # (`npm install && npm run build`). Jukebox's `prestart` hook verifies those
 # prebuilt wasm/JS artifacts exist before serving. Prefer the `runtime` stage.
 #
@@ -305,7 +314,7 @@ COPY --from=builder /app/packages/api/src ./packages/api/src
 COPY --from=builder /app/packages/api/drizzle ./packages/api/drizzle
 COPY --from=builder /app/packages/api/schema.graphql ./packages/api/
 
-# Everything `npm run db:migrate` needs, so migrations can be applied from the
+# Everything `node --run db:migrate` needs, so migrations can be applied from the
 # published image (`docker compose --profile migrate run --rm migrate`) without
 # a source checkout, a Node install, or the dev toolchain on the deploy host.
 # The migration SQL + meta/_journal.json arrive with `drizzle/` above; this adds
