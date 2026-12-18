@@ -11,6 +11,8 @@
 # NOTE: DB_URI is intentionally NOT built from the MYSQL_* variables above
 # (Compose cannot nest defaults reliably), so if you change MYSQL_USER,
 # MYSQL_PASSWORD or MYSQL_DATABASE, set DB_URI to match.
+# For the default non-TLS connection, enable docker-compose.mysql-key.yml
+# after exporting the database's public key (see README, Database).
 x-lyricova-common: &lyricova-common
   ports:
     - "59742:8001"

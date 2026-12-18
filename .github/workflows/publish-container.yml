@@ -23,9 +23,14 @@ on:
     paths:
       - Dockerfile
       - .dockerignore
+      - "docker-compose*.yml"
       - package.json
       - package-lock.json
       - "packages/*/package.json"
+      - packages/api/src/drizzle/mysqlPool.ts
+      - packages/api/src/drizzle/client.ts
+      - packages/api/scripts/adopt-drizzle-baseline.mjs
+      - packages/api/scripts/migrate.mjs
       - "packages/glyph-renderer/Cargo.*"
       - .github/workflows/publish-container.yml
 
@@ -251,3 +256,37 @@ jobs:
         env:
           IMAGE_REF: lyricova:pr
         run: *smoke-runtime
+      - name: Check pinned MySQL authentication with a cold cache
+        env:
+          COMPOSE_FILE: docker-compose.yml:docker-compose.mysql-key.yml
+          COMPOSE_PROJECT_NAME: mysql-check-${{ github.run_id }}-${{ github.run_attempt }}
+          COMPOSE_PROFILES: migrate
+          LYRICOVA_IMAGE: lyricova:pr
+          LYRICOVA_PULL_POLICY: never
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          cp docker-compose.yml docker-compose.mysql-key.yml "$tmp/"
+          cd "$tmp"
+          touch .env
+          trap 'docker compose down --volumes' EXIT
+          docker compose up -d --wait --wait-timeout 180 mysql
+          docker compose cp mysql:/var/lib/mysql/public_key.pem ./mysql-public-key.pem
+          docker compose run --rm --no-deps --pull never migrate
+
+          # The baseline guard can warm the account cache for the migrator.
+          # Require full TCP authentication independently in both and the API.
+          docker compose stop mysql
+          docker compose up -d --wait --wait-timeout 180 mysql
+          docker compose run --rm --no-deps --pull never migrate node scripts/migrate.mjs
+          docker compose stop mysql
+          docker compose up -d --wait --wait-timeout 180 mysql
+          docker compose run --rm --no-deps -w /app/packages/api lyricova \
+            node --input-type=module -e '
+              import { pool } from "./dist/drizzle/client.js";
+              try {
+                await pool.query("SELECT 1 FROM __drizzle_migrations LIMIT 1");
+              } finally {
+                await pool.end();
+              }
+            '

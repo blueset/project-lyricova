@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { config as loadEnv } from "dotenv";
 import { drizzle } from "drizzle-orm/mysql2";
 import { migrate } from "drizzle-orm/mysql2/migrator";
-import mysql from "mysql2/promise";
+import { createMysqlPool } from "../src/drizzle/mysqlPool.ts";
 
 const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -47,7 +47,7 @@ function printError(error, label = "Migration failed") {
   }
 }
 
-const pool = mysql.createPool(dbUri);
+const pool = createMysqlPool(dbUri);
 const db = drizzle(pool, { logger: true });
 
 try {

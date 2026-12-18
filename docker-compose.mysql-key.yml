@@ -1,0 +1,18 @@
+# Opt in alongside docker-compose.yml for non-TLS MySQL authentication.
+# Copy only MySQL's public_key.pem to ./mysql-public-key.pem first.
+x-mysql-key: &mysql-key
+  environment:
+    MYSQL_SERVER_PUBLIC_KEY_FILE: /run/lyricova/mysql-public-key.pem
+  volumes:
+    - type: bind
+      source: ./mysql-public-key.pem
+      target: /run/lyricova/mysql-public-key.pem
+      read_only: true
+      bind:
+        create_host_path: false
+
+services:
+  lyricova: *mysql-key
+  lyricova-build: *mysql-key
+  lyricova-bindmount: *mysql-key
+  migrate: *mysql-key
