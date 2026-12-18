@@ -1,0 +1,88 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 4
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # Newer plugin lines require the Drizzle 1 relational query migration.
+      - dependency-name: "@pothos/plugin-drizzle"
+        update-types: ["version-update:semver-minor"]
+    groups:
+      next:
+        patterns: ["next", "@next/*"]
+      react:
+        patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
+      better-auth:
+        patterns: ["better-auth", "@better-auth/*"]
+      graphql:
+        patterns: ["graphql*", "@graphql-*/*", "@apollo/*", "@pothos/*"]
+      testing:
+        patterns:
+          [
+            "vite",
+            "@vitejs/*",
+            "vitest",
+            "@vitest/*",
+            "@testing-library/*",
+            "@playwright/*",
+          ]
+      build-tools:
+        patterns:
+          [
+            "turbo",
+            "concurrently",
+            "rimraf",
+            "typescript-eslint",
+            "eslint*",
+            "prettier",
+          ]
+
+  - package-ecosystem: cargo
+    directory: /packages/glyph-renderer
+    schedule:
+      interval: weekly
+    # The wasm-bindgen crate and verified native CLI must change together.
+    versioning-strategy: lockfile-only
+    groups:
+      glyph-crates:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      workflow-actions:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      runtime-images:
+        patterns: ["*"]
+        update-types: ["patch"]
+
+  - package-ecosystem: docker-compose
+    directories: ["/", "/.devcontainer"]
+    schedule:
+      interval: weekly
+    groups:
+      mysql-lts:
+        patterns: ["mysql"]
+        group-by: dependency-name
+    ignore:
+      - dependency-name: mysql
+        update-types:
+          ["version-update:semver-major", "version-update:semver-minor"]
+
+  - package-ecosystem: pip
+    directory: /docker
+    schedule:
+      interval: weekly

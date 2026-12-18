@@ -12,6 +12,29 @@ on the runner: no registry login, image push, cache writes, or release
 secrets. Use the PR check for pre-merge validation, not manual dispatch,
 which publishes an image.
 
+## Refreshing build inputs
+
+The devcontainer builds the `toolchain` stage. It shares the runtime's
+`/usr/local/bin/yt-dlp`, Deno, FFmpeg and MeCab dictionaries, but includes
+rustup for local development. The final image uses the npm-locked process
+supervisor and needs neither the Rust toolchain nor downloaded WASM tools.
+
+Dependabot checks npm, Cargo, Actions, Docker, Compose and the Python
+requirements weekly. Review the full commit behind each action tag and keep
+the Node image in sync with `.nvmrc`. Update the Debian package versions in
+`Dockerfile` when Bookworm security revisions replace them. The yt-dlp
+`pin` and `pin-curl-cffi` extras select the publisher's matching dependencies.
+For a dictionary update, verify both source archives, update the SHA-256
+pins and keep the dictionary build offline. For Rust and WASM see the
+[glyph tool update procedure](../packages/glyph-renderer/README.md#updating-the-build-tools).
+
+The image smoke test logs the local image ID and runtime versions, exercises
+Japanese segmentation and a synthetic MP3 download without network access,
+and verifies jukebox prestart. The PR job also reports known package advisories
+with Grype. Findings are for review, not an automatic release blocker; an
+incomplete scan fails the job. The registry digest is recorded by `docker push`
+only on publication.
+
 ## Required Remote Cache setup
 
 The publish workflow requires a Vercel Turborepo Remote Cache connection:

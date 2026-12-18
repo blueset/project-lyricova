@@ -24,6 +24,8 @@ on:
       - Dockerfile
       - .dockerignore
       - "docker-compose*.yml"
+      - docker/requirements.txt
+      - mecabrc
       - package.json
       - package-lock.json
       - "packages/*/package.json"
@@ -32,6 +34,8 @@ on:
       - packages/api/scripts/adopt-drizzle-baseline.mjs
       - packages/api/scripts/migrate.mjs
       - "packages/glyph-renderer/Cargo.*"
+      - packages/glyph-renderer/rust-toolchain.toml
+      - "packages/glyph-renderer/scripts/**"
       - .github/workflows/publish-container.yml
 
 concurrency:
@@ -57,10 +61,12 @@ jobs:
       id-token: write
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Turborepo Remote Cache
-        uses: vercel/setup-turborepo-remote-cache-action@v1.0.0
+        uses: vercel/setup-turborepo-remote-cache-action@49d7b1b46ba4c9251e1977986bfe18336feabc8f # v1.1.0
         with:
           team: ${{ vars.TURBO_TEAM }}
           audience: ${{ vars.TURBO_AUDIENCE }}
@@ -78,9 +84,9 @@ jobs:
           df -h /
 
       - &setup-buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -88,7 +94,7 @@ jobs:
 
       - name: Derive tags and OCI labels
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
           # `nightly` is the moving tag requested for master; the immutable
@@ -115,7 +121,7 @@ jobs:
       # npm cache in validate.yml) free. On a public repo, GHCR storage and
       # bandwidth — including this cache tag — are not billed.
       - name: Build image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           target: runtime
@@ -157,6 +163,26 @@ jobs:
         run: &smoke-runtime |
           set -euo pipefail
           echo "Testing $IMAGE_REF"
+
+          echo '--- runtime inventory and offline media round trip ---'
+          docker image inspect --format '{{.Id}}' "$IMAGE_REF"
+          docker run --rm --network none "$IMAGE_REF" sh -eu -c '
+            node --version
+            npm --version
+            ./node_modules/.bin/concurrently --version
+            deno --version
+            "$YTDLP_PATH" --version
+            dpkg-query -W ffmpeg mecab mecab-ipadic-utf8 python3
+            if command -v rustc || command -v cargo || command -v wasm-pack; then
+              echo "Unexpected build tools in runtime" >&2
+              exit 1
+            fi
+            echo "猫が走る" | mecab -Owakati | grep -F "猫 が 走る"
+            ffmpeg -nostdin -loglevel error -f lavfi -i anullsrc=r=44100:cl=mono -t 1 /tmp/source.mp3
+            "$YTDLP_PATH" --ignore-config --quiet --enable-file-urls -o /tmp/copy.mp3 file:///tmp/source.mp3
+            cmp /tmp/source.mp3 /tmp/copy.mp3
+            ffprobe -loglevel error -show_entries stream=codec_name -of csv=p=0 /tmp/copy.mp3 | grep -x mp3
+          '
 
           echo '--- glyph-renderer artifacts (jukebox prestart hook) ---'
           docker run --rm -w /app/packages/jukebox "$IMAGE_REF" \
@@ -237,13 +263,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - *free-disk
       - *setup-buildx
       - name: Build candidate without release secrets
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           target: runtime
@@ -290,3 +316,10 @@ jobs:
                 await pool.end();
               }
             '
+      - name: Report runtime packages with published advisories
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: lyricova:pr
+          grype-version: v0.124.0
+          output-format: table
+          fail-build: false
