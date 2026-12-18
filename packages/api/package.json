@@ -77,7 +77,7 @@
     "dotenv": "^17.4.2",
     "drizzle-orm": "^0.45.4",
     "errorhandler": "^1.5.1",
-    "express": "^5.2.1",
+    "express": "^5.3.0",
     "ffprobe-client": "^1.1.6",
     "graphql": "^16.15.0",
     "graphql-scalars": "^2.0.1",
