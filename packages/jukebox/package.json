@@ -39,7 +39,7 @@
   },
   "homepage": "https://github.com/blueset/project-lyricova#readme",
   "dependencies": {
-    "@apollo/client": "^4.2.5",
+    "@apollo/client": "^4.3.11",
     "@applemusic-like-lyrics/core": "^0.5.2",
     "@applemusic-like-lyrics/react": "^0.5.2",
     "@graphql-typed-document-node/core": "^3.2.0",
@@ -70,7 +70,7 @@
     "fetch-sse": "^1.1.2",
     "filesize": "^11.0.19",
     "framer-motion": "^12.7.4",
-    "graphql": "^16.12.0",
+    "graphql": "^16.15.0",
     "gsap": "^3.6.1",
     "lodash": "^4.18.1",
     "lucide-react": "^1.23.0",

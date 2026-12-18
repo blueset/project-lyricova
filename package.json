@@ -25,6 +25,9 @@
     "packages/*"
   ],
   "overrides": {
+    "@apollo/server@5": {
+      "@graphql-tools/utils": "^12.0.3"
+    },
     "postcss": "8.5.35",
     "satori@0.63.2": {
       "fflate": "0.7.5"
@@ -33,7 +36,7 @@
   "dependencies": {
     "concurrently": "10.1.0",
     "drizzle-orm": "^0.45.2",
-    "graphql": "^16.12.0",
+    "graphql": "^16.15.0",
     "next": "^16.5.3",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
