@@ -396,13 +396,13 @@ Jukebox integration layer (`src/components/public/lyrics/glyph/`):
 
 ## Commands
 
-| Task                               | Command                                                                                                                                                                                           |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rust unit/integration tests        | `cd packages/glyph-renderer && cargo test` (87 tests)                                                                                                                                             |
-| Build the WASM + JS package        | `npm run build -w @lyricova/glyph-renderer` (needs `rustup target add wasm32-unknown-unknown`; see [development-and-build.md § 4.1](./development-and-build.md#41-glyph-renderer-wasm-artifacts)) |
-| Jukebox unit tests (glyph modules) | `npm test -w @lyricova/jukebox` (vitest)                                                                                                                                                          |
-| Jukebox browser/E2E tests          | `npm run test:browser -w @lyricova/jukebox` (Playwright: `chromium`, `firefox`, emulated `mobile-chromium`)                                                                                       |
-| Real Android device acceptance     | see [`packages/jukebox/tests/browser/DEVICE-TESTING.md`](../packages/jukebox/tests/browser/DEVICE-TESTING.md)                                                                                     |
+| Task                               | Command                                                                                                                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rust unit/integration tests        | `cd packages/glyph-renderer && cargo test --locked`                                                                                                                       |
+| Build the WASM + JS package        | `npm run build -w @lyricova/glyph-renderer` (needs `rustup` and `tar`; see [development-and-build.md § 4.1](./development-and-build.md#41-glyph-renderer-wasm-artifacts)) |
+| Jukebox unit tests (glyph modules) | `npm test -w @lyricova/jukebox` (vitest)                                                                                                                                  |
+| Jukebox browser/E2E tests          | `npm run test:browser -w @lyricova/jukebox` (Playwright: `chromium`, `firefox`, emulated `mobile-chromium`)                                                               |
+| Real Android device acceptance     | see [`packages/jukebox/tests/browser/DEVICE-TESTING.md`](../packages/jukebox/tests/browser/DEVICE-TESTING.md)                                                             |
 
 ### Measured numbers (this environment)
 

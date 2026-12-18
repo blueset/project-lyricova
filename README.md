@@ -69,7 +69,9 @@ in VocaDB.net.</small>
        ```
 
        Alternatively, pass `-f docker-compose.yml -f docker-compose.mysql-key.yml`
-       to **every** Compose command. Check with `docker compose --profile migrate config -q`.
+       to **every** Compose command. Check that the rendered file list
+       includes the override for normal deployments as well as migrations;
+       `config -q` only validates syntax. See [the deployment check](docs/container-publishing.md#runtime-image-upgrade).
        The override mounts the single file read-only and sets
        `MYSQL_SERVER_PUBLIC_KEY_FILE=/run/lyricova/mysql-public-key.pem` in the
        app (including build and bind-mount variants) and migration service.
@@ -91,6 +93,11 @@ in VocaDB.net.</small>
     ```bash
     docker compose --profile migrate run --rm migrate
     ```
+
+    **Existing deployments:** the runtime image no longer includes npm.
+    Before switching images, update the `migrate` service in any local Compose
+    copy to `command: ["node", "--run", "db:migrate"]`. This also works with
+    the previous Node 24 image. The packaging change itself needs no migration.
 
     From a source checkout (e.g. for local development), the equivalent is:
 
@@ -124,7 +131,8 @@ in VocaDB.net.</small>
     `API_PORT`/`LYRICOVA_PORT`/`JUKEBOX_PORT` and `API_INTERNAL_URL` (all three
     processes share one network namespace). `FFMPEG_PATH` is left unset on
     purpose — the code falls back to `ffmpeg` on `PATH`, which the image
-    provides.
+    provides. Both containers use `/usr/local/bin/yt-dlp`; remove any old
+    `/usr/local/py-utils/bin/yt-dlp` override when rebuilding the devcontainer.
   - For the production sibling domains, set `AUTH_ALLOWED_HOSTS` to both hosts
     and the internal API host (`localhost:8083` by default),
     `AUTH_TRUSTED_ORIGINS` and `WEBAUTHN_ORIGINS` to their exact HTTPS origins,
@@ -142,8 +150,8 @@ in VocaDB.net.</small>
     npm run build
     ```
     This is a topological Turborepo build. It also compiles the
-    `@lyricova/glyph-renderer` Rust/wasm crate (via `wasm-pack`, needing a
-    stable Rust toolchain + the `wasm32-unknown-unknown` target) into its
+    `@lyricova/glyph-renderer` Rust/wasm crate (install `rustup` and `tar`;
+    the package selects its compiler, WASM target and verified tools) into its
     git-ignored `pkg/` (WASM) and `build/` (JS) — `@lyricova/jukebox` imports
     these at build time and serves the WASM at runtime. Jukebox's own
     `dev`/`build`/`start` also bootstrap the crate automatically; see
@@ -239,7 +247,9 @@ consistent even if the CLI is run concurrently from multiple places.
 After `npm run build --workspace @lyricova/api` (or the root `npm run
 build`), invoke the compiled bin from the repo root with
 `npx --workspace @lyricova/api lyricova-admin`, or run
-`node packages/api/dist/admin/index.js` directly. The shorter
+`node packages/api/dist/admin/index.js` directly. In the runtime image use
+`docker compose exec -w /app/packages/api lyricova node dist/admin/index.js --help`
+instead of `npx`. The shorter
 `lyricova-admin` spelling below refers to either form.
 
 ```

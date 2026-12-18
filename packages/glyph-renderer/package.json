@@ -29,7 +29,7 @@
   "homepage": "https://github.com/blueset/project-lyricova#readme",
   "scripts": {
     "clean": "rimraf build pkg target",
-    "build:wasm": "wasm-pack build --target web --out-dir pkg --out-name glyph_renderer",
+    "build:wasm": "node scripts/build-wasm.mjs",
     "build:ts": "tsc",
     "build": "npm run build:wasm && npm run build:ts",
     "postbuild": "node scripts/ensure-build.mjs --write-fingerprint",
@@ -38,7 +38,7 @@
     "typecheck": "tsc --noEmit",
     "pretypecheck:native": "npm run bootstrap",
     "typecheck:native": "tsgo --noEmit",
-    "test:rust": "cargo test",
+    "test:rust": "cargo test --locked",
     "pretest:ts": "npm run bootstrap",
     "test:ts": "vitest run --config vitest.config.ts",
     "pretest": "npm run bootstrap",
@@ -51,8 +51,7 @@
   "devDependencies": {
     "eslint": "^9.39.2",
     "eslint-config-prettier": "^10.1.8",
-    "rimraf": "^6.1.4",
-    "typescript": "^6.0.3",
-    "wasm-pack": "^0.15.0"
+    "rimraf": "^6.1.5",
+    "typescript": "^6.0.3"
   }
 }

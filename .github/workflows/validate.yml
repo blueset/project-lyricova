@@ -12,10 +12,8 @@
 #
 # `packages/glyph-renderer` is a Rust/wasm-bindgen crate (built via
 # `wasm-pack`) whose generated `pkg/` bindings are imported by its own `ts/`
-# sources. Both jobs below therefore provision a real stable Rust toolchain
-# via `dtolnay/rust-toolchain` (NOT the outdated Rust 1.63 available through
-# `apt`, which is too old for this crate's dependencies) with the
-# `wasm32-unknown-unknown` target, then explicitly build/test the package so
+# sources. Both jobs install the toolchain and wasm target selected by the
+# package's rust-toolchain.toml, then explicitly build/test the package so
 # its `pkg/` output exists before ESLint/tsc/tsgo type-check `ts/index.ts`
 # and before any future consumer (e.g. `@lyricova/jukebox`) needs it.
 name: Validation
@@ -23,6 +21,9 @@ name: Validation
 on:
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: validation-${{ github.ref }}
@@ -33,9 +34,11 @@ jobs:
     name: Build, test, lint & type-check (tsc + tsgo)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -50,15 +53,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes mecab mecab-ipadic-utf8
 
-      - name: Install Rust toolchain (for @lyricova/glyph-renderer wasm build)
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+      - &install-rust
+        name: Install the pinned Rust toolchain and WASM target
+        working-directory: packages/glyph-renderer
+        run: rustup toolchain install --no-self-update && rustc --version
 
-      - name: Cache Cargo registry & build artifacts
-        uses: Swatinem/rust-cache@v2
+      - &cache-rust
+        name: Cache Cargo registry & build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: packages/glyph-renderer
+          cache-bin: false
+          key: ${{ hashFiles('packages/glyph-renderer/rust-toolchain.toml', 'packages/glyph-renderer/scripts/build-wasm.mjs') }}
 
       - name: Install dependencies
         run: npm ci
@@ -101,9 +107,11 @@ jobs:
     name: Lyrics animations (Chromium + Firefox)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -113,15 +121,8 @@ jobs:
       - name: Enable the repo's pinned npm
         run: corepack enable npm
 
-      - name: Install Rust toolchain (for @lyricova/glyph-renderer wasm build)
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-
-      - name: Cache Cargo registry & build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: packages/glyph-renderer
+      - *install-rust
+      - *cache-rust
 
       - name: Install dependencies
         run: npm ci

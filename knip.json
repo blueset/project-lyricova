@@ -8,5 +8,10 @@
       "ignoreDependencies": ["@graphql-typed-document-node/core"]
     }
   },
-  "ignoreDependencies": ["drizzle-orm", "graphql", "@parcel/watcher"]
+  "ignoreDependencies": [
+    "drizzle-orm",
+    "graphql",
+    "@parcel/watcher",
+    "concurrently"
+  ]
 }

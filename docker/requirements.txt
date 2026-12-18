@@ -1,0 +1,2 @@
+# yt-dlp ships matching pins for the default and curl-cffi extras.
+yt-dlp[default,curl-cffi,pin,pin-curl-cffi]==2026.12.12

@@ -36,8 +36,7 @@ git-ignored), so some changes require a regeneration step before types line up.
   field; CI and container builds enable it automatically.
 - `lyrics-kit` supports Node.js 22 or newer when consumed as a standalone
   package.
-- A stable Rust toolchain via [`rustup`](https://rustup.rs/) with the
-  `wasm32-unknown-unknown` target, only for building `@lyricova/glyph-renderer`
+- [`rustup`](https://rustup.rs/) and system `tar`, only for building `@lyricova/glyph-renderer`
   (consumed by `jukebox`'s "Glyph Canvas (PoC)" lyrics renderer) — see
   [§ 4.1](#41-glyph-renderer-wasm-artifacts) for exact requirements and
   [`docs/glyph-canvas-poc.md`](./glyph-canvas-poc.md) for the feature this
@@ -137,8 +136,7 @@ Cold-start caveats on a **fresh checkout / clean tree**:
    by hand: `jukebox`'s `predev` hook bootstraps the package (building it only if
    an artifact is missing) before `next dev` starts, both under `npm run dev` and
    `npm run dev -w @lyricova/jukebox`. The first clean start therefore pays a
-   one-time `wasm-pack` build (needs a stable Rust toolchain + the
-   `wasm32-unknown-unknown` target); subsequent starts are instant no-ops.
+   one-time `wasm-pack` build; subsequent starts reuse the artifacts.
 
 Ports: **jukebox → 8082**, **blog/lyricova → 8081**. `api` needs a `.env` with a
 **parseable** `DB_URI` (the emit only creates a lazy pool — a reachable database
@@ -216,6 +214,14 @@ the package at build/dev time and serves `pkg/glyph_renderer_bg.wasm` at runtime
 via `/api/glyph-renderer/wasm` (see
 `packages/jukebox/src/app/api/glyph-renderer/wasm/`).
 
+The devcontainer, CI and Docker use the package-local `rust-toolchain.toml`.
+On a host with rustup, run `(cd packages/glyph-renderer && rustup toolchain install)`
+to provision the selected compiler and `wasm32-unknown-unknown`. Run `npm ci`
+at the root. The first WASM build verifies and caches upstream release archives
+for wasm-pack, wasm-bindgen and Binaryen. No global `wasm-pack`, npm installer
+script approval, or manual `wasm-opt` installation is needed. See the
+[tool update procedure](../packages/glyph-renderer/README.md#updating-the-build-tools).
+
 How each entry point ensures the artifacts exist **before** jukebox needs them:
 
 | Entry point                                 | How glyph-renderer is built first                                                                                                     |
@@ -243,9 +249,9 @@ can't recurse into the hook):
 
 - **Staleness** — it records a content **fingerprint** of the real build inputs
   (Rust `src/*.rs`, `ts/*.ts` excluding tests, `Cargo.toml`/`Cargo.lock`,
-  `tsconfig.json`, the build-related `package.json` scripts + tool versions,
-  and the relevant extracted `package-lock.json` subset for `typescript` /
-  `wasm-pack`) at `build/.glyph-inputs.hash` (written by glyph-renderer's
+  `rust-toolchain.toml`, `scripts/build-wasm.mjs` including release digests,
+  `tsconfig.json`, the build-related `package.json` scripts and the TypeScript
+  lockfile subset) at `build/.glyph-inputs.hash` (written by glyph-renderer's
   `postbuild` hook). A bootstrap is a no-op only when every artifact exists
   **and** the fingerprint matches; it rebuilds when any input changed
   (content-based, so it survives clone/checkout mtime churn and won't serve
@@ -435,7 +441,7 @@ ports, so run one):
 | `lyricova`           | _(default)_ | Pulls `ghcr.io/blueset/project-lyricova:nightly`   |
 | `lyricova-build`     | `build`     | Builds the self-contained image from the checkout  |
 | `lyricova-bindmount` | `bindmount` | Runtime OS deps only + a host build via bind mount |
-| `migrate`            | `migrate`   | One-shot: `npm run db:migrate`, then exits         |
+| `migrate`            | `migrate`   | One-shot: `node --run db:migrate`, then exits      |
 
 The default path needs no local build at all:
 
@@ -444,17 +450,26 @@ docker compose up -d      # pulls :nightly and runs it
 docker compose --profile migrate run --rm migrate   # apply schema migrations
 ```
 
-The `migrate` service runs the same image with `npm run db:migrate`
+The `migrate` service runs the same image with `node --run db:migrate`
 (`adopt-drizzle-baseline.mjs && migrate.mjs`). The runtime stage ships
 `scripts/` and `drizzle/migrations/`; the migration script uses the production
 `drizzle-orm` and `mysql2` dependencies and logs each statement before
 execution. `drizzle-kit generate` remains a development-only command and is
-not usable in the runtime image.
+not usable in the runtime image. Update [existing Compose copies](./container-publishing.md#runtime-image-upgrade)
+before upgrading; npm is available only in the development and build stages.
+
+The `prod-deps` stage temporarily removes workspace `devDependencies` from
+its manifest copies before `npm ci --omit=dev`. Otherwise npm also installs
+tools such as Drizzle Kit and Vitest through Better Auth's optional peers.
+The original lockfile remains authoritative, optional native libraries stay
+installed, and the original manifests are restored for the glyph fingerprint.
+Node's `--run` does not run npm lifecycle hooks, so the supervisor calls
+`node --run prestart` explicitly before starting the jukebox.
 
 The `Dockerfile` is multi-stage. Its `runtime` target (used by `lyricova` and
 `lyricova-build`) compiles **every** package inside the image — including the
-`glyph-renderer` Rust/wasm crate, for which the builder stage provisions a
-stable toolchain plus `wasm32-unknown-unknown`:
+`glyph-renderer` Rust/wasm crate, for which the builder stage provisions the
+pinned toolchain plus `wasm32-unknown-unknown`:
 
 ```bash
 docker compose --profile build up -d --build lyricova-build
@@ -473,8 +488,9 @@ the build `RUN`; local/Compose builds without it continue with Turbo's local
 cache. See [Container publishing](./container-publishing.md).
 
 Its `host-build` target is the **prebuilt-artifact** runtime: OS deps only
-(mecab, `yt-dlp`, ffmpeg, `concurrently`), with the repo bind-mounted at `/app`,
-so the container serves the artifacts you built on the **host** first:
+(MeCab, `yt-dlp`, Deno, FFmpeg), with the repo bind-mounted at `/app`.
+The mount must include `node_modules` for the lockfile-managed `concurrently`
+supervisor and the artifacts you built on the **host** first:
 
 ```bash
 npm run build            # host: turbo build (incl. glyph-renderer pkg/ + build/)
@@ -549,11 +565,22 @@ NEologD-specific name readings.
 
 ## 7. TypeScript configuration & TS 7 (`tsgo`) readiness
 
-The repo targets **TypeScript 6.0.x** (`typescript@^6.0.3`, pinned in the root
-and every package) and is kept compatible with the **TypeScript 7 native
-compiler** (`tsgo`, from `@typescript/native-preview`) so the eventual TS 7
-upgrade is a drop-in. `tsgo` is run as a non-authoritative gate via
-`npm run typecheck:native`; the build still uses classic `tsc` / `next`.
+The build uses **TypeScript 6.0.x** (`typescript@^6.0.3`) and Next.js.
+`npm run typecheck:native` currently runs the older `tsgo` preview. The
+planned replacement for that check-only lane is stable
+[TypeScript 7.1](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/)
+(7.1.2). Editor support is independent of the compiler API consumed by tools.
+In an isolated trial, all six workspaces type-checked with 7.1.2 and both
+Next builds passed. A TS7-only `npm ci` failed: `typescript-eslint@8.76.0`
+requires `<6.1.0` and rejects TS7 on startup. `openapi-typescript@7.13.0`
+also needs the classic `ts.factory` API, which 7.1 no longer exports at the
+package root.
+
+Keep `typescript` at 6.0.3 for these tools. The tested alias
+`"@typescript/native": "npm:typescript@7.1.2"` lets them run alongside the
+native compiler, but both packages provide a `tsc` binary. Use explicit
+compiler paths and separate incremental files, and review API and components
+declaration differences before switching build output to 7.1.
 
 ### Shared base config
 

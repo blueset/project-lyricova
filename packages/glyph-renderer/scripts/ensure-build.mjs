@@ -75,7 +75,7 @@ const LOCK_DIR = ".glyph-build.lock";
 /** `package.json` scripts whose text, if changed, invalidates the artifacts. */
 const BUILD_SCRIPT_KEYS = ["build", "build:wasm", "build:ts"];
 /** Tooling package metadata that affects `pkg/`/`build/` output. */
-const BUILD_TOOL_PACKAGE_KEYS = ["typescript", "wasm-pack"];
+const BUILD_TOOL_PACKAGE_KEYS = ["typescript"];
 /** Dependency sections that may carry build-tool versions. */
 const PACKAGE_DEPENDENCY_FIELDS = [
   "dependencies",
@@ -91,8 +91,8 @@ const MAX_WAIT_MS = 20 * 60_000;
 const STALE_LOCK_MS = 20 * 60_000;
 
 const BUILD_HINT =
-  "Build it with `npm run build -w @lyricova/glyph-renderer` (needs a stable " +
-  "Rust toolchain + the wasm32-unknown-unknown target), or the repo-root " +
+  "Build it with `npm run build -w @lyricova/glyph-renderer` (needs rustup " +
+  "and tar), or the repo-root " +
   "`npm run build`.";
 
 function sleepSync(ms) {
@@ -104,7 +104,10 @@ function sleepSync(ms) {
 function listDirFiles(dir, filter) {
   if (!existsSync(dir)) return [];
   const out = [];
-  for (const ent of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+  for (const ent of readdirSync(dir, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
     if (!ent.isFile()) continue;
     const parent = ent.parentPath ?? ent.path;
     const full = path.join(parent, ent.name);
@@ -126,7 +129,13 @@ function inputFiles(root) {
       (f) => f.endsWith(".ts") && !/\.(spec|test)\.ts$/.test(f),
     ),
   ];
-  for (const rel of ["Cargo.toml", "Cargo.lock", "tsconfig.json"]) {
+  for (const rel of [
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "scripts/build-wasm.mjs",
+    "tsconfig.json",
+  ]) {
     const p = path.join(root, rel);
     if (existsSync(p)) files.push(p);
   }
@@ -180,7 +189,8 @@ function readJsonOrRaw(file) {
 function buildPackageMetadataSignature(root) {
   const loaded = readJsonOrRaw(path.join(root, "package.json"));
   if (!loaded) return "";
-  if (loaded.kind === "raw") return stableSerialize({ package: { raw: loaded.value } });
+  if (loaded.kind === "raw")
+    return stableSerialize({ package: { raw: loaded.value } });
 
   const pkg = loaded.value;
   const toolDeps = {};
@@ -211,7 +221,10 @@ function findRelevantPackageLock(root) {
   let dir = path.dirname(root);
   for (;;) {
     const manifest = readJsonOrRaw(path.join(dir, "package.json"));
-    if (manifest?.kind === "json" && existsSync(path.join(dir, LOCKFILE_NAME))) {
+    if (
+      manifest?.kind === "json" &&
+      existsSync(path.join(dir, LOCKFILE_NAME))
+    ) {
       const rel = toPortablePath(path.relative(dir, root));
       if (
         rel &&
@@ -251,14 +264,19 @@ function buildLockSignature(root) {
     });
   }
 
-  const manifest = readJsonOrRaw(path.join(context.workspaceRoot, "package.json"));
+  const manifest = readJsonOrRaw(
+    path.join(context.workspaceRoot, "package.json"),
+  );
   const workspaceMetadata =
     manifest?.kind === "json"
       ? pickKeys(manifest.value, WORKSPACE_METADATA_KEYS)
       : undefined;
   const packages = loaded.value.packages ?? {};
   const selectedPackages = {};
-  for (const key of [context.packageKey, ...BUILD_TOOL_PACKAGE_KEYS.map((name) => `node_modules/${name}`)]) {
+  for (const key of [
+    context.packageKey,
+    ...BUILD_TOOL_PACKAGE_KEYS.map((name) => `node_modules/${name}`),
+  ]) {
     if (key in packages) selectedPackages[key || ""] = packages[key];
   }
 
@@ -408,9 +426,9 @@ export function ensureBuild({ check = false, root = DEFAULT_ROOT } = {}) {
     if (state === "fresh") return;
     if (state === "missing") {
       console.error(
-        `[glyph-renderer] Missing built artifacts: ${missingArtifacts(root).join(
-          ", ",
-        )}.\nThis runtime expects prebuilt artifacts. ${BUILD_HINT}`,
+        `[glyph-renderer] Missing built artifacts: ${missingArtifacts(
+          root,
+        ).join(", ")}.\nThis runtime expects prebuilt artifacts. ${BUILD_HINT}`,
       );
     } else {
       console.error(

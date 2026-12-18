@@ -80,7 +80,7 @@ services:
   # ports, which would clash with an already-running stack. It also sets no
   # `restart` policy — a failed migration must stay failed and visible.
   #
-  # `npm run db:migrate` runs the baseline guard, then the verbose runtime
+  # `node --run db:migrate` runs the baseline guard, then the verbose runtime
   # migrator from scripts/migrate.mjs.
   # The adopt step is a no-op once `__drizzle_migrations` has rows; on a
   # pre-Drizzle database it records the baseline as already-applied instead of
@@ -95,7 +95,7 @@ services:
     profiles: ["migrate"]
     image: ${LYRICOVA_IMAGE:-ghcr.io/blueset/project-lyricova:nightly}
     working_dir: /app/packages/api
-    command: npm run db:migrate
+    command: ["node", "--run", "db:migrate"]
     environment:
       TZ: ${TZ:-UTC}
       DB_URI: ${DB_URI:-mysql://lyricova:lyricova@mysql:3306/lyricova?ssl=false}

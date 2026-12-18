@@ -1,10 +1,5 @@
 {
   "features": {
-    "ghcr.io/devcontainers-extra/features/yt-dlp:2": {
-      "version": "2.0.18",
-      "resolved": "ghcr.io/devcontainers-extra/features/yt-dlp@sha256:b98d5cfa1c8a03795af140bfd347d0838de64d1488e81886aa4c3b89d9067172",
-      "integrity": "sha256:b98d5cfa1c8a03795af140bfd347d0838de64d1488e81886aa4c3b89d9067172"
-    },
     "ghcr.io/devcontainers/features/common-utils:2": {
       "version": "2.5.9",
       "resolved": "ghcr.io/devcontainers/features/common-utils@sha256:cb0c4d3c276f157eed17935747e364178d75fee17f55c4e129966f64633deb3a",

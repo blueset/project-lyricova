@@ -104,41 +104,36 @@ build/                  tsc build output (gitignored - regenerate with `npm run 
 
 ## Build & test commands
 
-`cargo test`/`cargo check` only need a plain Rust toolchain (host target, no
-wasm32). `npm run build:wasm`/`npm run typecheck`/`npm run build` additionally
-need the `wasm32-unknown-unknown` target and `wasm-pack`
-(the latter is a package-local `devDependency` here - an npm-distributed
-launcher that fetches the matching prebuilt binary, so no separate global
-install/curl script is required once `npm install` has run for this
-workspace; `npx wasm-pack --version` works standalone too).
+Install [rustup](https://rustup.rs/) and system `tar`, then run `npm ci` at
+the repository root. Run the commands below in `packages/glyph-renderer/`
+so rustup selects the toolchain and WASM target from `rust-toolchain.toml`.
+The build script downloads only the pinned release archives for the host,
+verifies SHA-256 even on cache hits, and caches them under `target/wasm-tools/`.
+It does not use a global or npm-distributed `wasm-pack`.
 
 ```sh
-# One-time local setup. CI provisions stable Rust and this target automatically:
-rustup target add wasm32-unknown-unknown
-# NOTE: use rustup, not the OS package manager - e.g. Debian/Ubuntu's `apt`
-# `rustc` package is version 1.63, far too old for this crate's dependencies
-# (edition 2021 + current wasm-bindgen/rustybuzz require a current stable
-# toolchain; this was developed against rustc/cargo 1.97.1 via rustup).
-
-# From packages/glyph-renderer/:
-cargo check                 # fast native compile check
-cargo test                  # 63 native integration tests (shaping_tests.rs + layout_tests.rs + outline_tests.rs)
-npm run build:wasm          # wasm-pack build --target web --out-dir pkg
+rustup toolchain install    # one-time setup
+cargo check --locked        # fast native compile check
+cargo test --locked         # Rust tests on the host target
+npm run build:wasm          # web bindings and optimized WASM in pkg/
 npm run typecheck           # bootstraps missing/stale artifacts, then `tsc --noEmit`
 npm run build               # build:wasm then build:ts -> pkg/ + build/
 npm run test                # Rust tests, then the TypeScript/Vitest suite
 ```
 
-Verified in this environment: `cargo check`, `cargo test` (70/70 passing),
-`cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` (both
-clean), `wasm-pack build --target web` (produces a working
-`pkg/glyph_renderer_bg.wasm`), `tsc --noEmit`/`tsc` and `eslint ts` against
-the generated bindings, and an end-to-end smoke test driving the compiled
-`build/index.js` -> `pkg/glyph_renderer.js` -> `pkg/glyph_renderer_bg.wasm`
-chain from Node (registering two fonts; shaping mixed Latin+Hiragana+astral
-text with UTF-16 offsets and an OpenType feature; laying out a wrapped,
-bidi-reordered paragraph; querying `lineBreakOpportunities`; and confirming a
-thrown `Error` on invalid input).
+### Updating the build tools
+
+1. Change the compiler in `rust-toolchain.toml`. For a wasm-bindgen upgrade,
+   update `Cargo.toml`, the compatible `js-sys` crate, and `Cargo.lock` together.
+   The CLI version must exactly match the wasm-bindgen crate.
+2. For each changed tool update the release tag and SHA-256 digests in
+   `scripts/build-wasm.mjs` from the official [wasm-pack](https://github.com/wasm-bindgen/wasm-pack/releases),
+   [wasm-bindgen](https://github.com/wasm-bindgen/wasm-bindgen/releases), or
+   [Binaryen](https://github.com/WebAssembly/binaryen/releases) release.
+   `node scripts/build-wasm.mjs --prepare` checks the archives without compiling.
+3. Run the build and tests above, then run the jukebox browser tests. The
+   production `--check` hook fingerprints the pin files, not binaries on
+   `PATH`. Keep those files in the runtime image even though it never builds.
 
 ## Public API
 
@@ -397,32 +392,3 @@ to know which fonts to register and in what order.
   `Error.message` (see `ts/types.ts::ShapeErrorKind` for the taxonomy). Fine
   for this proof of concept; a future iteration could serialize the tagged
   enum instead if callers need to branch on error kind programmatically.
-
-## Root integration notes (for the parent agent)
-
-This package was built and validated entirely within
-`packages/glyph-renderer/` using a **package-local `Cargo.lock`** (no root
-manifests were touched). To make `npm run build`/`test`/`typecheck` work for
-this package in CI/dev environments, the parent will need to additionally
-provision, outside this package's control:
-
-1. **A Rust toolchain via [`rustup`](https://rustup.rs/)** (stable; developed
-   against `rustc`/`cargo` 1.97.1) with the `wasm32-unknown-unknown` target
-   (`rustup target add wasm32-unknown-unknown`). **Do not install Rust via the
-   OS package manager** - e.g. Debian/Ubuntu's `apt` `rustc` package was
-   observed to be a very old `1.63.0`, well below what this crate's
-   dependencies (`wasm-bindgen 0.2.126`, `rustybuzz 0.20`, edition 2021)
-   require.
-2. **`npm install` at the repo root** so npm workspaces links this package's
-   `devDependencies`, notably `wasm-pack` (an npm-distributed launcher, no
-   separate global/curl install needed - confirmed `npx wasm-pack@0.15.0`
-   works standalone too). This will update the root `package-lock.json`,
-   which I deliberately did not run/modify myself per the task's
-   instructions to leave root-manifest changes to the parent.
-3. `cargo test`/`cargo check` need no extra target (they run on the host
-   target), only the base Rust toolchain above.
-4. This package intentionally has **no root `turbo.json`/root `package.json`
-   changes** - turbo will simply skip tasks this package doesn't define
-   (there is no `dev` script, for example) which is standard turborepo
-   behavior, and the workspace's `workspaces: ["packages/*"]` glob already
-   picks this package up automatically.
