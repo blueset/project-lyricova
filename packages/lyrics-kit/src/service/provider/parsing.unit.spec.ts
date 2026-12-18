@@ -1,0 +1,115 @@
+import { LyricsSearchRequest } from "../lyricsSearchRequest.js";
+import { QQMusicProvider } from "./qqMusic.js";
+import { SongleProvider } from "./songle.js";
+import { SyairProvider } from "./syair.js";
+import { ViewLyricsProvider } from "./viewLyrics.js";
+
+const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock("axios", () => ({ default: { get, post } }));
+vi.mock("./helpers/qqMusic/decoder.js", () => ({
+  decodeQrc: (decoded: string) => decoded,
+}));
+
+const request = LyricsSearchRequest.fromInfo("Test", "Artist", 2);
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
+});
+
+describe("provider document parsing", () => {
+  it("reads only the first AtWiki lyrics section, skipping comments and navigation", async () => {
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    get
+      .mockResolvedValueOnce({
+        data: { url: "https://atwiki.test/1", data: [] },
+      })
+      .mockResolvedValueOnce({ data: { error: "No inline text" } })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: `<div id="wikibody"><div>
+          <h3>歌詞</h3><!-- section marker -->
+          <div>One &amp; two</div><div><a>Link</a></div>
+          <div><form>Form</form></div><div>Three</div>
+          <h3>Notes</h3><div>Ignored</div>
+          <h3>歌詞</h3><div>Another version</div>
+        </div></div>`,
+      });
+
+    const lyrics = await new SongleProvider().fetchLyrics({
+      name: "Test",
+      artist: "Artist",
+      code: "test",
+      id: 1,
+      durationSeconds: 2,
+    });
+    expect(lyrics?.lines.map((line) => line.content)).toEqual([
+      "One & two",
+      "",
+      "Three",
+    ]);
+  });
+
+  it("decodes Syair search links and preserves line boundaries in the entry", async () => {
+    get
+      .mockResolvedValueOnce({
+        status: 200,
+        data: '<div class="li"><a class="title" href="/item?a=1&amp;b=2">A &amp; B</a></div>',
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: '<pre id="entry">[00:00.00]One\r\n[00:01.00]A &amp; B</pre>',
+      });
+    const [lyrics] = await new SyairProvider().getLyrics(request);
+    expect(lyrics.metadata.providerToken).toBe("/item?a=1&b=2");
+    expect(lyrics.lines.map((line) => line.content)).toEqual(["One", "A & B"]);
+  });
+
+  it("keeps ViewLyrics attributes case-insensitive and skips incomplete records", async () => {
+    post.mockResolvedValueOnce({
+      status: 200,
+      data: `<results><fileinfo Link="missing.lrc"/>
+        <FileInfo Link="test.lrc" Artist="Artist" Title="A &amp; B" Album="Album" TimeLength="2"/>
+      </results>`,
+    });
+    const results = await new ViewLyricsProvider().searchLyrics(request);
+    expect(results).toMatchObject([
+      { link: "test.lrc", title: "A & B", timelength: 2 },
+    ]);
+  });
+
+  it("preserves QQ Music XML attributes, CDATA and word timing in both QRC formats", async () => {
+    const token = {
+      id: 1,
+      mid: "1",
+      title: "Test",
+      interval: 2,
+      singer: [],
+      album: { title: "Album" },
+    };
+    const xml = `<QrcInfos><Lyric_1 LyricContent="[1000,500]A&amp;B(1000,500)&#10;[1500,500]C(1500,500)"/></QrcInfos>`;
+    const success = (data: object) => ({
+      status: 200,
+      data: { code: 0, request: { code: 0, data } },
+    });
+    post
+      .mockResolvedValueOnce(success({ session: { uid: 1, sid: "test" } }))
+      .mockResolvedValueOnce(success({ qrc_t: 1, lyric: xml }))
+      .mockResolvedValueOnce({
+        status: 200,
+        data: `<!--<lyric><content><![CDATA[${xml}]]></content></lyric>-->`,
+      });
+
+    const provider = new QQMusicProvider();
+    const current = await provider.fetchLyricsQrc(token);
+    const legacy = await provider.fetchLyricsLegacyQrc(token);
+    for (const lyrics of [current, legacy]) {
+      expect(lyrics?.lines[0].content).toBe("A&B");
+      expect(lyrics?.lines[0].attachments.timeTag?.tags).toMatchObject([
+        { index: 0, timeTag: 0 },
+        { index: 3, timeTag: 0.5 },
+      ]);
+      expect(lyrics?.lines[1]).toMatchObject({ content: "C", position: 1.5 });
+    }
+  });
+});

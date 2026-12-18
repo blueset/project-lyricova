@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import { requireNumericParams } from "../utils/numericParam.js";
 import { Router } from "express";
 import { getJson, getText, HttpError } from "../utils/httpFetch.js";
-import cheerio from "cheerio";
+import { load } from "cheerio";
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "../drizzle/client.js";
 import { Songs } from "../drizzle/schema.js";
@@ -44,7 +44,7 @@ export class LyricsProvidersController {
       });
     }
     const urlRegex = /(?<=pageid=)\d+/;
-    const $ = cheerio.load(response.data);
+    const $ = load(response.data);
     const nodes = $("#wikibody ul li");
     const data = nodes
       .filter((_, elm) => {
@@ -91,7 +91,7 @@ export class LyricsProvidersController {
         error: response.data,
       });
     }
-    const $ = cheerio.load(response.data);
+    const $ = load(response.data);
     const titleNode = $("h2");
     if (!titleNode) {
       return res.status(404).json({
