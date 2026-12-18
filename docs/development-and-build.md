@@ -36,8 +36,7 @@ git-ignored), so some changes require a regeneration step before types line up.
   field; CI and container builds enable it automatically.
 - `lyrics-kit` supports Node.js 22 or newer when consumed as a standalone
   package.
-- A stable Rust toolchain via [`rustup`](https://rustup.rs/) with the
-  `wasm32-unknown-unknown` target, only for building `@lyricova/glyph-renderer`
+- [`rustup`](https://rustup.rs/) and system `tar`, only for building `@lyricova/glyph-renderer`
   (consumed by `jukebox`'s "Glyph Canvas (PoC)" lyrics renderer) — see
   [§ 4.1](#41-glyph-renderer-wasm-artifacts) for exact requirements and
   [`docs/glyph-canvas-poc.md`](./glyph-canvas-poc.md) for the feature this
@@ -137,8 +136,7 @@ Cold-start caveats on a **fresh checkout / clean tree**:
    by hand: `jukebox`'s `predev` hook bootstraps the package (building it only if
    an artifact is missing) before `next dev` starts, both under `npm run dev` and
    `npm run dev -w @lyricova/jukebox`. The first clean start therefore pays a
-   one-time `wasm-pack` build (needs a stable Rust toolchain + the
-   `wasm32-unknown-unknown` target); subsequent starts are instant no-ops.
+   one-time `wasm-pack` build; subsequent starts reuse the artifacts.
 
 Ports: **jukebox → 8082**, **blog/lyricova → 8081**. `api` needs a `.env` with a
 **parseable** `DB_URI` (the emit only creates a lazy pool — a reachable database
@@ -216,6 +214,14 @@ the package at build/dev time and serves `pkg/glyph_renderer_bg.wasm` at runtime
 via `/api/glyph-renderer/wasm` (see
 `packages/jukebox/src/app/api/glyph-renderer/wasm/`).
 
+The devcontainer, CI and Docker use the package-local `rust-toolchain.toml`.
+On a host with rustup, run `(cd packages/glyph-renderer && rustup toolchain install)`
+to provision the selected compiler and `wasm32-unknown-unknown`. Run `npm ci`
+at the root. The first WASM build verifies and caches upstream release archives
+for wasm-pack, wasm-bindgen and Binaryen. No global `wasm-pack`, npm installer
+script approval, or manual `wasm-opt` installation is needed. See the
+[tool update procedure](../packages/glyph-renderer/README.md#updating-the-build-tools).
+
 How each entry point ensures the artifacts exist **before** jukebox needs them:
 
 | Entry point                                 | How glyph-renderer is built first                                                                                                     |
@@ -243,9 +249,9 @@ can't recurse into the hook):
 
 - **Staleness** — it records a content **fingerprint** of the real build inputs
   (Rust `src/*.rs`, `ts/*.ts` excluding tests, `Cargo.toml`/`Cargo.lock`,
-  `tsconfig.json`, the build-related `package.json` scripts + tool versions,
-  and the relevant extracted `package-lock.json` subset for `typescript` /
-  `wasm-pack`) at `build/.glyph-inputs.hash` (written by glyph-renderer's
+  `rust-toolchain.toml`, `scripts/build-wasm.mjs` including release digests,
+  `tsconfig.json`, the build-related `package.json` scripts and the TypeScript
+  lockfile subset) at `build/.glyph-inputs.hash` (written by glyph-renderer's
   `postbuild` hook). A bootstrap is a no-op only when every artifact exists
   **and** the fingerprint matches; it rebuilds when any input changed
   (content-based, so it survives clone/checkout mtime churn and won't serve
@@ -453,8 +459,8 @@ not usable in the runtime image.
 
 The `Dockerfile` is multi-stage. Its `runtime` target (used by `lyricova` and
 `lyricova-build`) compiles **every** package inside the image — including the
-`glyph-renderer` Rust/wasm crate, for which the builder stage provisions a
-stable toolchain plus `wasm32-unknown-unknown`:
+`glyph-renderer` Rust/wasm crate, for which the builder stage provisions the
+pinned toolchain plus `wasm32-unknown-unknown`:
 
 ```bash
 docker compose --profile build up -d --build lyricova-build
@@ -473,8 +479,9 @@ the build `RUN`; local/Compose builds without it continue with Turbo's local
 cache. See [Container publishing](./container-publishing.md).
 
 Its `host-build` target is the **prebuilt-artifact** runtime: OS deps only
-(mecab, `yt-dlp`, ffmpeg, `concurrently`), with the repo bind-mounted at `/app`,
-so the container serves the artifacts you built on the **host** first:
+(MeCab, `yt-dlp`, Deno, FFmpeg), with the repo bind-mounted at `/app`.
+The mount must include `node_modules` for the lockfile-managed `concurrently`
+supervisor and the artifacts you built on the **host** first:
 
 ```bash
 npm run build            # host: turbo build (incl. glyph-renderer pkg/ + build/)

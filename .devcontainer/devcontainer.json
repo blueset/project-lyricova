@@ -29,10 +29,7 @@
       "version": "latest"
     },
     "ghcr.io/devcontainers/features/github-cli:1": {},
-    "ghcr.io/devcontainers/features/copilot-cli:1": {},
-    "ghcr.io/devcontainers-extra/features/yt-dlp:2": {
-      "version": "latest"
-    }
+    "ghcr.io/devcontainers/features/copilot-cli:1": {}
   },
 
   // Use 'forwardPorts' to make a list of ports inside the container available locally.

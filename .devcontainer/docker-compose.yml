@@ -10,10 +10,10 @@ services:
     build:
       context: ..
       dockerfile: ./Dockerfile
+      target: toolchain
     environment:
       NODE_ENV: development
       DB_URI: mysql://lyricova:lyricova@mysql/lyricova?ssl=false&allowPublicKeyRetrieval=true
-      YTDLP_PATH: /usr/local/py-utils/bin/yt-dlp
       MUSIC_FILES_PATH: /var/music/
     env_file: []
     ports: []

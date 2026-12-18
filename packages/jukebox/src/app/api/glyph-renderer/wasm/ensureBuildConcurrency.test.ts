@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -72,14 +73,13 @@ function basePackageJson() {
     author: "fixture",
     scripts: {
       build: "node fake-build.mjs",
-      "build:wasm": "wasm-pack build --target web --out-dir pkg",
+      "build:wasm": "node scripts/build-wasm.mjs",
       "build:ts": "tsc",
       lint: "eslint .",
     },
     devDependencies: {
       eslint: "^9.39.2",
       typescript: "^6.0.3",
-      "wasm-pack": "^0.15.0",
     },
   };
 }
@@ -87,11 +87,18 @@ function basePackageJson() {
 function seedPackage(root: string) {
   mkdirSync(path.join(root, "src"), { recursive: true });
   mkdirSync(path.join(root, "ts"), { recursive: true });
+  mkdirSync(path.join(root, "scripts"), { recursive: true });
   writeJson(path.join(root, "package.json"), basePackageJson());
   writeFileSync(path.join(root, "fake-build.mjs"), FAKE_BUILD);
   writeFileSync(path.join(root, "src", "lib.rs"), "fn main() {}\n");
   writeFileSync(path.join(root, "ts", "index.ts"), "export const x = 1;\n");
-  writeFileSync(path.join(root, "Cargo.toml"), "[package]\nname = \"fx\"\n");
+  writeFileSync(path.join(root, "Cargo.toml"), '[package]\nname = "fx"\n');
+  writeFileSync(path.join(root, "Cargo.lock"), "version = 4\n");
+  writeFileSync(
+    path.join(root, "rust-toolchain.toml"),
+    '[toolchain]\nchannel = "1.100.1"\n',
+  );
+  writeFileSync(path.join(root, "scripts", "build-wasm.mjs"), "export {};\n");
   writeFileSync(path.join(root, "tsconfig.json"), "{}\n");
 }
 
@@ -114,10 +121,6 @@ function makeWorkspaceLock() {
       "node_modules/typescript": {
         version: "6.0.3",
         integrity: "sha512-typescript",
-      },
-      "node_modules/wasm-pack": {
-        version: "0.15.0",
-        integrity: "sha512-wasm-pack",
       },
     },
   };
@@ -180,9 +183,13 @@ function ensureSync(
   root: string,
   args: string[] = [],
 ): ReturnType<typeof spawnSync> {
-  return spawnSync(process.execPath, [ensureScript, `--root=${root}`, ...args], {
-    encoding: "utf8",
-  });
+  return spawnSync(
+    process.execPath,
+    [ensureScript, `--root=${root}`, ...args],
+    {
+      encoding: "utf8",
+    },
+  );
 }
 
 function ensureAsync(
@@ -190,7 +197,11 @@ function ensureAsync(
   args: string[] = [],
 ): Promise<{ status: number | null; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [ensureScript, `--root=${root}`, ...args]);
+    const child = spawn(process.execPath, [
+      ensureScript,
+      `--root=${root}`,
+      ...args,
+    ]);
     let stderr = "";
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (d) => (stderr += d));
@@ -207,6 +218,27 @@ afterEach(() => {
 });
 
 describe("glyph-renderer ensure-build lifecycle", () => {
+  it("rejects an unverified tool download before unpacking or caching it", () => {
+    const { root } = makeStandaloneFixture();
+    copyFileSync(
+      path.join(glyphDir, "scripts", "build-wasm.mjs"),
+      path.join(root, "scripts", "build-wasm.mjs"),
+    );
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `globalThis.fetch = async () => new Response("wrong bytes");
+         process.argv.push("--prepare");
+         await import("./scripts/build-wasm.mjs");`,
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/SHA-256 mismatch/);
+  });
+
   it("builds when artifacts are missing", () => {
     const fixture = makeStandaloneFixture();
     const result = ensureSync(fixture.root);
@@ -247,9 +279,12 @@ describe("glyph-renderer ensure-build lifecycle", () => {
     expect(ensureSync(fixture.root).status).toBe(0);
     expect(buildCount(fixture.root)).toBe(1);
 
-    updateJson<FixturePackageJson>(path.join(fixture.root, "package.json"), (pkg) => {
-      pkg.devDependencies.typescript = "^6.0.99";
-    });
+    updateJson<FixturePackageJson>(
+      path.join(fixture.root, "package.json"),
+      (pkg) => {
+        pkg.devDependencies.typescript = "^6.0.99";
+      },
+    );
 
     const checked = ensureSync(fixture.root, ["--check"]);
     expect(checked.status).toBe(1);
@@ -288,12 +323,15 @@ describe("glyph-renderer ensure-build lifecycle", () => {
 
     writeFileSync(path.join(fixture.root, "ts", "index.spec.ts"), "test\n");
     writeFileSync(path.join(fixture.root, "README.md"), "docs\n");
-    updateJson<FixturePackageJson>(path.join(fixture.root, "package.json"), (pkg) => {
-      pkg.description = "docs-only metadata change";
-      pkg.author = "still irrelevant";
-      pkg.scripts.lint = "eslint . --cache";
-      pkg.devDependencies.eslint = "^99.0.0";
-    });
+    updateJson<FixturePackageJson>(
+      path.join(fixture.root, "package.json"),
+      (pkg) => {
+        pkg.description = "docs-only metadata change";
+        pkg.author = "still irrelevant";
+        pkg.scripts.lint = "eslint . --cache";
+        pkg.devDependencies.eslint = "^99.0.0";
+      },
+    );
     writeJson(path.join(fixture.sandbox, "package.json"), {
       name: "not-a-workspace-root",
       private: true,
@@ -315,38 +353,23 @@ describe("glyph-renderer ensure-build lifecycle", () => {
     expect(buildCount(fixture.root)).toBe(1);
   });
 
-  it("becomes fresh again after an exact revert of tracked metadata changes", () => {
-    const fixture = makeWorkspaceFixture();
-    expect(fixture.workspaceRoot).toBeDefined();
-
-    expect(ensureSync(fixture.root).status).toBe(0);
-    expect(buildCount(fixture.root)).toBe(1);
-
-    const packagePath = path.join(fixture.root, "package.json");
-    const lockPath = path.join(fixture.workspaceRoot!, "package-lock.json");
-    const originalPackage = readFileSync(packagePath, "utf8");
-    const originalLock = readFileSync(lockPath, "utf8");
-
-    updateJson<FixturePackageJson>(packagePath, (pkg) => {
-      pkg.devDependencies["wasm-pack"] = "^0.15.99";
-      pkg.scripts["build:wasm"] =
-        "wasm-pack build --target bundler --out-dir pkg";
-    });
-    updateJson<WorkspaceLock>(lockPath, (lock) => {
-      lock.packages["packages/glyph-ensure-fixture"].devDependencies["wasm-pack"] =
-        "^0.15.99";
-      lock.packages["node_modules/wasm-pack"].version = "0.15.99";
-    });
-
-    expect(ensureSync(fixture.root, ["--check"]).status).toBe(1);
-
-    writeFileSync(packagePath, originalPackage);
-    writeFileSync(lockPath, originalLock);
-
-    expect(ensureSync(fixture.root, ["--check"]).status).toBe(0);
-    expect(ensureSync(fixture.root).status).toBe(0);
-    expect(buildCount(fixture.root)).toBe(1);
-  });
+  it.each(["rust-toolchain.toml", "scripts/build-wasm.mjs", "Cargo.lock"])(
+    "rejects a changed %s at prestart and accepts an exact revert without rebuilding",
+    (input) => {
+      const { root } = makeWorkspaceFixture();
+      expect(ensureSync(root).status).toBe(0);
+      const file = path.join(root, input);
+      const original = readFileSync(file, "utf8");
+      writeFileSync(file, `${original}changed\n`);
+      const stale = ensureSync(root, ["--check"]);
+      expect(stale.status).toBe(1);
+      expect(stale.stderr).toMatch(/STALE/);
+      writeFileSync(file, original);
+      expect(ensureSync(root, ["--check"]).status).toBe(0);
+      expect(ensureSync(root).status).toBe(0);
+      expect(buildCount(root)).toBe(1);
+    },
+  );
 
   describe("--check (verify only)", () => {
     it("fails with 'Missing' guidance when artifacts are absent", () => {
@@ -379,26 +402,22 @@ describe("glyph-renderer ensure-build lifecycle", () => {
     });
   });
 
-  it(
-    "serialises truly concurrent callers into a single build",
-    async () => {
-      const fixture = makeStandaloneFixture();
+  it("serialises truly concurrent callers into a single build", async () => {
+    const fixture = makeStandaloneFixture();
 
-      const [a, b] = await Promise.all([
-        ensureAsync(fixture.root),
-        ensureAsync(fixture.root),
-      ]);
+    const [a, b] = await Promise.all([
+      ensureAsync(fixture.root),
+      ensureAsync(fixture.root),
+    ]);
 
-      expect(a.status).toBe(0);
-      expect(b.status).toBe(0);
-      expect(buildCount(fixture.root)).toBe(1);
-      expect(wasmIsValid(fixture.root)).toBe(true);
+    expect(a.status).toBe(0);
+    expect(b.status).toBe(0);
+    expect(buildCount(fixture.root)).toBe(1);
+    expect(wasmIsValid(fixture.root)).toBe(true);
 
-      const combined = a.stderr + b.stderr;
-      const builds = combined.match(/Building .* artifacts/g) ?? [];
-      expect(builds).toHaveLength(1);
-      expect(combined).toMatch(/Waiting for a concurrent glyph-renderer build/);
-    },
-    30_000,
-  );
+    const combined = a.stderr + b.stderr;
+    const builds = combined.match(/Building .* artifacts/g) ?? [];
+    expect(builds).toHaveLength(1);
+    expect(combined).toMatch(/Waiting for a concurrent glyph-renderer build/);
+  }, 30_000);
 });

@@ -124,7 +124,8 @@ in VocaDB.net.</small>
     `API_PORT`/`LYRICOVA_PORT`/`JUKEBOX_PORT` and `API_INTERNAL_URL` (all three
     processes share one network namespace). `FFMPEG_PATH` is left unset on
     purpose — the code falls back to `ffmpeg` on `PATH`, which the image
-    provides.
+    provides. Both containers use `/usr/local/bin/yt-dlp`; remove any old
+    `/usr/local/py-utils/bin/yt-dlp` override when rebuilding the devcontainer.
   - For the production sibling domains, set `AUTH_ALLOWED_HOSTS` to both hosts
     and the internal API host (`localhost:8083` by default),
     `AUTH_TRUSTED_ORIGINS` and `WEBAUTHN_ORIGINS` to their exact HTTPS origins,
@@ -142,8 +143,8 @@ in VocaDB.net.</small>
     npm run build
     ```
     This is a topological Turborepo build. It also compiles the
-    `@lyricova/glyph-renderer` Rust/wasm crate (via `wasm-pack`, needing a
-    stable Rust toolchain + the `wasm32-unknown-unknown` target) into its
+    `@lyricova/glyph-renderer` Rust/wasm crate (install `rustup` and `tar`;
+    the package selects its compiler, WASM target and verified tools) into its
     git-ignored `pkg/` (WASM) and `build/` (JS) — `@lyricova/jukebox` imports
     these at build time and serves the WASM at runtime. Jukebox's own
     `dev`/`build`/`start` also bootstrap the crate automatically; see

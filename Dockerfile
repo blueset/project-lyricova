@@ -3,6 +3,7 @@
 # Project Lyricova image, built in stages:
 #
 #   os-base    - runtime OS dependencies (mecab + neologd, ffmpeg, yt-dlp).
+#   toolchain  - pinned Rust/WASM tools; also the devcontainer base.
 #   builder    - full npm install + Rust/wasm toolchain; compiles every package.
 #   prod-deps  - the same lockfile installed with `--omit=dev`.
 #   serve-base - the process supervisor + ports + CMD shared by both runtimes.
@@ -19,27 +20,40 @@
 ##############################################################################
 # Stage: os-base - OS packages shared by the build and the runtime.
 ##############################################################################
+FROM denoland/deno:bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 AS deno
+
+FROM scratch AS dictionary-sources
+ADD --checksum=sha256:65335eea9ba75cdcf9707b0a4727db95df1b359073377674939fb27a7c96c673 \
+    https://codeload.github.com/neologd/mecab-ipadic-neologd/tar.gz/abc61e33d8be3d0ead202e6b1df064c72d5ccf11 /neologd.tar.gz
+ADD --checksum=sha256:b62f527d881c504576baed9c6ef6561554658b175ce6ae0096a60307e49e3523 \
+    https://deb.debian.org/debian/pool/main/m/mecab-ipadic/mecab-ipadic_2.7.0-20070801+main.orig.tar.gz /ipadic.tar.gz
+
 FROM node:24.24.0-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624 AS os-base
 
 WORKDIR /app
 
-# Install mecab and mecab-ipadic-neologd, plus ffmpeg and the Python used for
-# yt-dlp. `git`/`make`/`curl`/`xz-utils`/`file` are build inputs for neologd.
+ARG FFMPEG_VERSION=7:5.1.9-0+deb12u1
+ARG MECAB_VERSION=0.996-14+b14
 RUN apt-get update && apt-get install -y \
-    mecab libmecab-dev mecab-ipadic-utf8 git make curl xz-utils file ffmpeg \
-    python3 python3-venv \
+    mecab=${MECAB_VERSION} libmecab-dev=${MECAB_VERSION} \
+    mecab-ipadic-utf8=2.7.0-20070801+main-3 ffmpeg=${FFMPEG_VERSION} \
+    make curl xz-utils file python3 python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
-# Make sudo dummy replacement, so we don't weaken docker security.
-RUN printf '#!/bin/bash\n"$@"\n' > /usr/bin/sudo && chmod +x /usr/bin/sudo
-
-RUN git clone --depth 1 https://github.com/neologd/mecab-ipadic-neologd.git /tmp/neologd && \
-    /tmp/neologd/bin/install-mecab-ipadic-neologd -n -a -y && \
+# Seed the expected IPADIC archive and omit -n: that flag updates to git HEAD.
+RUN --network=none --mount=type=bind,from=dictionary-sources,target=/mnt/dicts \
+    mkdir -p /tmp/neologd/build && \
+    tar -xzf /mnt/dicts/neologd.tar.gz --strip-components=1 -C /tmp/neologd && \
+    cp /mnt/dicts/ipadic.tar.gz /tmp/neologd/build/mecab-ipadic-2.7.0-20070801.tar.gz && \
+    /tmp/neologd/bin/install-mecab-ipadic-neologd -a -y -u -p /usr/local/share/mecab-ipadic-neologd && \
+    test -s /usr/local/share/mecab-ipadic-neologd/sys.dic && \
     rm -rf /tmp/neologd
 
-RUN python3 -m venv /opt/yt-dlp && \
-    /opt/yt-dlp/bin/pip install --upgrade pip && \
-    /opt/yt-dlp/bin/pip install "yt-dlp[default,curl-cffi]" && \
+COPY --from=deno /deno /usr/local/bin/deno
+RUN --mount=type=bind,source=docker/requirements.txt,target=/tmp/requirements.txt \
+    python3 -m venv /opt/yt-dlp && \
+    /opt/yt-dlp/bin/pip install --no-cache-dir --only-binary=:all: -r /tmp/requirements.txt && \
+    /opt/yt-dlp/bin/pip check && \
     ln -s /opt/yt-dlp/bin/yt-dlp /usr/local/bin/yt-dlp
 
 # Corepack does not shim npm by default. Enable its npm shim so every stage uses
@@ -52,36 +66,39 @@ COPY package.json ./
 RUN corepack enable npm && npm --version
 
 COPY mecabrc /etc/
+COPY packages/api/mecabUserDict/CustomDictWeightedCombined.dic ./packages/api/mecabUserDict/
 
 ENV YTDLP_PATH=/usr/local/bin/yt-dlp
 ENV MUSIC_FILES_PATH=/var/music/
 
 
 ##############################################################################
-# Stage: builder - compiles every workspace package from source.
-#
-# NODE_ENV is deliberately left unset here: `npm ci` treats NODE_ENV=production
-# exactly like `--omit=dev` and would drop the 500+ devDependencies that the
-# build needs (turbo, typescript, wasm-pack, ...).
+# Stage: toolchain - also used by the devcontainer, never by the runtime.
 ##############################################################################
-FROM os-base AS builder
+FROM os-base AS toolchain
 
-# `@lyricova/glyph-renderer` compiles a Rust crate to wasm. wasm-pack itself is
-# already a devDependency, but it needs a stable toolchain + the wasm target.
-#
-# The toolchain is installed to rustup's DEFAULT location ($HOME/.rustup +
-# $HOME/.cargo) rather than a relocated RUSTUP_HOME/CARGO_HOME: Turborepo runs
-# every task in strict env mode, which passes PATH through but STRIPS
-# RUSTUP_HOME and CARGO_HOME. With a relocated toolchain the `cargo` proxy is
-# still on PATH but can no longer find its settings, and the wasm build dies
-# with "rustup could not choose a version of cargo to run ... no default is
-# configured". Keeping the default location makes the toolchain discoverable
-# from PATH alone. (This also matches CI, which uses dtolnay/rust-toolchain.)
+# Keep rustup's default home: Turbo's strict environment forwards PATH,
+# but not relocated RUSTUP_HOME or CARGO_HOME values.
 ENV PATH=/root/.cargo/bin:$PATH
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
-    sh -s -- -y --no-modify-path --profile minimal \
-    --default-toolchain stable --target wasm32-unknown-unknown \
-    && cargo --version && rustc --version
+ARG TARGETARCH
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) arch=x86_64; sha=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13 ;; \
+      arm64) arch=aarch64; sha=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125 ;; \
+      *) echo "Unsupported Rust build host: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 3 "https://static.rust-lang.org/rustup/archive/1.29.4/$arch-unknown-linux-gnu/rustup-init" -o /tmp/rustup-init; \
+    echo "$sha  /tmp/rustup-init" | sha256sum -c -; \
+    chmod +x /tmp/rustup-init; \
+    /tmp/rustup-init -y --no-modify-path --default-toolchain none --profile minimal; \
+    rm /tmp/rustup-init
+
+COPY packages/glyph-renderer/rust-toolchain.toml ./packages/glyph-renderer/
+RUN cd packages/glyph-renderer && rustup toolchain install --no-self-update && rustc --version
+
+FROM toolchain AS builder
+COPY packages/glyph-renderer/scripts/build-wasm.mjs ./packages/glyph-renderer/scripts/
+RUN node packages/glyph-renderer/scripts/build-wasm.mjs --prepare
 
 # Install dependencies from the manifests alone so this layer is cached until
 # the lockfile or a package.json actually changes. The root package.json was
@@ -211,8 +228,6 @@ RUN npm ci --omit=dev --no-audit --no-fund
 FROM os-base AS serve-base
 
 ENV NODE_ENV=production
-ENV DENO_INSTALL=/usr/local
-ENV PATH="${DENO_INSTALL}/bin:${PATH}"
 
 # Defaults matching docker-compose; override via the environment.
 ENV LYRICOVA_PORT=8001
@@ -225,19 +240,13 @@ ENV API_PORT=8083
 # still overridable (e.g. if the API is ever split into its own container).
 ENV API_INTERNAL_URL=http://localhost:8083
 
-RUN apt-get update && apt-get install -y unzip \
-    && rm -rf /var/lib/apt/lists/* \
-    && curl -fsSL https://deno.land/install.sh | sh \
-    && deno --version \
-    && npm install -g concurrently
-
 EXPOSE 8001 8002
 
 VOLUME ["/var/music"]
 
 # Start the API, the blog and the jukebox concurrently. concurrently runs each
 # command through a shell, so the $PORT variables expand at container start.
-CMD ["concurrently", "-n", "api,lyricova,jukebox", "-c", "yellow,green,blue", "--restart-tries", "-1", "cd packages/api && npm run start", "cd packages/lyricova && npm run start -- -p $LYRICOVA_PORT", "cd packages/jukebox && npm run start -- -p $JUKEBOX_PORT"]
+CMD ["./node_modules/.bin/concurrently", "-n", "api,lyricova,jukebox", "-c", "yellow,green,blue", "--restart-tries", "-1", "cd packages/api && npm run start", "cd packages/lyricova && npm run start -- -p $LYRICOVA_PORT", "cd packages/jukebox && npm run start -- -p $JUKEBOX_PORT"]
 
 
 ##############################################################################
@@ -279,6 +288,7 @@ COPY --from=builder /app/packages/glyph-renderer/src ./packages/glyph-renderer/s
 COPY --from=builder /app/packages/glyph-renderer/ts ./packages/glyph-renderer/ts
 COPY --from=builder /app/packages/glyph-renderer/Cargo.toml ./packages/glyph-renderer/
 COPY --from=builder /app/packages/glyph-renderer/Cargo.lock ./packages/glyph-renderer/
+COPY --from=builder /app/packages/glyph-renderer/rust-toolchain.toml ./packages/glyph-renderer/
 COPY --from=builder /app/packages/glyph-renderer/tsconfig.json ./packages/glyph-renderer/
 
 # The API serves several assets straight from `src/` (fonts via
@@ -289,7 +299,6 @@ COPY --from=builder /app/packages/api/dist ./packages/api/dist
 COPY --from=builder /app/packages/api/src ./packages/api/src
 COPY --from=builder /app/packages/api/drizzle ./packages/api/drizzle
 COPY --from=builder /app/packages/api/schema.graphql ./packages/api/
-COPY --from=builder /app/packages/api/mecabUserDict/CustomDictWeightedCombined.dic ./packages/api/mecabUserDict/
 
 # Everything `npm run db:migrate` needs, so migrations can be applied from the
 # published image (`docker compose --profile migrate run --rm migrate`) without
