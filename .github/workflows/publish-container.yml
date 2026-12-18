@@ -19,12 +19,26 @@ on:
   push:
     branches: [master]
   workflow_dispatch:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - "docker-compose*.yml"
+      - package.json
+      - package-lock.json
+      - "packages/*/package.json"
+      - packages/api/src/drizzle/mysqlPool.ts
+      - packages/api/src/drizzle/client.ts
+      - packages/api/scripts/adopt-drizzle-baseline.mjs
+      - packages/api/scripts/migrate.mjs
+      - "packages/glyph-renderer/Cargo.*"
+      - .github/workflows/publish-container.yml
 
 concurrency:
   # Never let two publishes race for the same mutable `:nightly` tag. This one
   # does not cancel in progress: a half-pushed image is worse than a slow queue.
-  group: publish-container
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('validate-container-pr-{0}', github.event.pull_request.number) || 'publish-container' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # `github.repository` is already lowercase for this repo; docker/metadata-action
@@ -34,6 +48,7 @@ env:
 jobs:
   publish:
     name: Build runtime image & push :nightly
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -55,13 +70,15 @@ jobs:
       # toolchain + cargo target dir and two Next builds, on top of a ~1.5 GB
       # runtime base, then the image is exported to the local daemon for the
       # smoke test. Reclaim the preinstalled toolchains we don't use (~20 GB).
-      - name: Free disk space
+      - &free-disk
+        name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
                       /usr/local/share/boost /opt/hostedtoolcache/CodeQL
           df -h /
 
-      - uses: docker/setup-buildx-action@v4
+      - &setup-buildx
+        uses: docker/setup-buildx-action@v4
 
       - uses: docker/login-action@v4
         with:
@@ -135,9 +152,10 @@ jobs:
       # `pkg/`+`build/` are present AND match a fingerprint re-derived from the
       # crate sources, and the API reads fonts from `src/`, not `dist/`.
       - name: Smoke-test the image
-        run: |
+        env:
+          IMAGE_REF: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
+        run: &smoke-runtime |
           set -euo pipefail
-          IMAGE_REF="$(printf '%s\n' "${{ steps.meta.outputs.tags }}" | head -n1)"
           echo "Testing $IMAGE_REF"
 
           echo '--- glyph-renderer artifacts (jukebox prestart hook) ---'
@@ -210,3 +228,65 @@ jobs:
             echo
             echo "Pull with \`docker pull ${{ env.IMAGE }}:nightly\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  validate-image:
+    name: Build & smoke-test runtime image (no publish)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - *free-disk
+      - *setup-buildx
+      - name: Build candidate without release secrets
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: runtime
+          tags: lyricova:pr
+          load: true
+          push: false
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
+          provenance: false
+      - name: Smoke-test the image
+        env:
+          IMAGE_REF: lyricova:pr
+        run: *smoke-runtime
+      - name: Check pinned MySQL authentication with a cold cache
+        env:
+          COMPOSE_FILE: docker-compose.yml:docker-compose.mysql-key.yml
+          COMPOSE_PROJECT_NAME: mysql-check-${{ github.run_id }}-${{ github.run_attempt }}
+          COMPOSE_PROFILES: migrate
+          LYRICOVA_IMAGE: lyricova:pr
+          LYRICOVA_PULL_POLICY: never
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          cp docker-compose.yml docker-compose.mysql-key.yml "$tmp/"
+          cd "$tmp"
+          touch .env
+          trap 'docker compose down --volumes' EXIT
+          docker compose up -d --wait --wait-timeout 180 mysql
+          docker compose cp mysql:/var/lib/mysql/public_key.pem ./mysql-public-key.pem
+          docker compose run --rm --no-deps --pull never migrate
+
+          # The baseline guard can warm the account cache for the migrator.
+          # Require full TCP authentication independently in both and the API.
+          docker compose stop mysql
+          docker compose up -d --wait --wait-timeout 180 mysql
+          docker compose run --rm --no-deps --pull never migrate node scripts/migrate.mjs
+          docker compose stop mysql
+          docker compose up -d --wait --wait-timeout 180 mysql
+          docker compose run --rm --no-deps -w /app/packages/api lyricova \
+            node --input-type=module -e '
+              import { pool } from "./dist/drizzle/client.js";
+              try {
+                await pool.query("SELECT 1 FROM __drizzle_migrations LIMIT 1");
+              } finally {
+                await pool.end();
+              }
+            '

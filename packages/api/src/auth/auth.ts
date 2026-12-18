@@ -5,6 +5,7 @@ import { admin, username } from "better-auth/plugins";
 import { passkey } from "@better-auth/passkey";
 import { db, fullSchema } from "../drizzle/client.js";
 import { authConfig } from "./config.js";
+import { sessionCreatedAtForStorage } from "./freshSessionPolicy.js";
 import { hashPassword, verifyPassword } from "./password.js";
 import logger from "../utils/logger.js";
 
@@ -35,6 +36,15 @@ export const auth = betterAuth({
     provider: "mysql",
     schema: fullSchema,
   }),
+  databaseHooks: {
+    session: {
+      create: {
+        before: async ({ createdAt }) => ({
+          data: { createdAt: sessionCreatedAtForStorage(createdAt) },
+        }),
+      },
+    },
+  },
   emailAndPassword: {
     enabled: true,
     disableSignUp: true,

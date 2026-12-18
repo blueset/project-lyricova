@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config as loadEnv } from "dotenv";
-import mysql from "mysql2/promise";
+import { createMysqlPool } from "../src/drizzle/mysqlPool.ts";
 
 const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -42,7 +42,7 @@ if (baselineTables.length === 0) {
 }
 
 async function adoptBaseline() {
-  const pool = mysql.createPool(dbUri);
+  const pool = createMysqlPool(dbUri);
   try {
     const [existingRows] = await pool.query(
       "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()",
