@@ -358,7 +358,6 @@ const InnerRowRenderer = forwardRef<HTMLDivElement, RingollCanvasRowProps>(
               // and coloured one step behind whatever that text is painting.
               fontSize: translationFontSize(glyphFontSize),
               color: unsung ? UNSUNG_TRANSLATION_COLOR : SUNG_TRANSLATION_COLOR,
-              // @ts-expect-error TypeScript doesn't know about the `wordBreak` property
               wordBreak: "auto-phrase",
             }}
             lang={transLang}

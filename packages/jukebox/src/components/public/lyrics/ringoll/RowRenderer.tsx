@@ -116,8 +116,7 @@ const InnerRowRenderer = forwardRef<
             "text-[0.625em] text-balance", // fontSize, textWrap
             absoluteIndex > 0 && !isActive && "opacity-40", // dim opacity
           )}
-          // @ts-expect-error TypeScript doesn't know about the `wordBreak` property
-          style={{ wordBreak: "auto-phrase" }} // wordBreak
+          style={{ wordBreak: "auto-phrase" }}
           lang={transLang}
         >
           {translation}
