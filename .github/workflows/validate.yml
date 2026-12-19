@@ -28,8 +28,14 @@ concurrency:
 
 jobs:
   validate:
-    name: Build, test, lint & type-check (TS 6 + TS 7)
+    name: Build, test, lint & type-check (Node ${{ matrix.node || 'default' }}, TS 6 + TS 7)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nodeFile: .nvmrc
+          - node: 24.24.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,13 +43,16 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: .nvmrc
+          node-version: ${{ matrix.node }}
+          node-version-file: ${{ matrix.nodeFile }}
           cache: npm
 
-      # Corepack does not shim npm by default. Once enabled, npm resolves the
-      # exact version from the root package.json `packageManager` field.
-      - name: Enable the repo's pinned npm
-        run: corepack enable npm
+      - &install-npm
+        name: Install the repo's pinned npm
+        run: |
+          npm install --global --prefix "$RUNNER_TEMP/npm" --ignore-scripts --no-audit --no-fund \
+            "$(node -p 'require("./package.json").packageManager')"
+          echo "$RUNNER_TEMP/npm/bin" >> "$GITHUB_PATH"
 
       - name: Install MeCab for API Japanese romanization tests
         run: |
@@ -63,8 +72,13 @@ jobs:
           cache-bin: false
           key: ${{ hashFiles('packages/glyph-renderer/rust-toolchain.toml', 'packages/glyph-renderer/scripts/build-wasm.mjs') }}
 
-      - name: Install dependencies
-        run: npm ci
+      - &install-dependencies
+        name: Install dependencies
+        run: |
+          node --version
+          npm --version
+          test "npm@$(npm --version)" = "$(node -p 'require("./package.json").packageManager')"
+          npm ci
 
       # Build the two zero-side-effect library packages first. @lyricova/components
       # runs GraphQL codegen in its build (producing src/gql/**), which the two
@@ -125,16 +139,10 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
-      # Corepack does not shim npm by default. Once enabled, npm resolves the
-      # exact version from the root package.json `packageManager` field.
-      - name: Enable the repo's pinned npm
-        run: corepack enable npm
-
+      - *install-npm
       - *install-rust
       - *cache-rust
-
-      - name: Install dependencies
-        run: npm ci
+      - *install-dependencies
 
       # glyph-renderer is a jukebox dependency (imported for paragraph layout /
       # canvas rendering and served at /api/glyph-renderer/wasm), and the browser

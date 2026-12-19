@@ -14,10 +14,15 @@ which publishes an image.
 
 ## Runtime image upgrade
 
-The published and bind-mount images use Debian 13 slim with the same Node
+The published and bind-mount images use Debian 13 slim with the same Node 26
 executable as the builder, FFmpeg 7.1 and Python 3.13. They do not include
 npm, npx, Corepack, or the compiler toolchain. The devcontainer still has
 the full build tools.
+
+Switching from the Node 24 image to Node 26 only requires replacing the app
+container. The host Node version does not matter for the published image.
+For the `bindmount` profile, switch the host to the version in `.nvmrc` and
+run `npm ci && npm run build` before starting the new image.
 
 Before adopting this image, update any deployment's local Compose copy:
 the `migrate` service uses `command: ["node", "--run", "db:migrate"]` with
@@ -56,7 +61,9 @@ supervisor and needs neither the Rust toolchain nor downloaded WASM tools.
 
 Dependabot checks npm, Cargo, Actions, Docker, Compose and the Python
 requirements weekly. Review the full commit behind each action tag and keep
-the Node image in sync with `.nvmrc`. Update the media package versions in
+the Node image in sync with `.nvmrc`; the smoke test checks this before
+publication. Docker and CI install the exact `packageManager` version from
+`package.json` using bundled npm, not Corepack. Update the media package versions in
 `Dockerfile` when Trixie security revisions replace them. A fresh base
 build also applies security updates to installed Debian packages; these are
 not frozen to the date of the Node image. The yt-dlp `pin` and `pin-curl-cffi`

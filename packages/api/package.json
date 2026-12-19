@@ -113,7 +113,7 @@
     "@types/jsdom": "^28.0.3",
     "@types/lodash": "^4.14.149",
     "@types/multer": "^2.2.0",
-    "@types/node": "^24.19.5",
+    "@types/node": "^26.6.12",
     "@types/rss": "^0.0.30",
     "@types/swagger-jsdoc": "^6.0.4",
     "@types/ws": "^8.5.4",

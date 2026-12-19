@@ -30,13 +30,17 @@ ADD --checksum=sha256:65335eea9ba75cdcf9707b0a4727db95df1b359073377674939fb27a7c
 ADD --checksum=sha256:b62f527d881c504576baed9c6ef6561554658b175ce6ae0096a60307e49e3523 \
     https://deb.debian.org/debian/pool/main/m/mecab-ipadic/mecab-ipadic_2.7.0-20070801+main.orig.tar.gz /ipadic.tar.gz
 
-FROM node:24.24.0-trixie@sha256:a9ccfa0a937cdfbe4d6ffe4ed62802b88bdb2fcaf3d4ab7ac300e6d3f006c70d AS node-base
+FROM node:26.15.1-trixie@sha256:f7efbd697621b9f37c18767f5e02f116b2301818fb967b56ee7c049fa5d64be4 AS node-base
 WORKDIR /app
-# Make npm honor the root packageManager pin in build and development stages.
-RUN corepack enable npm
+ENV PATH=/opt/npm/bin:$PATH
 
 FROM node-base AS manifests
-COPY package.json package-lock.json ./
+COPY package.json ./
+# Node 26 no longer bundles Corepack. Keep npm outside /app so the production
+# dependency copy never includes it, and keep the media build cache independent.
+RUN npm install --global --prefix /opt/npm --ignore-scripts --no-audit --no-fund \
+    "$(node -p 'require("./package.json").packageManager')"
+COPY package-lock.json ./
 COPY packages/api/package.json ./packages/api/
 COPY packages/components/package.json ./packages/components/
 COPY packages/glyph-renderer/package.json ./packages/glyph-renderer/
@@ -105,12 +109,16 @@ RUN set -eu; \
 COPY packages/glyph-renderer/rust-toolchain.toml ./packages/glyph-renderer/
 RUN cd packages/glyph-renderer && rustup toolchain install --no-self-update && rustc --version
 
+COPY --from=manifests /opt/npm /opt/npm
+
 FROM toolchain AS builder
 COPY packages/glyph-renderer/scripts/build-wasm.mjs ./packages/glyph-renderer/scripts/
 RUN node packages/glyph-renderer/scripts/build-wasm.mjs --prepare
 
 COPY --from=manifests /app/ ./
-RUN npm --version && npm ci --no-audit --no-fund
+RUN npm --version && \
+    test "npm@$(npm --version)" = "$(node -p 'require("./package.json").packageManager')" && \
+    npm ci --no-audit --no-fund
 
 # @posthog/cli ships a JS wrapper that downloads its real (Rust) binary on first
 # invocation. Trigger that download HERE, in the cached dependency layer, rather
@@ -269,7 +277,7 @@ CMD ["./node_modules/.bin/concurrently", "-n", "api,lyricova,jukebox", "-c", "ye
 # Provisions runtime OS deps only; it does NOT compile the apps or the wasm
 # crate. docker-compose's `bindmount` profile mounts the repo at /app and runs
 # the same supervisor, so the container serves artifacts built on the HOST
-# (`npm install && npm run build`). Jukebox's `prestart` hook verifies those
+# (`npm ci && npm run build`). Jukebox's `prestart` hook verifies those
 # prebuilt wasm/JS artifacts exist before serving. Prefer the `runtime` stage.
 #
 # Declared before `runtime` on purpose: the final stage in this file is what a
