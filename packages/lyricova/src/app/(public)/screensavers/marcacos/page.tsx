@@ -10,6 +10,8 @@ export default async function Screensaver({
 }: {
   searchParams: Promise<Record<string, string>>;
 }) {
-  const data = await getScreensaverData(await searchParams);
-  return <MarcacosScreensaver {...data} />;
+  const { entries, verses } = await getScreensaverData(await searchParams);
+  const playable = verses.filter(({ text }) => text.trim());
+  if (!playable.length) return <p>No verses to display.</p>;
+  return <MarcacosScreensaver entries={entries} verses={playable} />;
 }
