@@ -1,13 +1,20 @@
-import type { LyricsKitLyrics } from "@lyricova/components/gql/schema";
-import { useMemo, useRef, useState } from "react";
 import type {
-  LyricLine as AAMLyricLine,
-  LyricWord as AMLLyricWord,
+  LyricsKitLyrics,
+  LyricsKitLyricsLine,
+} from "@lyricova/components/gql/schema";
+import { useCallback, useMemo, useState } from "react";
+import type {
+  LyricLine,
+  LyricLineMouseEvent,
+  LyricWord,
 } from "@applemusic-like-lyrics/core";
 import { useAppContext } from "../AppContext";
-import { usePlayerState } from "../../../hooks/usePlayerState";
 import dynamic from "next/dynamic";
-import { useMediaClock } from "../../../hooks/useMediaClock";
+import {
+  readPlaybackSnapshot,
+  useMediaClock,
+} from "../../../hooks/useMediaClock";
+import { buildWords } from "./ringollCanvas/wordModel";
 import { getSelectedTranslation } from "./translation";
 
 const LyricPlayer = dynamic(
@@ -22,6 +29,67 @@ interface Props {
   transLangIdx?: number;
 }
 
+const FALLBACK_LINE_SECONDS = 4;
+
+function positiveDuration(seconds: number | null | undefined) {
+  return seconds != null && Number.isFinite(seconds) && seconds > 0
+    ? seconds
+    : undefined;
+}
+
+function milliseconds(seconds: number) {
+  return Math.max(0, Math.round(seconds * 1000));
+}
+
+function amllWords(
+  { content, position, attachments }: LyricsKitLyricsLine,
+  lineEnd: number,
+): LyricWord[] {
+  const tags = attachments.timeTag?.tags;
+  if (!tags?.length) {
+    return [
+      {
+        word: content,
+        startTime: milliseconds(position),
+        endTime: milliseconds(lineEnd),
+      },
+    ];
+  }
+
+  // Tags are relative to the original, possibly negative, line position.
+  // Apply that offset before clipping pre-roll to the start of the media.
+  const boundaries = tags.map(({ index, timeTag }) => ({
+    index,
+    time: position + timeTag,
+  }));
+  if (boundaries[0].index !== 0) {
+    boundaries.unshift({ index: 0, time: position });
+  }
+
+  const words: LyricWord[] = [];
+  for (const {
+    utf16Range: [start, end],
+    startTime,
+    endTime,
+  } of buildWords(boundaries, content.length, lineEnd)) {
+    const segment = content.slice(start, end);
+    const word = segment.trimEnd();
+    const endMs = milliseconds(endTime);
+    if (word) {
+      words.push({ word, startTime: milliseconds(startTime), endTime: endMs });
+    }
+    // AMLL expects inter-word spaces as separate, instantaneous words.
+    if (word.length < segment.length) {
+      words.push({
+        word: segment.slice(word.length),
+        startTime: endMs,
+        endTime: endMs,
+      });
+    }
+  }
+  return words;
+}
+
 /**
  * Adapt Lyricova lines to Apple Music-like lyric words and playback timing.
  *
@@ -30,99 +98,64 @@ interface Props {
  */
 export function AMLLyrics({ lyrics, transLangIdx }: Props) {
   const { playerRef } = useAppContext();
-  const playerState = usePlayerState(playerRef);
   const lang = lyrics.translationLanguages[transLangIdx ?? 0];
-
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  const amlLyricsArray: AAMLyricLine[] = useMemo(() => {
-    const amlLyricsArray = lyrics.lines.map((line, index, array) => {
-      const amllWords: AMLLyricWord[] = [];
-      const startTime = line.position;
-      let endTime =
-        array?.[index + 1]?.position ?? playerRef?.current.duration ?? Infinity;
-      if (line.attachments.timeTag?.tags?.length) {
-        endTime = Math.max(
-          endTime,
-          startTime +
-            line.attachments.timeTag.tags[
-              line.attachments.timeTag.tags.length - 1
-            ].timeTag,
-        );
-        const tags = [...line.attachments.timeTag.tags];
-        if (tags[0].index !== 0) tags.unshift({ timeTag: 0, index: 0 });
-        if (tags[tags.length - 1].index !== line.content.length)
-          tags.push({ timeTag: endTime, index: line.content.length });
-        tags.forEach(({ timeTag, index }, tagIdx) => {
-          if (tagIdx === 0) return;
-          const lastIndex = tags[tagIdx - 1].index;
-          // AAML want inter-word space to be its own tag
-          let spacer = "";
-          while (index > 0 && line.content[index - 1] === " ") {
-            spacer += " ";
-            index--;
-          }
-          const word = line.content.slice(lastIndex, index);
-          amllWords.push({
-            startTime: (startTime + tags[tagIdx - 1].timeTag) * 1000,
-            endTime: (startTime + timeTag) * 1000,
-            word,
-          });
-          if (spacer) {
-            amllWords.push({
-              startTime: (startTime + timeTag) * 1000,
-              endTime: (startTime + timeTag) * 1000,
-              word: spacer,
-            });
-          }
-        });
-      } else {
-        amllWords.push({
-          startTime: startTime * 1000,
-          endTime: endTime * 1000,
-          word: line.content,
-        });
-      }
-      const amllLine: AAMLyricLine = {
-        words: amllWords,
-        translatedLyric:
-          getSelectedTranslation(line.attachments.translations, lang) ?? "",
-        romanLyric: "",
-        startTime: startTime * 1000,
-        endTime: endTime * 1000,
-        isBG: line.attachments.minor,
-        isDuet: line.attachments.role > 0,
-      };
-      return amllLine;
-    });
-    return amlLyricsArray;
-  }, [lang, lyrics.lines, playerRef]);
-
-  const [playbackProgressMs, setPlaybackProgressMs] = useState(
-    Math.floor((playerRef.current?.currentTime ?? 0) * 1000),
+  const [playback, setPlayback] = useState(() =>
+    playerRef.current ? readPlaybackSnapshot(playerRef.current) : null,
   );
-  useMediaClock(playerRef, (snapshot) => {
-    const nextProgress = Math.floor(snapshot.currentTime * 1000);
-    setPlaybackProgressMs((progress) =>
-      progress === nextProgress ? progress : nextProgress,
-    );
-  });
+  useMediaClock(playerRef, setPlayback);
+  // Audio metadata can arrive after lyrics. AMLL rejects NaN and Infinity.
+  const trackDuration =
+    positiveDuration(playback?.duration) ?? positiveDuration(lyrics.length);
+
+  const lyricLines = useMemo<LyricLine[]>(() => {
+    return lyrics.lines.map((line, index, lines) => {
+      const { position, attachments } = line;
+      const duration = positiveDuration(attachments.timeTag?.duration);
+      const end =
+        duration != null
+          ? position + duration
+          : (lines[index + 1]?.position ??
+            trackDuration ??
+            position + FALLBACK_LINE_SECONDS);
+      const lineEnd = Math.max(position, end);
+      const words = amllWords(line, lineEnd);
+      const startTime = milliseconds(position);
+      return {
+        words,
+        translatedLyric:
+          getSelectedTranslation(attachments.translations, lang) ?? "",
+        romanLyric: "",
+        startTime,
+        endTime: Math.max(
+          startTime,
+          words.at(-1)?.endTime ?? milliseconds(lineEnd),
+        ),
+        isBG: attachments.minor,
+        isDuet: attachments.role > 0,
+      };
+    });
+  }, [lang, lyrics.lines, trackDuration]);
+
+  const seekToLine = useCallback(
+    (evt: LyricLineMouseEvent) => {
+      playerRef.current.currentTime = evt.line.getLine().startTime / 1000;
+    },
+    [playerRef],
+  );
 
   return (
     <div
       lang="ja"
-      ref={containerRef}
-      className="w-full h-full overflow-hidden relative [--amll-lp-font-size:3em] [&_>_div]:size-full [&_>_div]:overflow-hidden [&_>_div]:relative [&_>_div_div[class*='lyricMainLine']]:font-semibold [&_>_div_div[class*='lyricMainLine']]:text-balance"
+      className="relative size-full overflow-hidden [--amll-lp-font-size:3em] [&_[data-amll-role=main]]:font-semibold [&_[data-amll-role=main]]:text-balance"
     >
       <LyricPlayer
-        lyricLines={amlLyricsArray}
-        currentTime={playbackProgressMs}
-        playing={playerState.state === "playing"}
+        className="relative size-full overflow-hidden"
+        lyricLines={lyricLines}
+        currentTime={Math.floor((playback?.currentTime ?? 0) * 1000)}
+        playing={playback?.state === "playing"}
         alignAnchor="top"
         alignPosition={0.1}
-        onLyricLineClick={(evt) => {
-          playerRef.current.currentTime = evt.line.getLine().startTime / 1000;
-        }}
+        onLyricLineClick={seekToLine}
       />
     </div>
   );
