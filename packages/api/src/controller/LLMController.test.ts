@@ -72,16 +72,19 @@ function sse(...events: object[]) {
   );
 }
 
-function azureStream(text: string, lastEvent?: object) {
+function azureStream(
+  text: string,
+  lastEvent: object | null = {
+    type: "response.completed",
+    response: { usage: { input_tokens: 10, output_tokens: 5 } },
+  },
+) {
   const item = { type: "message", id: "msg_1" };
   return sse(
     { type: "response.output_item.added", output_index: 0, item },
     { type: "response.output_text.delta", item_id: item.id, delta: text },
     { type: "response.output_item.done", output_index: 0, item },
-    lastEvent ?? {
-      type: "response.completed",
-      response: { usage: { input_tokens: 10, output_tokens: 5 } },
-    },
+    ...(lastEvent ? [lastEvent] : []),
   );
 }
 
@@ -193,6 +196,38 @@ it.each([
     provider.mockResolvedValueOnce(azureStream(text, event));
     const response = await post("translation-alignment", lyrics);
     expect(await readEvents(response)).toEqual([{ chunk: text }, { error }]);
+  },
+);
+
+it("does not apply valid furigana if Azure never sent response.completed", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const text = JSON.stringify([segmented]);
+  provider.mockResolvedValueOnce(azureStream(text, null));
+  const response = await post("furigana-mapping", { mappings: [mapping] });
+  expect(await readEvents(response)).toEqual([
+    { chunk: text },
+    { error: "LLM provider failed to complete the response." },
+  ]);
+});
+
+it.each([null, "error", "length", "content_filter"])(
+  "does not apply an OpenRouter alignment with finish_reason %s",
+  async (finishReason) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const text = '[{"original":"one","aligned":"1"}]';
+    provider.mockResolvedValueOnce(
+      sse({
+        choices: [{ delta: { content: text }, finish_reason: finishReason }],
+      }),
+    );
+    const response = await post("translation-alignment", {
+      ...lyrics,
+      model: "openai/o4-mini",
+    });
+    expect(await readEvents(response)).toEqual([
+      { chunk: text },
+      { error: "LLM provider failed to complete the response." },
+    ]);
   },
 );
 
