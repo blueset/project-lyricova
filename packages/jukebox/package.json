@@ -58,7 +58,7 @@
     "@posthog/nextjs-config": "^1.9.68",
     "@react-spring/web": "^10.1.2",
     "@reduxjs/toolkit": "^2.16.0",
-    "@tanstack/react-table": "^8.21.3",
+    "@tanstack/react-table": "^9.3.1",
     "@tanstack/react-virtual": "^3.14.5",
     "base64url": "^3.0.1",
     "budoux": "^0.9.3",

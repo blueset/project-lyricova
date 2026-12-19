@@ -9,12 +9,16 @@ import {
 import type { ResultOf } from "@graphql-typed-document-node/core";
 import { useCallback, useMemo } from "react";
 import { useNamedState } from "@/hooks/useNamedState";
-import { DataTableColumnHeader, NextComposedLink } from "@lyricova/components";
+import type { DataTableFeatures } from "@lyricova/components";
+import {
+  DataTable,
+  DataTableColumnHeader,
+  NextComposedLink,
+} from "@lyricova/components";
 import { CircleX } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Button } from "@lyricova/components/components/ui/button";
 import { Badge } from "@lyricova/components/components/ui/badge";
-import { DataTable } from "@lyricova/components";
 import { NavHeader } from "../NavHeader";
 import { Eye, EyeOff, Pencil } from "lucide-react";
 
@@ -42,7 +46,7 @@ type ReviewMusicFile = ResultOf<
   typeof PENDING_REVIEW_FILES_QUERY
 >["musicFiles"]["edges"][number]["node"];
 
-const columns: ColumnDef<ReviewMusicFile>[] = [
+const columns: ColumnDef<DataTableFeatures, ReviewMusicFile>[] = [
   {
     id: "id",
     accessorKey: "id",

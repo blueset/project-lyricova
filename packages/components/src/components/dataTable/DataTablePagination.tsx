@@ -1,4 +1,5 @@
-import type { Table } from "@tanstack/react-table";
+import type { ReactTable, RowData } from "@tanstack/react-table";
+import type { DataTableFeatures } from "./DataTable";
 import {
   ChevronLeft,
   ChevronRight,
@@ -15,30 +16,38 @@ import {
   SelectValue,
 } from "@lyricova/components/components/ui/select";
 
-interface DataTablePaginationProps<TData> {
-  table: Table<TData>;
+interface DataTablePaginationProps<
+  TData extends RowData,
+  TMeta extends object,
+> {
+  table: ReactTable<DataTableFeatures<TMeta>, TData>;
 }
 
-export function DataTablePagination<TData>({
-  table,
-}: DataTablePaginationProps<TData>) {
+export function DataTablePagination<
+  TData extends RowData,
+  TMeta extends object,
+>({ table }: DataTablePaginationProps<TData, TMeta>) {
+  const { pageIndex, pageSize } = table.state.pagination;
   return (
     <div className="flex items-center justify-between">
       <div className="flex-1 text-sm text-muted-foreground">
-        Page {table.getState().pagination.pageIndex + 1} of{" "}
-        {table.getPageCount()}
+        Page {pageIndex + 1} of {table.getPageCount()}
       </div>
       <div className="flex items-center space-x-6 lg:space-x-8">
         <div className="flex items-center space-x-2">
           <p className="text-sm font-medium">Rows per page</p>
           <Select
-            value={`${table.getState().pagination.pageSize}`}
+            value={`${pageSize}`}
             onValueChange={(value) => {
               table.setPageSize(Number(value));
             }}
           >
-            <SelectTrigger className="h-8 w-[80px]" size="sm">
-              <SelectValue placeholder={table.getState().pagination.pageSize} />
+            <SelectTrigger
+              aria-label="Rows per page"
+              className="h-8 w-[80px]"
+              size="sm"
+            >
+              <SelectValue placeholder={pageSize} />
             </SelectTrigger>
             <SelectContent side="top">
               {[10, 20, 50, 100].map((pageSize) => (
@@ -53,7 +62,7 @@ export function DataTablePagination<TData>({
           <Button
             variant="outline"
             className="hidden h-8 w-8 p-0 lg:flex"
-            onClick={() => table.setPageIndex(0)}
+            onClick={() => table.firstPage()}
             disabled={!table.getCanPreviousPage()}
           >
             <span className="sr-only">Go to first page</span>
@@ -80,8 +89,8 @@ export function DataTablePagination<TData>({
           <Button
             variant="outline"
             className="hidden h-8 w-8 p-0 lg:flex"
-            onClick={() => table.setPageIndex(table.getPageCount() - 1)}
-            disabled={!table.getCanNextPage()}
+            onClick={() => table.lastPage()}
+            disabled={!table.getCanLastPage()}
           >
             <span className="sr-only">Go to last page</span>
             <ChevronsRight />

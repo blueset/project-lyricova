@@ -1,21 +1,27 @@
 "use client";
 
+import { useMemo } from "react";
 import type {
   ColumnDef,
-  SortingState,
-  ColumnFiltersState,
-  VisibilityState,
+  ColumnVisibilityState,
   RowData,
-  GlobalFilterTableState,
-  TableMeta,
 } from "@tanstack/react-table";
 import {
-  flexRender,
-  getCoreRowModel,
-  getFilteredRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-  useReactTable,
+  columnFilteringFeature,
+  columnVisibilityFeature,
+  createFilteredRowModel,
+  createPaginatedRowModel,
+  createSortedRowModel,
+  globalFilteringFeature,
+  metaHelper,
+  rowPaginationFeature,
+  rowSortingFeature,
+  sortFn_alphanumeric,
+  sortFn_basic,
+  sortFn_datetime,
+  sortFn_text,
+  tableFeatures,
+  useTable,
 } from "@tanstack/react-table";
 
 import {
@@ -28,69 +34,89 @@ import {
 } from "@lyricova/components/components/ui/table";
 import { Input } from "@lyricova/components/components/ui/input";
 import { DataTablePagination } from "./DataTablePagination";
-import { useState } from "react";
 import { DataTableViewOptions } from "./DataTableViewOptions";
 
-declare module "@tanstack/react-table" {
-  // eslint-disable-next-line unused-imports/no-unused-vars -- generics required to match the augmented interface signature
-  interface ColumnMeta<TData extends RowData, TValue> {
-    width?: string;
-  }
+const sortDirections = { asc: "ascending", desc: "descending" } as const;
+
+function createFeatures<TMeta extends object>() {
+  return tableFeatures({
+    columnFilteringFeature,
+    globalFilteringFeature,
+    columnVisibilityFeature,
+    rowSortingFeature,
+    rowPaginationFeature,
+    filteredRowModel: createFilteredRowModel(),
+    sortedRowModel: createSortedRowModel(),
+    paginatedRowModel: createPaginatedRowModel(),
+    sortFns: {
+      alphanumeric: sortFn_alphanumeric,
+      basic: sortFn_basic,
+      datetime: sortFn_datetime,
+      text: sortFn_text,
+    },
+    columnMeta: metaHelper<{ width?: string }>(),
+    tableMeta: metaHelper<TMeta>(),
+  });
 }
-interface DataTableProps<TData, TValue> {
-  columns: ColumnDef<TData, TValue>[];
+
+export type DataTableFeatures<TMeta extends object = object> = ReturnType<
+  typeof createFeatures<TMeta>
+>;
+
+interface DataTableProps<TData extends RowData, TMeta extends object> {
+  columns: ColumnDef<DataTableFeatures<TMeta>, TData>[];
   data: TData[];
-  meta?: TableMeta<TData>;
-  columnVisibility?: VisibilityState;
+  meta?: TMeta;
+  columnVisibility?: ColumnVisibilityState;
   controls?: React.ReactNode;
 }
 
-export function DataTable<TData, TValue>({
+export function DataTable<
+  TData extends RowData,
+  TMeta extends object = object,
+>({
   columns,
   data,
-  columnVisibility: defaultColumnVisibility = {},
+  columnVisibility = {},
   controls,
   meta,
-}: DataTableProps<TData, TValue>) {
-  const [sorting, setSorting] = useState<SortingState>([]);
-  const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(
-    defaultColumnVisibility,
-  );
-  const [globalFilter, setGlobalFilter] = useState<
-    GlobalFilterTableState["globalFilter"]
-  >([]);
-
-  const table = useReactTable({
+}: DataTableProps<TData, TMeta>) {
+  const features = useMemo(() => createFeatures<TMeta>(), []);
+  const table = useTable({
+    features,
     data,
     columns,
-    getCoreRowModel: getCoreRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-    onSortingChange: setSorting,
-    getSortedRowModel: getSortedRowModel(),
-    onColumnFiltersChange: setColumnFilters,
-    getFilteredRowModel: getFilteredRowModel(),
-    globalFilterFn: "auto",
-    onColumnVisibilityChange: setColumnVisibility,
-    onGlobalFilterChange: setGlobalFilter,
     meta,
-    initialState: {
-      pagination: {
-        pageSize: 100,
-      },
+    // V9's default probe builds every cell when a column is entirely null.
+    getColumnCanGlobalFilter(column) {
+      if (!column.accessorFn) return false;
+      if (
+        "enableGlobalFilter" in column.columnDef &&
+        column.columnDef.enableGlobalFilter === true
+      ) {
+        return true;
+      }
+      for (const row of column.table.getCoreRowModel().flatRows) {
+        const value = row.getValue(column.id);
+        if (value != null) {
+          return typeof value === "string" || typeof value === "number";
+        }
+      }
+      return false;
     },
-    state: {
-      sorting,
-      columnFilters,
-      globalFilter,
+    initialState: {
       columnVisibility,
+      pagination: { pageIndex: 0, pageSize: 100 },
     },
   });
+  const visibleColumns = table.getVisibleLeafColumns();
+  const { rows } = table.getRowModel();
 
   return (
     <div className="flex flex-col gap-2 grow h-0">
       <div className="flex items-center justify-between gap-2">
         <Input
+          aria-label="Filter rows"
           placeholder="Filter..."
           onChange={(event) => table.setGlobalFilter(event.target.value)}
           className="max-w-sm h-7 grow w-0"
@@ -104,8 +130,7 @@ export function DataTable<TData, TValue>({
         <Table
           className="grid h-full grid-rows-[auto_1fr]"
           style={{
-            gridTemplateColumns: table
-              .getVisibleFlatColumns()
+            gridTemplateColumns: visibleColumns
               .map((column) => column.columnDef.meta?.width || "1fr")
               .join(" "),
           }}
@@ -117,14 +142,17 @@ export function DataTable<TData, TValue>({
                 key={headerGroup.id}
               >
                 {headerGroup.headers.map((header) => {
+                  const sort = header.column.getIsSorted();
                   return (
-                    <TableHead key={header.id} className="content-center">
-                      {header.isPlaceholder
-                        ? null
-                        : flexRender(
-                            header.column.columnDef.header,
-                            header.getContext(),
-                          )}
+                    <TableHead
+                      key={header.id}
+                      scope="col"
+                      aria-sort={sort ? sortDirections[sort] : undefined}
+                      className="content-center"
+                    >
+                      {!header.isPlaceholder && (
+                        <table.FlexRender header={header} />
+                      )}
                     </TableHead>
                   );
                 })}
@@ -132,22 +160,18 @@ export function DataTable<TData, TValue>({
             ))}
           </TableHeader>
           <TableBody className="grid col-span-full grid-cols-subgrid self-stretch items-start content-start">
-            {table.getRowModel().rows?.length ? (
-              table.getRowModel().rows.map((row) => (
+            {rows.length ? (
+              rows.map((row) => (
                 <TableRow
                   className="grid col-span-full grid-cols-subgrid"
                   key={row.id}
-                  data-state={row.getIsSelected() && "selected"}
                 >
                   {row.getVisibleCells().map((cell) => (
                     <TableCell
                       key={cell.id}
                       className="truncate content-center"
                     >
-                      {flexRender(
-                        cell.column.columnDef.cell,
-                        cell.getContext(),
-                      )}
+                      <table.FlexRender cell={cell} />
                     </TableCell>
                   ))}
                 </TableRow>
@@ -155,7 +179,7 @@ export function DataTable<TData, TValue>({
             ) : (
               <TableRow className="grid col-span-full grid-cols-subgrid">
                 <TableCell
-                  colSpan={columns.length}
+                  colSpan={visibleColumns.length}
                   className="h-24 text-center col-span-full content-center"
                 >
                   No results.

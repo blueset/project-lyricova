@@ -12,11 +12,15 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@lyricova/components/components/ui/popover";
-import { DataTable } from "@lyricova/components";
+import type { DataTableFeatures } from "@lyricova/components";
 import type { ColumnDef } from "@tanstack/react-table";
 import { toast } from "sonner";
 import { graphql } from "@lyricova/components/gql";
-import { DataTableColumnHeader, NextComposedLink } from "@lyricova/components";
+import {
+  DataTable,
+  DataTableColumnHeader,
+  NextComposedLink,
+} from "@lyricova/components";
 import { Pencil, Plus, Trash, SquareArrowUp, XCircle } from "lucide-react";
 import { useCallback } from "react";
 import {
@@ -110,7 +114,7 @@ export default function Entries() {
     [apolloClient, entriesQuery],
   );
 
-  const columns: ColumnDef<(typeof rows)[number]>[] = [
+  const columns: ColumnDef<DataTableFeatures, (typeof rows)[number]>[] = [
     {
       id: "id",
       accessorKey: "id",
