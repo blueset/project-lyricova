@@ -1,13 +1,15 @@
 import type { ModelMessage } from "ai";
 
+export interface LLMPrompt {
+  system: string;
+  messages: ModelMessage[];
+}
+
 export function getTranslationAlignmentLLMPrompt(
   original: string,
   translation: string,
-): ModelMessage[] {
-  return [
-    {
-      role: "system",
-      content: `Your task is to match the translated text against the original, line by line, as close as possible. When the sentence cannot be closely matched due to sentence structure change in the translated language, match as closely as possible without changing the order.
+): LLMPrompt {
+  const system = `Your task is to match the translated text against the original, line by line, as close as possible. When the sentence cannot be closely matched due to sentence structure change in the translated language, match as closely as possible without changing the order.
 
 # Content guidelines
 * Neither the order of text in the original or translated text should be changed. 
@@ -28,8 +30,8 @@ export function getTranslationAlignmentLLMPrompt(
 * The user will provide you with the original text in JSON object as {"original": ["original line 1", "original line 2", "original line ..."], "translated": ["translated line 1", "translated line 2", "translated line ..."]}.
 * Your output should be in JSON array like [{"original": "original line 1", "aligned": "aligned line 1"}, {"original": "original line 2", "aligned": "aligned line 2"}, ...], where each item is a line of the original and translated text.
 * The root level JSON of your object must be an array. 
-* Always begin your response with [ {"original": "`,
-    },
+* Always begin your response with [ {"original": "`;
+  const messages: ModelMessage[] = [
     {
       role: "user",
       content: JSON.stringify(
@@ -220,7 +222,8 @@ export function getTranslationAlignmentLLMPrompt(
         2,
       ),
     },
-  ] as ModelMessage[];
+  ];
+  return { system, messages };
 }
 
 export interface FuriganaMappingPromptInput {
@@ -230,11 +233,8 @@ export interface FuriganaMappingPromptInput {
 
 export function getFuriganaMappingLLMPrompt(
   mappings: FuriganaMappingPromptInput[],
-): ModelMessage[] {
-  return [
-    {
-      role: "system",
-      content: `Split each Japanese word and its reading into matching segments.
+): LLMPrompt {
+  const system = `Split each Japanese word and its reading into matching segments.
 
 # Rules
 * Split compounds by kanji when the reading can be assigned to each part.
@@ -246,8 +246,8 @@ export function getFuriganaMappingLLMPrompt(
 * Return only a JSON array. Do not use Markdown fences or add commentary.
 
 # Output format
-[{"text":"世界","furigana":"せかい","segmentedText":"世,界","segmentedFurigana":"せ,かい"}]`,
-    },
+[{"text":"世界","furigana":"せかい","segmentedText":"世,界","segmentedFurigana":"せ,かい"}]`;
+  const messages: ModelMessage[] = [
     {
       role: "user",
       content: JSON.stringify([
@@ -298,4 +298,5 @@ export function getFuriganaMappingLLMPrompt(
       content: JSON.stringify(mappings),
     },
   ];
+  return { system, messages };
 }

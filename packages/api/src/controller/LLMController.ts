@@ -6,9 +6,9 @@ import {
   getFuriganaMappingLLMPrompt,
   getTranslationAlignmentLLMPrompt,
   type FuriganaMappingPromptInput,
+  type LLMPrompt,
 } from "../utils/llmPrompt.js";
 import { streamText } from "ai";
-import type { ModelMessage } from "ai";
 import { createAzure } from "@ai-sdk/azure";
 import { openrouter } from "@openrouter/ai-sdk-provider";
 
@@ -84,48 +84,50 @@ function extractJsonArray(response: string): unknown[] {
 }
 
 async function streamLLMResponse(
-  req: Request,
   res: Response,
-  messages: ModelMessage[],
+  prompt: LLMPrompt,
   modelName: string,
   formatResult: (parsed: unknown[]) => Record<string, unknown>,
 ) {
-  const client = modelName.includes("/")
-    ? openrouter(modelName)
-    : createAzure({ apiVersion: "2025-03-01-preview" })(modelName);
+  if (res.destroyed) return;
+
   const abortController = new AbortController();
   const { signal } = abortController;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
-  let streamFailure: unknown;
 
-  const system = messages
-    .filter((message) => message.role === "system")
-    .map((message) => message.content)
-    .join("\n\n");
-  const promptMessages = messages.filter(
-    (message) => message.role !== "system",
-  );
-
-  req.on("close", () => abortController.abort());
-  res.on("close", () => {
-    abortController.abort();
-    if (heartbeat) clearInterval(heartbeat);
+  // The POST request can close as soon as its body is read, before any output.
+  res.once("close", () => {
+    if (!res.writableEnded) {
+      clearInterval(heartbeat);
+      abortController.abort();
+    }
   });
 
+  const send = (event: Record<string, unknown>) => {
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+    res.flush();
+  };
+  const fail = (error: unknown) => {
+    abortController.abort();
+    const event = { error: getErrorMessage(error) };
+    if (!res.headersSent) {
+      res.status(500).json(event);
+    } else if (!res.writableEnded) {
+      send(event);
+      res.end();
+    }
+  };
+
   try {
-    const result = await streamText({
-      model: client,
-      system: system || undefined,
-      messages: promptMessages,
+    const result = streamText({
+      model: modelName.includes("/")
+        ? openrouter(modelName)
+        : createAzure({ apiVersion: "2025-03-01-preview" })(modelName),
+      ...prompt,
       abortSignal: signal,
-      onError: (error) => {
-        streamFailure = error;
-        console.error("Error:", error);
-        if (!res.writableEnded) {
-          res.write(
-            `data: ${JSON.stringify({ error: getErrorMessage(error) })}\n\n`,
-          );
-          res.flush();
+      onError: ({ error }) => {
+        if (!signal.aborted) {
+          console.error("LLM provider error:", getErrorMessage(error));
         }
       },
     });
@@ -145,38 +147,28 @@ async function streamLLMResponse(
     }, 1000);
 
     for await (const chunk of result.fullStream) {
+      if (signal.aborted) return;
       if (chunk.type === "text-delta") {
-        res.write(`data: ${JSON.stringify({ chunk: chunk.text })}\n\n`);
-        res.flush();
+        send({ chunk: chunk.text });
       } else if (chunk.type === "reasoning-delta") {
-        res.write(`data: ${JSON.stringify({ reasoning: chunk.text })}\n\n`);
-        res.flush();
+        send({ reasoning: chunk.text });
+      } else if (chunk.type === "error") {
+        // The SDK can still resolve result.text with partial JSON on failure.
+        return fail(chunk.error);
+      } else if (chunk.type === "finish" && chunk.finishReason === "error") {
+        throw new Error("LLM provider failed to complete the response.");
       }
     }
 
-    clearInterval(heartbeat);
-    heartbeat = undefined;
-    const response = await result.text;
-    const parsed = extractJsonArray(response);
-    res.write(`data: ${JSON.stringify(formatResult(parsed))}\n\n`);
-    res.flush();
+    if (signal.aborted) return;
+    send(formatResult(extractJsonArray(await result.text)));
     res.end();
   } catch (error) {
-    if (!streamFailure) {
-      console.error("Error during LLM streaming:", error);
-    }
-    if (heartbeat) clearInterval(heartbeat);
-    const errorMessage = getErrorMessage(streamFailure ?? error);
-    if (!res.headersSent) {
-      res.status(500).json({ error: errorMessage });
-      return;
-    }
-    if (!res.writableEnded) {
-      if (!streamFailure) {
-        res.write(`data: ${JSON.stringify({ error: errorMessage })}\n\n`);
-      }
-      res.end();
-    }
+    if (signal.aborted) return;
+    console.error("Error during LLM streaming:", getErrorMessage(error));
+    fail(error);
+  } finally {
+    clearInterval(heartbeat);
   }
 }
 
@@ -206,12 +198,9 @@ export class LLMController {
     }
 
     const effectiveModel = model || OPENAI_MODEL || "gpt-4o";
-    const messages = getTranslationAlignmentLLMPrompt(original, translation);
-
     await streamLLMResponse(
-      req,
       res,
-      messages,
+      getTranslationAlignmentLLMPrompt(original, translation),
       effectiveModel,
       (parsedResponse) => ({
         aligned: (
@@ -249,7 +238,6 @@ export class LLMController {
 
     const effectiveModel = model || OPENAI_MODEL || "gpt-4o";
     await streamLLMResponse(
-      req,
       res,
       getFuriganaMappingLLMPrompt(mappings),
       effectiveModel,

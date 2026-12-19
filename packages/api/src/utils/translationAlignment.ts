@@ -27,16 +27,12 @@ export async function translationAlignment(
         apiKey: OPENAI_API_KEY,
       })(OPENAI_MODEL);
 
-  const messages = getTranslationAlignmentLLMPrompt(original, translation);
-  console.log("messages", JSON.stringify(messages, undefined, 2));
-
   const { text } = await generateText({
     model,
-    messages,
+    ...getTranslationAlignmentLLMPrompt(original, translation),
     maxOutputTokens: 4096,
   });
 
-  console.log("response", text);
   const parsedResponse = JSON.parse(text);
   if (!Array.isArray(parsedResponse)) {
     throw new Error(`Invalid response format: ${text}`);
