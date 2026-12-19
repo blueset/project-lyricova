@@ -64,7 +64,7 @@
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^5.2.0",
-    "sass": "^1.58.3",
+    "sass": "^1.109.0",
     "typescript": "^6.0.3"
   },
   "peerDependencies": {
