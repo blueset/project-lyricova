@@ -1,4 +1,4 @@
-import { kanaToHira } from "@lyricova/components";
+import { kanaToHira } from "@lyricova/components/utils/kanaUtils";
 
 // prettier-ignore
 const JA_MAP = {

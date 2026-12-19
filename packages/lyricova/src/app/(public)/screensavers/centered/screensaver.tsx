@@ -166,20 +166,22 @@ export default function TypingCenteredScreensaver({
   );
 
   useEffect(() => {
-    if (typingLineRef.current) {
-      buildTimeline(typingLineRef.current, cursorRef.current);
-      const scrollerContent = typingLineRef.current.parentElement;
-      const scroller = scrollerContent?.parentElement;
-      if (!scrollerContent || !scroller) return;
-      // resize observer to keep it at bottom
-      const resizeObserver = new ResizeObserver(() => {
-        scroller.scrollTop = scroller.scrollHeight;
-      });
-      resizeObserver.observe(scrollerContent);
-      return () => {
-        resizeObserver.disconnect();
-      };
-    }
+    const line = typingLineRef.current;
+    const scrollerContent = line?.parentElement;
+    const scroller = scrollerContent?.parentElement;
+    if (!line || !scrollerContent || !scroller) return;
+
+    buildTimeline(line, cursorRef.current);
+    const resizeObserver = new ResizeObserver(() => {
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+    resizeObserver.observe(scrollerContent);
+    return () => {
+      resizeObserver.disconnect();
+      // Each verse replaces the timeline, so stop the latest one.
+      timelineRef.current?.kill();
+      timelineRef.current = null;
+    };
   }, [buildTimeline]);
 
   return (
