@@ -120,7 +120,7 @@
     "concurrently": "^10.0.7",
     "drizzle-kit": "^0.31.11",
     "eslint": "^9.39.2",
-    "eslint-config-prettier": "^10.1.8",
+    "eslint-config-prettier": "^10.2.0",
     "nodemon": "^3.1.7",
     "openapi-typescript": "^7.13.0",
     "typescript": "^6.0.3"
