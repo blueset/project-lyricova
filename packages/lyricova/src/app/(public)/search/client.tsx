@@ -5,24 +5,13 @@ import { Footer } from "@/components/public/Footer";
 import { IndexHeader } from "@/components/public/IndexHeader";
 import classes from "./index.module.scss";
 import { Search, LoaderCircle } from "lucide-react";
-import type { ChangeEvent } from "react";
-import { useState, useRef, useEffect, useCallback } from "react";
-import _ from "lodash";
+import { useEffect, useState } from "react";
 import type { Entry } from "@/frontendUtils/restTypes";
 import { SingleEntry } from "@/components/public/listing/SingleEntry";
-import { motion } from "framer-motion";
-import { usePathname, useSearchParams } from "next/navigation";
+import { motion, useReducedMotion, type Variants } from "framer-motion";
+import { useSearchParams } from "next/navigation";
 
-const containerVariants = {
-  visible: {
-    transition: {
-      delayChildren: 0.3,
-      staggerChildren: 0.2,
-    },
-  },
-};
-
-const variants = {
+const variants: Variants = {
   hidden: { opacity: 0, y: "-50%" },
   visible: (idx: number) => ({
     opacity: 1,
@@ -36,71 +25,48 @@ const variants = {
 };
 
 export default function SearchClient() {
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const [searchValue, setSearchValue] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
+  const query = useSearchParams().get("q") ?? "";
+  const [searchValue, setSearchValue] = useState(query);
+  const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
   const [results, setResults] = useState<Entry[] | null>(null);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const reducedMotion = useReducedMotion();
 
   useEffect(() => {
-    return () => {
-      // Cleanup on unmount
-      abortControllerRef.current?.abort();
-    };
-  }, []);
+    setSearchValue(query);
+  }, [query]);
 
-  const performSearch = useCallback(
-    _.debounce(
-      async (keyword: string) => {
-        if (keyword.length === 0) {
-          setIsLoading(false);
-          setResults(null);
-          return;
-        }
-
-        // Abort previous request if exists
-        abortControllerRef.current?.abort();
-        const controller = new AbortController();
-        abortControllerRef.current = controller;
-
-        try {
-          const response = await fetch(`/api/search?query=${keyword}`, {
-            signal: controller.signal,
-          });
-          const data: Entry[] = await response.json();
-          setResults(data);
-        } catch (err) {
-          if (err instanceof DOMException && err.name === "AbortError") {
-            // Ignore abort errors
-            return;
-          }
-          console.error("Search error:", err);
-        } finally {
-          setIsLoading(false);
-        }
-      },
-      500,
-      { leading: false, trailing: true },
-    ),
-    [],
-  );
-
-  const query = searchParams.get("q") as string;
   useEffect(() => {
-    // Initialize search from URL
-    if (query) {
-      setSearchValue(query);
-      performSearch(query);
+    if (!searchValue) {
+      setResults(null);
+      setStatus("idle");
+      return;
     }
-  }, [performSearch, query]);
 
-  const handleOnChange = async (evt: ChangeEvent<HTMLInputElement>) => {
-    const keyword = evt.target.value;
-    setSearchValue(keyword);
-    history.replaceState(null, "", `${pathname}?q=${keyword}`);
-    performSearch(keyword);
-  };
+    setStatus("loading");
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ query: searchValue });
+        const response = await fetch(`/api/search?${params}`, { signal });
+        if (!response.ok) throw new Error(`Search failed (${response.status})`);
+        const data: Entry[] = await response.json();
+        if (signal.aborted) return;
+        setResults(data);
+        setStatus("idle");
+      } catch (error) {
+        if (signal.aborted) return;
+        console.error("Search error:", error);
+        setResults(null);
+        setStatus("error");
+      }
+    }, 500);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchValue]);
 
   return (
     <>
@@ -114,36 +80,47 @@ export default function SearchClient() {
             className={classes.input}
             value={searchValue}
             onChange={(evt) => {
-              setIsLoading(true);
-              handleOnChange(evt);
+              const value = evt.target.value;
+              setSearchValue(value);
+              const url = new URL(window.location.href);
+              url.searchParams.set("q", value);
+              history.replaceState(null, "", url);
             }}
           />
-          {isLoading ? <LoaderCircle className="animate-spin" /> : <Search />}
+          {status === "loading" ? (
+            <LoaderCircle
+              className={reducedMotion ? undefined : "animate-spin"}
+            />
+          ) : (
+            <Search />
+          )}
         </div>
       </div>
       <Divider />
       <motion.div
-        initial="hidden"
+        initial={reducedMotion ? false : "hidden"}
         animate="visible"
-        variants={containerVariants}
+        aria-busy={status === "loading"}
       >
-        {results?.length
-          ? results?.map((entry, idx) => (
-            <motion.div key={entry.id} variants={variants} custom={idx}>
-              <SingleEntry entry={entry} />
-              <Divider />
-            </motion.div>
-          ))
-          : results !== null && (
-            <motion.div key={-1} variants={variants} custom={0}>
-              <div
-                className={`lyricova-container verticalPadding ${classes.noResult}`}
-              >
-                No result found.
-              </div>
-              <Divider />
-            </motion.div>
-          )}
+        {results?.map((entry, idx) => (
+          <motion.div key={entry.id} variants={variants} custom={idx}>
+            <SingleEntry entry={entry} />
+            <Divider />
+          </motion.div>
+        ))}
+        {(results?.length === 0 || status === "error") && (
+          <motion.div variants={variants} custom={0}>
+            <div
+              className={`lyricova-container verticalPadding ${classes.noResult}`}
+              role={status === "error" ? "alert" : undefined}
+            >
+              {status === "error"
+                ? "Search failed. Please try again."
+                : "No result found."}
+            </div>
+            <Divider />
+          </motion.div>
+        )}
       </motion.div>
       <Footer />
     </>
