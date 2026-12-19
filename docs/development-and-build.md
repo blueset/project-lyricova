@@ -230,7 +230,7 @@ How each entry point ensures the artifacts exist **before** jukebox needs them:
 | `npm run dev` (root, Turbo)                 | jukebox `predev` hook bootstraps it (no standalone glyph `dev` task, so no double-build/race)                                         |
 | `npm run dev -w @lyricova/jukebox`          | jukebox `predev` hook                                                                                                                 |
 | `npm run build -w @lyricova/jukebox`        | jukebox `prebuild` hook                                                                                                               |
-| `npm run typecheck` / `typecheck:native`    | jukebox `pretypecheck` / `pretypecheck:native` hooks (tsc/tsgo read the `.d.ts`); glyph-renderer's own `pretypecheck*` also bootstrap |
+| `npm run typecheck` / `typecheck:native`    | jukebox and glyph-renderer both bootstrap via `pretypecheck` / `pretypecheck:native` before either compiler reads the emitted `.d.ts` |
 | `npm run test` / `npm test -w …/jukebox`    | jukebox `pretest` hook (vitest reads `pkg/` + `build/`)                                                                               |
 | `npm run test:browser`                      | jukebox `pretest:browser` hook (the vite fixture serves `pkg/` wasm)                                                                  |
 | `npm run start -w @lyricova/jukebox` (prod) | jukebox `prestart` hook **verifies only** (`--check`, no build)                                                                       |
@@ -512,14 +512,14 @@ into).
 
 ## 6. Verification
 
-Every package exposes `typecheck` (classic `tsc`), `typecheck:native` (the
-TypeScript 7 native compiler `tsgo`), and `lint`. The root wires them through
+Every package exposes `typecheck` (classic TypeScript), `typecheck:native`
+(native TypeScript), and `lint`. The root wires them through
 Turbo, so the whole repo is validated with:
 
 ```bash
 npm run lint              # turbo run lint            (ESLint flat config)
-npm run typecheck         # turbo run typecheck       (tsc 6.x, --noEmit)
-npm run typecheck:native  # turbo run typecheck:native (tsgo / TS 7 preview)
+npm run typecheck         # turbo run typecheck        (TS 6.0, --noEmit)
+npm run typecheck:native  # turbo run typecheck:native (TS 7.1, --noEmit)
 npm run test              # turbo run test            (jest)
 ```
 
@@ -540,9 +540,9 @@ npm run test              # turbo run test            (jest)
 > `npm run build -w @lyricova/glyph-renderer` once before a bare `npm run
 typecheck` on a clean tree.
 >
-> The GitHub Actions validation workflow runs builds, tests, lint, `tsc`, and
-> `tsgo` from `.github/workflows/validate.yml` on pull requests and manual
-> dispatch.
+> The GitHub Actions validation workflow verifies both compiler versions and
+> runs library builds, tests, lint, and both type checks on pull requests and
+> manual dispatch.
 
 ### API name-classifier tests
 
@@ -563,24 +563,32 @@ NEologD-specific name readings.
 
 ---
 
-## 7. TypeScript configuration & TS 7 (`tsgo`) readiness
+## 7. TypeScript configuration and compiler selection
 
-The build uses **TypeScript 6.0.x** (`typescript@^6.0.3`) and Next.js.
-`npm run typecheck:native` currently runs the older `tsgo` preview. The
-planned replacement for that check-only lane is stable
-[TypeScript 7.1](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/)
-(7.1.2). Editor support is independent of the compiler API consumed by tools.
-In an isolated trial, all six workspaces type-checked with 7.1.2 and both
-Next builds passed. A TS7-only `npm ci` failed: `typescript-eslint@8.76.0`
-requires `<6.1.0` and rejects TS7 on startup. `openapi-typescript@7.13.0`
-also needs the classic `ts.factory` API, which 7.1 no longer exports at the
-package root.
+`npm ci` installs two versions of the official `typescript` package:
 
-Keep `typescript` at 6.0.3 for these tools. The tested alias
-`"@typescript/native": "npm:typescript@7.1.2"` lets them run alongside the
-native compiler, but both packages provide a `tsc` binary. Use explicit
-compiler paths and separate incremental files, and review API and components
-declaration differences before switching build output to 7.1.
+- **TypeScript 6.0** (`typescript`) runs `npm run typecheck`, builds and
+  watchers. It owns JS and declaration output. `typescript-eslint@8.76.0`
+  requires TypeScript `<6.1.0`, and `openapi-typescript@7.13.0` needs the
+  classic `ts.factory` API.
+- **[TypeScript 7.1](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/)**
+  (`typescript-native`, an npm alias) runs only `npm run typecheck:native`.
+  Its `--noEmit` checks write incremental state to each workspace's
+  `node_modules/.cache/tsc-native.tsbuildinfo`, separate from the classic
+  compiler's build state.
+
+Both versions provide a `tsc` binary. Use the workspace scripts rather than
+relying on which package npm links into `.bin`. To check the versions from
+the repository root:
+
+```bash
+node node_modules/typescript/bin/tsc --version
+node node_modules/typescript-native/bin/tsc --version
+```
+
+Editor support does not replace the classic compiler API. Before switching
+emit to TypeScript 7, verify lint and OpenAPI generation and review the
+resulting API and component declarations.
 
 ### Shared base config
 
@@ -604,7 +612,7 @@ environment-agnostic options (`esModuleInterop`, `skipLibCheck`,
   CommonJS from ESM-syntax source — enabling it there raises TS1287/TS1295.
 - **`isolatedModules` is on everywhere**, and type-only imports are enforced by
   ESLint's `@typescript-eslint/consistent-type-imports` (`import type` / inline
-  `type`), which `tsgo` and `verbatimModuleSyntax` both rely on.
+  `type`), which the native compiler and `verbatimModuleSyntax` both rely on.
 
 ### TS 6 / TS 7 gotchas (already handled — don't reintroduce)
 
@@ -631,7 +639,7 @@ npm run dev                                   # all apps + watchers (root, turbo
 npm run build                                 # full topological build (root, turbo)
 npm run lint                                  # ESLint (flat config) across all packages
 npm run typecheck                             # tsc 6.x --noEmit across all packages
-npm run typecheck:native                      # tsgo (TS 7 preview) --noEmit across all packages
+npm run typecheck:native                      # native TS 7.1 --noEmit across all packages
 
 # GraphQL client document added/changed  (manual — only needed OUTSIDE `npm run dev`)
 npm run codegen -w @lyricova/components        # regenerate typed graphql()

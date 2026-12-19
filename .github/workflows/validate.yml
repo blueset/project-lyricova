@@ -1,11 +1,8 @@
 # Build, test, lint, and type-check gate for the monorepo.
 #
-# This workflow validates the codebase with BOTH the classic TypeScript
-# compiler (`tsc`, pinned to 6.0.x) and the native TypeScript 7 compiler
-# (`tsgo`, via @typescript/native-preview), plus ESLint. It intentionally does
-# NOT run the full `next build` / `api build` (those require env/secrets such as
-# PostHog sourcemap upload), and it skips the network-dependent provider
-# integration tests.
+# Check with both classic TypeScript 6.0 and native TypeScript 7.1. Only the
+# classic compiler emits build artifacts. Full Next.js and API builds run in
+# the container workflow; network-dependent provider tests are skipped here.
 #
 # It is scoped to pull requests and manual runs so it can be adopted
 # incrementally (the repository had no CI before this file was added).
@@ -14,7 +11,7 @@
 # `wasm-pack`) whose generated `pkg/` bindings are imported by its own `ts/`
 # sources. Both jobs install the toolchain and wasm target selected by the
 # package's rust-toolchain.toml, then explicitly build/test the package so
-# its `pkg/` output exists before ESLint/tsc/tsgo type-check `ts/index.ts`
+# its `pkg/` output exists before ESLint and both compilers check `ts/index.ts`
 # and before any future consumer (e.g. `@lyricova/jukebox`) needs it.
 name: Validation
 
@@ -31,7 +28,7 @@ concurrency:
 
 jobs:
   validate:
-    name: Build, test, lint & type-check (tsc + tsgo)
+    name: Build, test, lint & type-check (TS 6 + TS 7)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,13 +70,24 @@ jobs:
       # runs GraphQL codegen in its build (producing src/gql/**), which the two
       # Next.js apps type-check against. lyrics-kit is a plain dual tsc build.
       # glyph-renderer's build runs `wasm-pack build` (producing `pkg/`) then
-      # `tsc` - its `pkg/` output must exist before ESLint/tsc/tsgo type-check
+      # `tsc` - its `pkg/` output must exist before ESLint and both compilers check
       # `ts/index.ts`, which imports the generated bindings.
       - name: Build libraries (lyrics-kit, components + codegen, glyph-renderer wasm)
         run: |
           npm run build -w lyrics-kit
           npm run build -w @lyricova/components
           npm run build -w @lyricova/glyph-renderer
+
+      # Both packages ship a tsc binary. Check the workspace scripts, not just
+      # the installed packages, so a .bin collision can't silently swap lanes.
+      - name: Verify workspace TypeScript versions
+        shell: bash
+        run: |
+          classic=$(npm run typecheck --workspaces --silent -- --version | sort -u)
+          native=$(npm run typecheck:native --workspaces --silent -- --version | sort -u)
+          printf 'Classic: %s\nNative: %s\n' "$classic" "$native"
+          [[ "$classic" =~ ^Version\ 6\.0\.[0-9]+$ ]]
+          [[ "$native" =~ ^Version\ 7\.1\.[0-9]+$ ]]
 
       - name: Validate glyph-renderer (cargo test)
         run: npm run test -w @lyricova/glyph-renderer
@@ -98,10 +106,10 @@ jobs:
       - name: Lint (ESLint flat config)
         run: npm run lint
 
-      - name: Type-check (tsc 6.x)
+      - name: Type-check (classic TypeScript 6.0)
         run: npm run typecheck
 
-      - name: Type-check (tsgo — TypeScript 7 native preview)
+      - name: Type-check (native TypeScript 7.1)
         run: npm run typecheck:native
 
   browser-tests:
