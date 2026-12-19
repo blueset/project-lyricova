@@ -10,7 +10,7 @@
 //   - `predev`               (`npm run dev`)
 //   - `prebuild`             (`npm run build`)
 //   - `pretypecheck`         (`npm run typecheck`, tsc reads the `.d.ts`)
-//   - `pretypecheck:native`  (`npm run typecheck:native`, tsgo)
+//   - `pretypecheck:native`  (`npm run typecheck:native`, native TypeScript)
 //   - `pretest`              (`npm test`, vitest reads `pkg/` + `build/`)
 //   - `pretest:browser`      (`npm run test:browser`, vite serves `pkg/` wasm)
 //   - `prestart`             (runtime; `--check` verify-only, never builds)
@@ -68,7 +68,10 @@ function run() {
     env: process.env,
   });
   if (result.error) {
-    console.error(`[jukebox] Failed to run glyph-renderer bootstrap:`, result.error);
+    console.error(
+      `[jukebox] Failed to run glyph-renderer bootstrap:`,
+      result.error,
+    );
     process.exit(1);
   }
   process.exit(result.status ?? 1);

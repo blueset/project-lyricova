@@ -6,8 +6,8 @@
     "dev": "cross-env PORT=8081 next dev",
     "build": "cross-env POSTHOG_CLI_DRY_RUN=true next build",
     "posthog": "node ../../scripts/posthog-sourcemaps.mjs blog",
-    "typecheck": "tsc --noEmit",
-    "typecheck:native": "tsgo --noEmit",
+    "typecheck": "node ../../node_modules/typescript/bin/tsc --noEmit",
+    "typecheck:native": "node ../../node_modules/typescript-native/bin/tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc-native.tsbuildinfo",
     "start": "next start",
     "lint": "eslint .",
     "test": "vitest run --passWithNoTests"

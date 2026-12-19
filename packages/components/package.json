@@ -10,11 +10,11 @@
     "build"
   ],
   "scripts": {
-    "build": "npm run codegen && tsc && tsc-alias",
-    "typecheck": "tsc --noEmit",
-    "typecheck:native": "tsgo --noEmit",
+    "build": "npm run codegen && node ../../node_modules/typescript/bin/tsc && tsc-alias",
+    "typecheck": "node ../../node_modules/typescript/bin/tsc --noEmit",
+    "typecheck:native": "node ../../node_modules/typescript-native/bin/tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc-native.tsbuildinfo",
     "lint": "eslint src",
-    "dev": "concurrently \"npm:codegen:watch\" \"tsc -w\" \"tsc-alias -w\"",
+    "dev": "concurrently \"npm:codegen:watch\" \"node ../../node_modules/typescript/bin/tsc -w\" \"tsc-alias -w\"",
     "codegen": "graphql-codegen --config codegen.ts && graphql-codegen --config codegen.schema.ts",
     "codegen:watch": "nodemon --watch ../api/schema.graphql --ext graphql --exec \"graphql-codegen --config codegen.schema.ts && graphql-codegen --config codegen.ts --watch\"",
     "clean": "rimraf build",
