@@ -36,13 +36,6 @@ type ContextProps = ScreensaverProps & {
 const buildContext =
   ({ verses, onNewVerse }: ContextProps) =>
   (sketch: p5) => {
-    verses = verses.filter(
-      (v) =>
-        v.text
-          .split("\n")
-          .map((l) => l.trim())
-          .filter((v) => v).length >= 1,
-    );
     const verseLines = verses.map((v) =>
       v.text
         .replace(/——/g, "⸺")
@@ -54,6 +47,7 @@ const buildContext =
 
     let font: p5.Font;
     let engine: Matter.Engine;
+    let runner: Matter.Runner | undefined;
     let mouse: Mouse;
     const letters: Letter[] = [];
     let gravity: Body;
@@ -62,16 +56,12 @@ const buildContext =
     let border: number;
     let verseIndex = -1;
     let lineIndex = 0;
-    let timeout: NodeJS.Timer;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     const range = document.createRange();
     // let mobile;
     const debug = false;
     // const debug = true;
     let clrBg: p5.Color, clrChar1: p5.Color, clrChar2: p5.Color;
-
-    // Workaround of p5.js treating glyph ID 10 (C) as linebreak
-    let id10: RegExp;
-    let id10Replace: string;
 
     sketch.windowResized = () => {
       sketch.resizeCanvas(sketch.windowWidth, sketch.windowHeight);
@@ -147,7 +137,6 @@ const buildContext =
       sizer.style.fontSize = `${typeSize}px`;
 
       engine = Engine.create();
-      Runner.run(engine);
       engine.gravity.x = 0;
       engine.gravity.y = 0;
 
@@ -171,28 +160,11 @@ const buildContext =
 
       sketch.textFont(font);
 
-      id10 = new RegExp(
-        String.fromCharCode(font.font.glyphs.glyphs[10].unicode),
-        "g",
-      );
-      const targetAdvWdth = font.font.glyphs.glyphs[10].advanceWidth;
-      id10Replace = (
-        Object.values(font.font.glyphs.glyphs) as {
-          advanceWidth: number;
-          unicode: number;
-        }[]
-      )
-        .filter((g) => g.unicode != font.font.glyphs.glyphs[10].unicode)
-        .map<[number, string]>((g) => [
-          Math.abs(g.advanceWidth - targetAdvWdth),
-          String.fromCharCode(g.unicode),
-        ])
-        .sort()[0][1];
-
       let alphabet = "";
       if (verses.some((v) => v.language.startsWith("en"))) alphabet += enBase;
       if (verses.some((v) => v.language.startsWith("ja"))) alphabet += jaBase;
       if (verses.some((v) => v.language.startsWith("zh"))) alphabet += zhBase;
+      if (!alphabet) alphabet = enBase;
 
       const nChar = 180;
       for (let i = 0; i < nChar; i++) {
@@ -208,6 +180,7 @@ const buildContext =
       }
 
       startLine();
+      runner = Runner.run(engine);
     };
 
     function startLine() {
@@ -268,14 +241,48 @@ const buildContext =
 
     const sketchRemove = sketch.remove;
     sketch.remove = () => {
+      clearTimeout(timeout);
+      if (runner) Runner.stop(runner);
       sketchRemove();
-      clearTimeout(timeout as unknown as number);
     };
+
+    function measureLetter(char: string, size: number) {
+      const box = font.textBounds(char, 0, 0, size) as Letter["box"];
+      if (
+        [box.x, box.y, box.w, box.h].every(Number.isFinite) &&
+        box.w > 0 &&
+        box.h > 0
+      ) {
+        return { face: font, box };
+      }
+
+      // p5 treats missing glyphs as line breaks. Measure and draw those
+      // with the browser's fallback fonts instead of the font's .notdef.
+      const face = "sans-serif";
+      sketch.push();
+      sketch.textFont(face, size);
+      const ctx: CanvasRenderingContext2D = sketch.drawingContext;
+      const metrics = ctx.measureText(char);
+      sketch.pop();
+      const x = -metrics.actualBoundingBoxLeft;
+      const y = -metrics.actualBoundingBoxAscent;
+      return {
+        face,
+        box: {
+          x,
+          y,
+          // Even a zero-ink character needs a non-degenerate Matter body.
+          w: Math.max(1, metrics.actualBoundingBoxRight - x),
+          h: Math.max(1, metrics.actualBoundingBoxDescent - y),
+        },
+      };
+    }
 
     class Letter {
       color: p5.Color;
       char: string;
       size: number;
+      face: p5.Font | string;
       box: { x: number; y: number; w: number; h: number };
       free: boolean;
       speed: number;
@@ -289,18 +296,9 @@ const buildContext =
         this.color = clrChar1;
         this.char = l;
         this.size = size;
-        // Workaround of p5.js treating glyph ID 10 (C) as linebreak
-        this.box = font.textBounds(
-          this.char.replace(id10, id10Replace),
-          0,
-          0,
-          this.size,
-        ) as {
-          x: number;
-          y: number;
-          w: number;
-          h: number;
-        };
+        const { face, box } = measureLetter(l, size);
+        this.face = face;
+        this.box = box;
         this.free = true;
         this.speed = 0;
 
@@ -321,7 +319,6 @@ const buildContext =
           h,
           options,
         );
-        console.log(this.char, this.box.x, w);
         Matter.Body.setMass(this.body, 3);
         World.add(engine.world, this.body);
       }
@@ -383,8 +380,15 @@ const buildContext =
         sketch.translate(this.body.position.x, this.body.position.y);
         sketch.rotate(this.body.angle);
         sketch.textSize(this.size);
-        sketch.textFont(font);
-        sketch.fill(this.color);
+        sketch.textFont(this.face);
+        if (typeof this.face === "string") {
+          // Color glyphs ignore fill. Fade white over the zero-red background.
+          const ctx: CanvasRenderingContext2D = sketch.drawingContext;
+          ctx.globalAlpha = sketch.red(this.color) / 255;
+          sketch.fill(clrChar2);
+        } else {
+          sketch.fill(this.color);
+        }
         sketch.noStroke();
         sketch.text(this.char, -this.midX, this.midY);
         sketch.pop();
@@ -482,18 +486,19 @@ const buildContext =
           .getElementById("sizer")
           ?.getElementsByTagName("span")[0];
         if (!sizer) return;
-        sizer.innerText = this.text;
+        sizer.textContent = this.text;
         relayout(sizer, 1);
 
         const node = sizer.firstChild;
         if (!node) return;
-        const coordinates = [...sizer.innerText]
-          .map<[string, DOMRect]>((char, i) => {
-            range.setStart(node, i);
-            range.setEnd(node, i + 1);
-            return [char, range.getBoundingClientRect()];
-          })
-          .filter((v) => !v[0].match(/\s/g));
+        const coordinates: [string, DOMRect][] = [];
+        // DOM ranges and match indices both use UTF-16 offsets.
+        for (const match of this.text.matchAll(/\S/gu)) {
+          const char = match[0];
+          range.setStart(node, match.index);
+          range.setEnd(node, match.index + char.length);
+          coordinates.push([char, range.getBoundingClientRect()]);
+        }
         // console.log(coordinates);
         sketch.textSize(typeSize);
         sketch.textFont(font);
@@ -585,10 +590,9 @@ const buildContext =
       //     sketch.textSize(typeSize);
       //     sketch.textFont(font);
       //     // const wWord = sketch.textWidth(words[i].trim());
-      //     // Workaround of p5.js treating glyph ID 10 (C) as linebreak
       //     const wWord = (
       //       font.textBounds(
-      //         words[i].trim().replace(id10, id10Replace),
+      //         words[i].trim(),
       //         0,
       //         0,
       //         typeSize
