@@ -106,16 +106,17 @@ jobs:
       - name: Validate glyph-renderer (cargo test)
         run: npm run test -w @lyricova/glyph-renderer
 
-      # Run offline provider, shared component, API and jukebox tests where npm deps,
+      # Run offline provider, shared component, API and app tests where npm deps,
       # components codegen, lyrics-kit, and glyph-renderer's built WASM/pkg
       # artifacts already exist. This covers the API-owned font routes plus the
       # glyph layout/rendering modules without re-running Playwright or the
       # network-dependent provider coverage intentionally excluded here.
-      - name: Run offline lyrics-kit, components, API and jukebox Vitest suites
+      - name: Run offline lyrics-kit, components, API, blog and jukebox Vitest suites
         run: |
           npm run test -w lyrics-kit -- .unit.spec.ts
           npm run test -w @lyricova/components
           npm run test -w @lyricova/api
+          npm run test -w @lyricova/blog
           npm run test -w @lyricova/jukebox
 
       - name: Lint (ESLint flat config)

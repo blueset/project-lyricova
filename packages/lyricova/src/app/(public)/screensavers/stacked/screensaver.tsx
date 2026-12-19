@@ -170,8 +170,14 @@ export default function TypingStackedScreensaver({
   );
 
   useEffect(() => {
-    if (typingLineRef.current)
-      buildTimeline(typingLineRef.current, cursorRef.current);
+    const line = typingLineRef.current;
+    if (!line) return;
+
+    buildTimeline(line, cursorRef.current);
+    return () => {
+      timelineRef.current?.kill();
+      timelineRef.current = null;
+    };
   }, [buildTimeline]);
 
   return (

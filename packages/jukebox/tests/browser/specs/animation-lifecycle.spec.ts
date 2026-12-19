@@ -52,15 +52,14 @@ test("synchronizes late mounts, seeks, rates, and replacements", async ({
   page.on("pageerror", (error) => pageErrors.push(error));
   await page.goto("/");
 
+  // The fixture moves 100px in 10s. Read the rendered position, not GSAP's clock.
+  const gsapX = () =>
+    page.getByTestId("gsap-target").evaluate((element) => {
+      return new DOMMatrixReadOnly(getComputedStyle(element).transform).m41;
+    });
   await page.getByRole("button", { name: "seek-six" }).click();
   await expect(page.getByTestId("frame")).toHaveText("second");
-  await expect
-    .poll(() =>
-      page
-        .getByTestId("gsap-target")
-        .evaluate((element) => getComputedStyle(element).transform),
-    )
-    .not.toBe("none");
+  await expect.poll(gsapX).toBeCloseTo(60);
 
   await page.getByRole("button", { name: "toggle-animation" }).click();
   const animationState = () =>
@@ -90,6 +89,7 @@ test("synchronizes late mounts, seeks, rates, and replacements", async ({
   await expect
     .poll(async () => (await animationState()).playState)
     .toBe("paused");
+  await expect.poll(gsapX).toBeCloseTo(60);
 
   await page.getByRole("button", { name: "replace-animation" }).click();
   await expect.poll(async () => (await animationState()).id).toBe("waapi-2");
@@ -100,5 +100,6 @@ test("synchronizes late mounts, seeks, rates, and replacements", async ({
 
   await page.getByRole("button", { name: "seek-before" }).click();
   await expect(page.getByTestId("frame")).toHaveText("none");
+  await expect.poll(gsapX).toBeCloseTo(5);
   expect(pageErrors).toEqual([]);
 });
