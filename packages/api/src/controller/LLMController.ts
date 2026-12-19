@@ -146,22 +146,25 @@ async function streamLLMResponse(
       res.flush();
     }, 1000);
 
-    for await (const chunk of result.fullStream) {
+    for await (const chunk of result.stream) {
       if (signal.aborted) return;
       if (chunk.type === "text-delta") {
         send({ chunk: chunk.text });
       } else if (chunk.type === "reasoning-delta") {
         send({ reasoning: chunk.text });
       } else if (chunk.type === "error") {
-        // The SDK can still resolve result.text with partial JSON on failure.
         return fail(chunk.error);
-      } else if (chunk.type === "finish" && chunk.finishReason === "error") {
-        throw new Error("LLM provider failed to complete the response.");
       }
     }
 
+    const { finishReason, text } = await result.finalStep;
     if (signal.aborted) return;
-    send(formatResult(extractJsonArray(await result.text)));
+    // Both Azure ("interrupted") and OpenRouter ("other") can return valid
+    // JSON without confirming that the stream completed.
+    if (finishReason !== "stop") {
+      throw new Error("LLM provider failed to complete the response.");
+    }
+    send(formatResult(extractJsonArray(text)));
     res.end();
   } catch (error) {
     if (signal.aborted) return;
