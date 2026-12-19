@@ -28,12 +28,22 @@ git-ignored), so some changes require a regeneration step before types line up.
 
 ## Prerequisites
 
-- Node.js 24 LTS (24.24.0 or newer) for the monorepo runtime, builds, and
-  development containers.
-- npm 12.0.0 or newer; use the exact root `packageManager` pin for builds.
-- Run `corepack enable npm` once after installing Node.js. The resulting npm
-  shim reads the repository's exact version from the root `packageManager`
-  field; CI and container builds enable it automatically.
+- Node.js 26 LTS, pinned in `.nvmrc`, is the default for development, CI
+  and containers. CI also checks Node 24.24.0 for compatibility. The pinned
+  npm does not support Node 25.
+- Node 26 no longer bundles Corepack. CI and the devcontainer install the npm
+  version from the root `packageManager` field into a private prefix. For a
+  local checkout with a Node version manager, run from the repository root:
+
+  ```bash
+  nvm use
+  npm install --global --ignore-scripts "$(node -p 'require("./package.json").packageManager')"
+  npm ci
+  ```
+
+  Repeat `npm ci` after switching Node versions to refresh native modules.
+  Rebuild existing devcontainers to pick up the new toolchain.
+
 - `lyrics-kit` supports Node.js 22 or newer when consumed as a standalone
   package.
 - [`rustup`](https://rustup.rs/) and system `tar`, only for building `@lyricova/glyph-renderer`
@@ -378,9 +388,8 @@ server schema is a multi-step operation:
    > server** — can resolve it. **Don't remove that root dependency.** If an
    > install ever leaves `drizzle-orm` nested under `packages/api` again you'll see
    > `Cannot find module 'drizzle-orm'` from `pothos:emit` _and_ `node dist/server.js`;
-   > fix it with `npm install --legacy-peer-deps` (the repo has a pre-existing peer
-   > conflict, so plain `npm install` needs that flag), or as a stopgap run node
-   > with `NODE_PATH=$PWD/node_modules`.
+   > run `npm ci` at the root using the pinned npm and check that the root and
+   > API dependency ranges still agree. Do not bypass peer resolution.
    >
    > `pothos:emit` (like the server) loads the real app, so a _parseable_ `DB_URI`
    > is required (a reachable database is not — the pool is created lazily).

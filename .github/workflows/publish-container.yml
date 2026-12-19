@@ -23,6 +23,7 @@ on:
     paths:
       - Dockerfile
       - .dockerignore
+      - .nvmrc
       - "docker-compose*.yml"
       - docker/requirements.txt
       - mecabrc
@@ -107,7 +108,7 @@ jobs:
             org.opencontainers.image.description=Lyricova API, blog and jukebox
 
       # Single-platform (linux/amd64) on purpose. `platforms` selects the
-      # architecture of the IMAGE — the node:24 base plus every native binary in
+      # architecture of the IMAGE — the Node base plus every native binary in
       # it (Node itself, mecab, ffmpeg, yt-dlp, @node-rs/argon2, @resvg/resvg-js)
       # — NOT the Rust target. The crate always compiles to
       # wasm32-unknown-unknown, whose output is architecture-independent.
@@ -166,8 +167,9 @@ jobs:
 
           echo '--- runtime inventory and offline media round trip ---'
           docker image inspect --format '{{.Id}} size={{.Size}}' "$IMAGE_REF"
-          docker run --rm --network none "$IMAGE_REF" sh -eu -c '
+          docker run --rm --network none -e EXPECTED_NODE="v$(cat .nvmrc)" "$IMAGE_REF" sh -eu -c '
             node --version
+            test "$(node --version)" = "$EXPECTED_NODE"
             ./node_modules/.bin/concurrently --version
             deno --version
             "$YTDLP_PATH" --version
@@ -228,8 +230,19 @@ jobs:
           '
 
           echo '--- production dependency resolution ---'
-          docker run --rm -w /app/packages/api "$IMAGE_REF" \
-            node --input-type=module -e 'await import("better-auth"); await import("drizzle-orm"); await import("@node-rs/argon2"); await import("@resvg/resvg-js"); console.log("OK - api deps resolve")'
+          docker run --rm -i --network none -w /app/packages/api "$IMAGE_REF" node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import "better-auth";
+          import "drizzle-orm";
+          import { hash, verify } from "@node-rs/argon2";
+          import { Resvg } from "@resvg/resvg-js";
+          import sharp from "sharp";
+          const digest = await hash("fixture");
+          assert.equal(await verify(digest, "fixture"), true);
+          const png = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2" fill="red"/></svg>').render().asPng();
+          const pixels = await sharp(png).removeAlpha().raw().toBuffer();
+          assert.equal(pixels.toString("hex"), "ff0000".repeat(6));
+          NODE
           docker run --rm -w /app/packages/lyricova "$IMAGE_REF" \
             node -e 'require.resolve("next"); console.log("OK - next resolves")'
 

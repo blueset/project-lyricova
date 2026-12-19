@@ -140,10 +140,13 @@ in VocaDB.net.</small>
     `cf-connecting-ip,x-forwarded-for` when routing through Cloudflare, and set
     both `WEBAUTHN_RP_ID` and `AUTH_COOKIE_DOMAIN` to `1a23.studio`.
 - Node.js
-  - Install Node.js 24 LTS (24.24.0 or newer) and use the npm version pinned in `package.json`.
-  - Install dependencies:
+  - For source builds use Node.js 26 LTS (`nvm use` reads `.nvmrc`). Node 24
+    remains supported from 24.24.0. Published images require no host Node install.
+  - Node 26 does not bundle Corepack. With a user-managed Node installation,
+    install the pinned npm for that Node version, then install dependencies:
     ```bash
-    npm install
+    npm install --global --ignore-scripts "$(node -p 'require("./package.json").packageManager')"
+    npm ci
     ```
   - Build:
     ```bash
@@ -224,7 +227,7 @@ in VocaDB.net.</small>
     the image.
   - **`lyricova-bindmount`** keeps the previous workflow as a fallback. Its
     image carries runtime OS dependencies only and bind-mounts the repo, so you
-    must **build on the host first** (`npm install && npm run build`) —
+    must **build on the host first** (`npm ci && npm run build`) —
     including `@lyricova/glyph-renderer`'s `pkg/`/`build/`. Jukebox's
     `prestart` hook verifies those prebuilt artifacts exist (and are not stale)
     and fails fast if the host build was skipped. Start it with:

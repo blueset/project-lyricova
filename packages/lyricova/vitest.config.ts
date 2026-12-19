@@ -6,6 +6,8 @@ export default defineConfig({
   test: {
     globals: true,
     environment: "jsdom",
+    // Keep Web Storage per jsdom window, not per Node process.
+    execArgv: ["--no-experimental-webstorage"],
     setupFiles: ["./vitest.setup.ts"],
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
     passWithNoTests: true,
