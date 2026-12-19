@@ -25,7 +25,8 @@ import { readFile } from "node:fs/promises";
 import { Resvg } from "@resvg/resvg-js";
 import { Readable } from "stream";
 import React from "react";
-import satori from "satori";
+import satori, { type Font } from "satori";
+import { loadFontById } from "../fonts/server.js";
 import { shiftinPuncts } from "../utils/typography.js";
 
 const sourceHanExtraLight = readFile(
@@ -41,13 +42,22 @@ const sourceHanExtraLightZh = readFile(
   ),
 );
 const sourceHanRegular = readFile(
-  resolve(import.meta.dirname, "../../src/fonts/SourceHanSans-Regular-Subset.otf"),
+  resolve(
+    import.meta.dirname,
+    "../../src/fonts/SourceHanSans-Regular-Subset.otf",
+  ),
 );
 const sourceHanMedium = readFile(
-  resolve(import.meta.dirname, "../../src/fonts/SourceHanSans-Medium-Subset.otf"),
+  resolve(
+    import.meta.dirname,
+    "../../src/fonts/SourceHanSans-Medium-Subset.otf",
+  ),
 );
 const tsimExtraLightPalt = readFile(
-  resolve(import.meta.dirname, "../../src/fonts/TsimSans-J-ExtraLight-Palt-hhea.otf"),
+  resolve(
+    import.meta.dirname,
+    "../../src/fonts/TsimSans-J-ExtraLight-Palt-hhea.otf",
+  ),
 );
 const tsimRegularPalt = readFile(
   resolve(import.meta.dirname, "../../src/fonts/TsimSans-J-Regular-Palt.otf"),
@@ -67,7 +77,29 @@ const monaMedium = readFile(
 const hubotNarrow = readFile(
   resolve(import.meta.dirname, "../../src/fonts/Hubot-Sans-RegularNarrow.otf"),
 );
-const bg = readFile(resolve(import.meta.dirname, "../../src/images/og-cover-bg.png"));
+const bg = readFile(
+  resolve(import.meta.dirname, "../../src/images/og-cover-bg.png"),
+);
+
+const creditStyle: React.CSSProperties = {
+  lineHeight: 1,
+  height: 24,
+  maxWidth: "100%",
+  overflow: "hidden",
+  whiteSpace: "nowrap",
+  textOverflow: "ellipsis",
+};
+
+async function loadHangulFallback(texts: (string | null)[]): Promise<Font[]> {
+  if (!texts.some((text) => text && /\p{Script=Hangul}/u.test(text))) return [];
+
+  // The poster subsets omit Hangul. Keep this face entry-local because
+  // Satori's loadAdditionalAsset hook mutates the shared font loader.
+  const font = await loadFontById("plangothic-p2-regular-ttf");
+  if (!font)
+    throw new Error("PlanGothic P2 is missing from the font manifest.");
+  return [{ name: font.entry.family, data: font.buffer }];
+}
 
 export class LyricovaPublicApiController {
   public router: Router;
@@ -484,6 +516,7 @@ export class LyricovaPublicApiController {
       monaMediumData,
       hubotNarrowData,
       bgData,
+      hangulFallback,
     ] = await Promise.all([
       lang.startsWith("zh") ? sourceHanExtraLightZh : sourceHanExtraLight,
       sourceHanRegular,
@@ -496,6 +529,12 @@ export class LyricovaPublicApiController {
       monaMedium,
       hubotNarrow,
       bg,
+      loadHangulFallback([
+        mainVerse.text,
+        entry.title,
+        artistString,
+        ...entry.tags.map((tag) => tag.name),
+      ]),
     ]);
 
     let t = performance.now();
@@ -506,12 +545,12 @@ export class LyricovaPublicApiController {
           style: {
             display: "flex",
             flexDirection: "column",
-            paddingTop: 75,
-            paddingRight: 75,
-            gap: 10,
+            boxSizing: "border-box",
+            padding: "75px 75px 75px 0",
+            justifyContent: "space-between",
             width: "100%",
             height: "100%",
-            fontFamily: "Mona Sans, Tsim Sans Palt, Tsim Sans",
+            fontFamily: "Mona Sans, Tsim Sans Palt, Source Han Sans",
             backgroundImage: `url(data:image/png;base64,${bgData.toString(
               "base64",
             )})`,
@@ -526,7 +565,8 @@ export class LyricovaPublicApiController {
               color: "white",
               fontSize: 62,
               fontWeight: 100,
-              height: 440,
+              // Six full lines plus room for descenders above the footer.
+              height: 400,
               lineHeight: 1.05,
               width: "100%",
               overflow: "hidden",
@@ -539,6 +579,7 @@ export class LyricovaPublicApiController {
                 style: {
                   display: "flex",
                   flexDirection: "row",
+                  flexShrink: 0,
                   minHeight: "0.5em",
                 },
               },
@@ -546,6 +587,7 @@ export class LyricovaPublicApiController {
                 "div",
                 {
                   style: {
+                    display: "flex",
                     width: 75,
                     justifyContent: "flex-end",
                   },
@@ -554,7 +596,14 @@ export class LyricovaPublicApiController {
               ),
               React.createElement(
                 "div",
-                { style: { flexGrow: 1, width: 0, textWrap: "balance" } },
+                {
+                  style: {
+                    flexGrow: 1,
+                    width: 0,
+                    textWrap: "balance",
+                    overflowWrap: "anywhere",
+                  },
+                },
                 l[2],
               ),
             ),
@@ -571,8 +620,9 @@ export class LyricovaPublicApiController {
               alignItems: "flex-end",
               justifyContent: "center",
               fontSize: 20,
+              boxSizing: "border-box",
               width: "100%",
-              paddingLeft: 260,
+              paddingLeft: 350,
               gap: 5,
             },
           },
@@ -582,6 +632,10 @@ export class LyricovaPublicApiController {
               style: {
                 display: "flex",
                 flexDirection: "row",
+                flexShrink: 0,
+                maxWidth: "100%",
+                overflow: "hidden",
+                whiteSpace: "nowrap",
                 fontSize: 18,
                 gap: 5,
                 fontFamily: "Hubot Sans Narrow",
@@ -611,12 +665,9 @@ export class LyricovaPublicApiController {
             "div",
             {
               style: {
-                lineHeight: 1,
+                ...creditStyle,
                 fontWeight: 500,
                 color: "#ffffff",
-                display: "flex",
-                height: "24px",
-                alignItems: "flex-end",
               },
             },
             entry.title,
@@ -625,12 +676,9 @@ export class LyricovaPublicApiController {
             "div",
             {
               style: {
-                lineHeight: 1,
+                ...creditStyle,
                 fontWeight: 400,
                 color: "rgba(255,255,255,0.7)",
-                display: "flex",
-                height: "24px",
-                alignItems: "flex-end",
               },
             },
             artistString,
@@ -640,7 +688,6 @@ export class LyricovaPublicApiController {
       {
         width: 1200,
         height: 675,
-        // debug: true,
         fonts: [
           {
             name: "Source Han Sans",
@@ -687,6 +734,7 @@ export class LyricovaPublicApiController {
             data: monaMediumData,
             weight: 500,
           },
+          ...hangulFallback,
           {
             name: "Hubot Sans Narrow",
             data: hubotNarrowData,
@@ -707,7 +755,7 @@ export class LyricovaPublicApiController {
         mode: "width",
         value: 1200,
       },
-      logLevel: "trace",
+      logLevel: "error",
     });
     const png = resvg.render().asPng();
     const pngStream = Readable.from(png);
