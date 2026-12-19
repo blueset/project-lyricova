@@ -14,10 +14,13 @@ import {
   AvatarImage,
 } from "@lyricova/components/components/ui/avatar";
 import { Button } from "@lyricova/components/components/ui/button";
-import { DataTable } from "@lyricova/components";
-import { formatArtistsPlainText } from "@lyricova/components";
+import type { DataTableFeatures } from "@lyricova/components";
+import {
+  DataTable,
+  DataTableColumnHeader,
+  formatArtistsPlainText,
+} from "@lyricova/components";
 import { Edit, ExternalLink } from "lucide-react";
-import { DataTableColumnHeader } from "@lyricova/components";
 import type { ColumnDef } from "@tanstack/react-table";
 import { NavHeader } from "../NavHeader";
 import { Badge } from "@lyricova/components/components/ui/badge";
@@ -67,7 +70,7 @@ export default function AlbumInfoLayout({ children }: Props) {
   const router = useRouter();
   const query = useQuery(ALBUM_INFO_LIST_QUERY);
 
-  const columns: ColumnDef<AlbumTableData>[] = [
+  const columns: ColumnDef<DataTableFeatures, AlbumTableData>[] = [
     {
       id: "id",
       accessorKey: "id",

@@ -11,12 +11,12 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@lyricova/components/components/ui/popover";
-import { DataTable } from "@lyricova/components";
+import { DataTable, DataTableColumnHeader } from "@lyricova/components";
+import type { DataTableFeatures } from "@lyricova/components";
 import type { ColumnDef } from "@tanstack/react-table";
 import { toast } from "sonner";
 import { graphql } from "@lyricova/components/gql";
 import type { TagsQuery } from "@lyricova/components/gql/graphql";
-import { DataTableColumnHeader } from "@lyricova/components";
 import { Pencil, Plus, Trash, XCircle } from "lucide-react";
 import {
   Tooltip,
@@ -64,7 +64,7 @@ export default function Tags() {
     await tagsQuery.refetch();
   };
 
-  const columns: ColumnDef<TagRow>[] = [
+  const columns: ColumnDef<DataTableFeatures, TagRow>[] = [
     {
       id: "slug",
       accessorKey: "slug",

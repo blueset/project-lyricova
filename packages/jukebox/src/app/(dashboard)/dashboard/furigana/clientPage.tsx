@@ -6,8 +6,8 @@ import {
   AlertDescription,
 } from "@lyricova/components/components/ui/alert";
 import { Button } from "@lyricova/components/components/ui/button";
-import { DataTable } from "@lyricova/components";
-import { DataTableColumnHeader } from "@lyricova/components";
+import { DataTable, DataTableColumnHeader } from "@lyricova/components";
+import type { DataTableFeatures } from "@lyricova/components";
 import type { ColumnDef } from "@tanstack/react-table";
 import { NavHeader } from "../NavHeader";
 import {
@@ -86,29 +86,6 @@ const FALLBACK_LLM_MODELS = [
   "meta-llama/llama-3.3-70b-instruct:free",
 ];
 
-declare module "@tanstack/react-table" {
-  // eslint-disable-next-line unused-imports/no-unused-vars -- generic required to match the augmented interface signature
-  interface TableMeta<TData> {
-    editingRowId: string | null;
-    editFormData: EditFormData | null;
-    validationErrors: {
-      segmentedText?: string;
-      segmentedFurigana?: string;
-    };
-    handleEditClick: (row: FuriganaMappingRow) => void;
-    handleSaveClick: () => void;
-    handleCancelClick: () => void;
-    handleInputChange: (
-      e: React.ChangeEvent<HTMLInputElement>,
-      field: keyof EditFormData,
-    ) => void;
-    handleValueChange: (
-      field: keyof EditFormData,
-      value: string | null,
-    ) => void;
-  }
-}
-
 type FuriganaMappingRow = {
   id: string;
   text: string;
@@ -119,6 +96,39 @@ type FuriganaMappingRow = {
 };
 
 type EditFormData = Omit<FuriganaMappingRow, "id" | "status">;
+
+interface EditableCellProps {
+  initialValue: string;
+  onSave: (field: keyof EditFormData, value: string | null) => void;
+  field: keyof EditFormData;
+  error?: string;
+}
+
+function EditableCell({
+  initialValue,
+  onSave,
+  field,
+  error,
+}: EditableCellProps) {
+  const [value, setValue] = useState(initialValue);
+  useEffect(() => {
+    setValue(initialValue);
+  }, [initialValue]);
+
+  return (
+    <div className="flex flex-col">
+      <Input
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        onBlur={() => onSave(field, value.trim() || null)}
+        className={error ? "border-destructive" : ""}
+      />
+      {error && (
+        <p className="text-xs text-destructive-foreground mt-1">{error}</p>
+      )}
+    </div>
+  );
+}
 
 export default function FuriganaManager() {
   const [showAll, setShowAll] = useState(false);
@@ -166,8 +176,7 @@ export default function FuriganaManager() {
     () =>
       data?.furiganaMappings
         .filter(
-          (mapping) =>
-            !mapping.segmentedText || !mapping.segmentedFurigana,
+          (mapping) => !mapping.segmentedText || !mapping.segmentedFurigana,
         )
         .map(({ text, furigana }) => ({ text, furigana })) ?? [],
     [data],
@@ -179,8 +188,8 @@ export default function FuriganaManager() {
     const mappings = showAll
       ? data.furiganaMappings
       : data.furiganaMappings.filter(
-        (i) => !i.segmentedText || !i.segmentedFurigana,
-      );
+          (i) => !i.segmentedText || !i.segmentedFurigana,
+        );
 
     return mappings.map(
       (mapping) =>
@@ -245,16 +254,6 @@ export default function FuriganaManager() {
     setValidationErrors({});
   }, []);
 
-  const handleInputChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>, field: keyof EditFormData) => {
-      setEditFormData((currentData) => {
-        if (!currentData) return null;
-        return { ...currentData, [field]: e.target.value || null };
-      });
-    },
-    [setEditFormData],
-  );
-
   const handleProcessRowUpdateError = useCallback((error: Error) => {
     console.error(error);
     toast.error(error.message);
@@ -286,7 +285,8 @@ export default function FuriganaManager() {
 
         await refetch();
         toast.success(
-          `Updated ${newRow.text} to ${newRow.segmentedText ?? "null"}, ${newRow.segmentedFurigana ?? "null"
+          `Updated ${newRow.text} to ${newRow.segmentedText ?? "null"}, ${
+            newRow.segmentedFurigana ?? "null"
           }.`,
         );
       } catch (error) {
@@ -466,82 +466,39 @@ export default function FuriganaManager() {
     llmAbortControllerRef.current?.abort();
   }, []);
 
-  interface EditableCellProps {
-    initialValue: string | null;
-    onSave: (field: keyof EditFormData, value: string | null) => void;
-    field: keyof EditFormData;
-    error?: string;
-  }
-
-  function EditableCell({
-    initialValue,
-    onSave,
-    field,
-    error,
-  }: EditableCellProps) {
-    const [value, setValue] = useState(initialValue ?? "");
-
-    // Effect to reset local state if the initialValue prop changes externally
-    // This happens when editing is cancelled or saved, resetting editFormData
-    useEffect(() => {
-      setValue(initialValue ?? "");
-    }, [initialValue]);
-
-    const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-      setValue(e.target.value);
-    };
-
-    const handleBlur = () => {
-      // Call the onSave callback provided by the parent component
-      // This updates the central editFormData state only on blur
-      onSave(field, value.trim() || null); // Trim and treat empty string as null
-    };
-
-    return (
-      <div className="flex flex-col">
-        <Input
-          value={value}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          className={error ? "border-destructive" : ""}
-        />
-        {error && (
-          <p className="text-xs text-destructive-foreground mt-1">{error}</p>
-        )}
-      </div>
-    );
-  }
-
-  // Modified handleInputChange in the parent component (FuriganaManager)
-  // Rename it to handleValueChange to better reflect its purpose
   const handleValueChange = useCallback(
     (field: keyof EditFormData, value: string | null) => {
       setEditFormData((currentData) => {
         if (!currentData) return null;
-        // Ensure a new object is created for state update
         return { ...currentData, [field]: value };
       });
-      // Optional: Trigger validation on blur if desired
-      // setValidationErrors({}); // Clear previous errors for this field potentially
     },
     [setEditFormData],
   );
 
-  // Pass handleValueChange down via table meta in FuriganaManager
-  /*
-    const tableMeta = useMemo(
-      () => ({
-        // ... other meta properties
-        handleValueChange, // Add this
-      }),
-      [
-        // ... other dependencies
-        handleValueChange, // Add this
-      ]
-    );
-  */
+  const tableMeta = useMemo(
+    () => ({
+      editingRowId,
+      editFormData,
+      validationErrors,
+      handleEditClick,
+      handleSaveClick,
+      handleCancelClick,
+      handleValueChange,
+    }),
+    [
+      editingRowId,
+      editFormData,
+      validationErrors,
+      handleEditClick,
+      handleSaveClick,
+      handleCancelClick,
+      handleValueChange,
+    ],
+  );
 
-  const columns = useMemo<ColumnDef<FuriganaMappingRow>[]>(
+  type Features = DataTableFeatures<typeof tableMeta>;
+  const columns = useMemo<ColumnDef<Features, FuriganaMappingRow>[]>(
     () => [
       {
         id: "text",
@@ -564,7 +521,6 @@ export default function FuriganaManager() {
           <DataTableColumnHeader column={column} title="Segmented Text" />
         ),
         cell: ({ row, table }) => {
-          // Ensure the meta type includes handleValueChange
           const meta = table.options.meta;
           if (!meta) return <div>{row.original.segmentedText || "—"}</div>;
           const isEditing = meta.editingRowId === row.original.id;
@@ -590,7 +546,6 @@ export default function FuriganaManager() {
           <DataTableColumnHeader column={column} title="Segmented Furigana" />
         ),
         cell: ({ row, table }) => {
-          // Ensure the meta type includes handleValueChange
           const meta = table.options.meta;
           if (!meta) return <div>{row.original.segmentedFurigana || "—"}</div>;
           const isEditing = meta.editingRowId === row.original.id;
@@ -613,13 +568,8 @@ export default function FuriganaManager() {
       {
         id: "actions",
         cell: ({ row, table }) => {
-          // Ensure the meta type includes necessary action handlers
-          const meta = table.options.meta as {
-            editingRowId: string | null;
-            handleEditClick: (row: FuriganaMappingRow) => void;
-            handleSaveClick: () => void;
-            handleCancelClick: () => void;
-          };
+          const meta = table.options.meta;
+          if (!meta) return null;
           const isEditing = meta.editingRowId === row.original.id;
 
           if (isEditing) {
@@ -677,35 +627,7 @@ export default function FuriganaManager() {
         },
       },
     ],
-    // Dependencies for useMemo should include anything external used inside,
-    // but since column definitions are usually static or depend on stable functions,
-    // an empty array might be acceptable if handlers passed via meta are stable refs.
-    // If handlers change, they should be included or wrapped in useCallback.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
-  );
-
-  const tableMeta = useMemo(
-    () => ({
-      editingRowId,
-      editFormData,
-      validationErrors,
-      handleEditClick,
-      handleSaveClick,
-      handleCancelClick,
-      handleInputChange,
-      handleValueChange,
-    }),
-    [
-      editingRowId,
-      editFormData,
-      validationErrors,
-      handleEditClick,
-      handleSaveClick,
-      handleCancelClick,
-      handleInputChange,
-      handleValueChange,
-    ],
+    [],
   );
 
   const tableControls = useMemo(() => {

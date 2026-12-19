@@ -13,9 +13,9 @@ import {
   AvatarImage,
 } from "@lyricova/components/components/ui/avatar";
 import { Button } from "@lyricova/components/components/ui/button";
-import { DataTable } from "@lyricova/components";
+import { DataTable, DataTableColumnHeader } from "@lyricova/components";
+import type { DataTableFeatures } from "@lyricova/components";
 import { Pencil, ExternalLink, Download } from "lucide-react";
-import { DataTableColumnHeader } from "@lyricova/components";
 import type { ColumnDef } from "@tanstack/react-table";
 import { NavHeader } from "../NavHeader";
 import { Badge } from "@lyricova/components/components/ui/badge";
@@ -69,7 +69,7 @@ export default function ArtistInfoLayout({ children }: Props) {
   const apolloClient = useApolloClient();
   const query = useQuery(ARTIST_INFO_LIST_QUERY);
 
-  const columns: ColumnDef<ArtistTableData>[] = [
+  const columns: ColumnDef<DataTableFeatures, ArtistTableData>[] = [
     {
       id: "id",
       accessorKey: "id",
