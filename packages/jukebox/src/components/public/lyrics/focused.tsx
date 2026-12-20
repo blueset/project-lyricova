@@ -3,10 +3,9 @@ import type {
   LyricsKitLyricsLine,
 } from "@lyricova/components/gql/schema";
 import { useAppContext } from "../AppContext";
-import type { Transition } from "framer-motion";
-import { motion } from "framer-motion";
+import { motion, useReducedMotion, type Transition } from "framer-motion";
 import { useActiveLyrcsRanges } from "../../../hooks/useActiveLyricsRanges";
-import { forwardRef, useCallback, useEffect, useRef } from "react";
+import { forwardRef, useCallback, useEffect, useMemo, useRef } from "react";
 import type { LyricsAnimationRef } from "./components/AnimationRef.type";
 import type { TimedSpanProps } from "./components/RubyLineRenderer";
 import { LineRenderer } from "./components/RubyLineRenderer";
@@ -91,7 +90,7 @@ interface LyricsLineElementProps {
 
 const PlainLineElement = forwardRef<LyricsAnimationRef, LyricsLineElementProps>(
   function PlainLineElement(
-    { className, line, start, end, transLang, idx },
+    { className, line, start, end, transLang, idx, animate },
     ref,
   ) {
     if (!line) return null;
@@ -103,7 +102,7 @@ const PlainLineElement = forwardRef<LyricsAnimationRef, LyricsLineElementProps>(
     return (
       <motion.div
         lang="ja"
-        layout
+        layout={animate}
         className={cn(
           "font-semibold leading-tight text-white/80 data-[role='1']:text-end data-[role='2']:text-center",
           MAJOR_FONT_SIZE_CLASS,
@@ -122,7 +121,7 @@ const PlainLineElement = forwardRef<LyricsAnimationRef, LyricsLineElementProps>(
         }}
         data-role={line.attachments.role}
         data-minor={line.attachments.minor}
-        layoutId={`${idx}`}
+        layoutId={animate ? `${idx}` : undefined}
       >
         <LineRenderer
           line={line}
@@ -160,7 +159,10 @@ const glowKeyframes = `
 
 const GlowLineElementGenerator = (full: boolean) =>
   forwardRef<LyricsAnimationRef, LyricsLineElementProps>(
-    function GlowLineElement({ line, start, end, transLang, idx }, ref) {
+    function GlowLineElement(
+      { line, start, end, transLang, idx, animate },
+      ref,
+    ) {
       if (!line) return null;
       const translation = getSelectedTranslation(
         line.attachments.translations,
@@ -215,8 +217,8 @@ const GlowLineElementGenerator = (full: boolean) =>
             }}
             data-role={line.attachments.role}
             data-minor={line.attachments.minor}
-            layout
-            layoutId={`${idx}`}
+            layout={animate}
+            layoutId={animate ? `${idx}` : undefined}
           >
             <div
               className="overlay absolute w-[calc(100%-32px)]"
@@ -225,7 +227,9 @@ const GlowLineElementGenerator = (full: boolean) =>
                 maskImage: "url(/images/glowMask.png)",
                 maskSize: "200%",
                 maskPosition: "0% 0%",
-                animation: "lyricsGlowEffect 20s linear infinite alternate",
+                animation: animate
+                  ? "lyricsGlowEffect 20s linear infinite alternate"
+                  : undefined,
               }}
             >
               {content}
@@ -260,9 +264,15 @@ export function FocusedLyrics({
   variant = "plain",
 }: Props) {
   const { playerRef } = useAppContext();
+  const reducedMotion = useReducedMotion();
   const { currentFrame, segments, playerState } = useActiveLyrcsRanges(
     lyrics.lines,
     playerRef,
+  );
+  // Simultaneous segments are sorted by end time, not by their line index.
+  const segmentsByLine = useMemo(
+    () => new Map(segments.map((segment) => [segment.lineIndex, segment])),
+    [segments],
   );
 
   const animationRefs = useRef<(LyricsAnimationRef | null)[]>([]);
@@ -307,11 +317,11 @@ export function FocusedLyrics({
         gap: "20px",
         containerType: "size",
       }}
-      layout
+      layout={!reducedMotion}
     >
       {currentFrame?.data?.activeSegments.map((segment) => {
         const line = lines[segment];
-        const lyricsSegment = segments[segment];
+        const lyricsSegment = segmentsByLine.get(segment);
         if (!line || !lyricsSegment) return null;
         return (
           <LineElement
@@ -321,7 +331,7 @@ export function FocusedLyrics({
             transLang={lang}
             idx={segment}
             key={segment}
-            animate={true}
+            animate={!reducedMotion}
             ref={setRef(segment)}
           />
         );
