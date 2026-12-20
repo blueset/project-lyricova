@@ -39,7 +39,7 @@
   },
   "homepage": "https://github.com/blueset/project-lyricova#readme",
   "dependencies": {
-    "@apollo/client": "^4.3.11",
+    "@apollo/client": "^4.3.12",
     "@applemusic-like-lyrics/core": "^0.7.2",
     "@applemusic-like-lyrics/react": "^0.7.2",
     "@graphql-typed-document-node/core": "^3.2.0",
