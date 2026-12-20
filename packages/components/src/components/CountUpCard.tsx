@@ -6,8 +6,10 @@ import {
   CardTitle,
 } from "@lyricova/components/components/ui/card";
 import { cn } from "@lyricova/components/utils";
-import { format, intervalToDuration } from "date-fns";
-import React from "react";
+import { zonedTime } from "@lyricova/components/utils/dateTime";
+
+const sinceDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
+const { timeZone } = sinceDate.resolvedOptions();
 
 interface CountUpCardProps {
   title: string;
@@ -19,38 +21,35 @@ interface CountUpCardProps {
 export function CountUpCard({ title, now, time, className }: CountUpCardProps) {
   let countUpValue = <>...</>;
   if (time != null) {
-    const dur = intervalToDuration({ start: time, end: now });
-    let highestLevel = 2;
-    if (dur.years ?? 0 > 0) {
-      highestLevel = 0;
-    } else if (dur.months ?? 0 > 0) {
-      highestLevel = 1;
-    }
+    const start = zonedTime(new Date(time), timeZone);
+    const end = zonedTime(now, timeZone);
+    // Count forward from the anniversary. end.since(start) balances months
+    // from the other end, which can change the number of remaining days.
+    const { years, months, days, hours, minutes, seconds } = start.until(end, {
+      largestUnit: "year",
+      smallestUnit: "second",
+    });
 
     countUpValue = (
       <>
-        {highestLevel <= 0 && (
+        {years !== 0 && (
           <>
-            {dur.years ?? 0}
+            {years}
             <small>Y</small>
           </>
         )}
-        {highestLevel <= 1 && (
+        {(years !== 0 || months !== 0) && (
           <>
-            {dur.months ?? 0}
+            {months}
             <small>M</small>
           </>
         )}
-        {highestLevel <= 2 && (
-          <>
-            {dur.days ?? 0}
-            <small>D</small>{" "}
-          </>
-        )}
+        {days}
+        <small>D</small>{" "}
         <small>
-          {String(dur.hours ?? 0).padStart(2, "0")}:
-          {String(dur.minutes ?? 0).padStart(2, "0")}:
-          {String(dur.seconds ?? 0).padStart(2, "0")}
+          {[hours, minutes, seconds]
+            .map((part) => String(part).padStart(2, "0"))
+            .join(":")}
         </small>
       </>
     );
@@ -65,7 +64,7 @@ export function CountUpCard({ title, now, time, className }: CountUpCardProps) {
       </CardHeader>
       <CardFooter>
         <CardDescription className="mt-1">
-          since {time != null ? format(new Date(time), "PP") : "..."}
+          since {time != null ? sinceDate.format(time) : "..."}
         </CardDescription>
       </CardFooter>
     </Card>
