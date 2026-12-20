@@ -175,6 +175,10 @@ export default function InfoPanel({
     },
   });
   const formAlbumId = form.watch("albumId");
+  const populateOptions = {
+    shouldDirty: true,
+    shouldValidate: form.formState.isSubmitted,
+  };
 
   const handleRefreshAlbum = async () => {
     const albumId = form.getValues("albumId");
@@ -441,6 +445,8 @@ export default function InfoPanel({
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <ProgressButton
+                                type="button"
+                                aria-label="Import album from VocaDB"
                                 variant="outline"
                                 size="icon"
                                 progress={isImporting}
@@ -464,6 +470,8 @@ export default function InfoPanel({
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <ProgressButton
+                                type="button"
+                                aria-label="Import album from UtaiteDB"
                                 variant="outline"
                                 size="icon"
                                 progress={isImporting}
@@ -526,8 +534,10 @@ export default function InfoPanel({
                 onClick={() => {
                   const song = form.getValues("song");
                   if (!song) return;
-                  form.setValue("trackName", song.name);
-                  form.setValue("trackSortOrder", song.sortOrder);
+                  form.setValues(
+                    { trackName: song.name, trackSortOrder: song.sortOrder },
+                    populateOptions,
+                  );
                 }}
               >
                 Update track name
@@ -572,8 +582,10 @@ export default function InfoPanel({
                           .join(", ");
                     }
 
-                    form.setValue("artistName", artistName);
-                    form.setValue("artistSortOrder", artistSortOrder);
+                    form.setValues(
+                      { artistName, artistSortOrder },
+                      populateOptions,
+                    );
                   }
                 }}
               >
@@ -589,8 +601,10 @@ export default function InfoPanel({
                   const albumId = form.getValues("albumId");
                   const album = song?.albums?.find((i) => i.id === albumId);
                   if (!album) return;
-                  form.setValue("albumName", album.name);
-                  form.setValue("albumSortOrder", album.sortOrder);
+                  form.setValues(
+                    { albumName: album.name, albumSortOrder: album.sortOrder },
+                    populateOptions,
+                  );
                 }}
               >
                 Update album name

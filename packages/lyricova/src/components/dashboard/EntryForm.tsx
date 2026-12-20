@@ -50,9 +50,6 @@ import { formatDistanceToNow } from "date-fns";
 const monospacedFont =
   '"Rec Mono Casual", "Cascadia Code", "Fira Code", monospace';
 
-/** Artist as embedded under a selected song (form `songs` are loosely typed). */
-type SongArtist = NonNullable<SelectSongEntryFragment["artists"]>[number];
-
 // eslint-disable-next-line unused-imports/no-unused-vars -- registers the `EntryFragment` fragment used via `...EntryFragment` spreads below (consumed by graphql-codegen)
 const ENTRY_FRAGMENT = graphql(`
   fragment EntryFragment on Entry {
@@ -131,7 +128,11 @@ const formSchema = z.object({
   vocalistsName: z.string().optional(),
   comment: z.string().nullable(),
   songs: z.array(
-    z.any().refine((val) => val !== null, "Song entity must be selected"),
+    z.object({
+      song: z
+        .custom<SelectSongEntryFragment | null>()
+        .refine((song) => song?.id != null, "Song entity must be selected"),
+    }),
   ),
   verses: z
     .array(
@@ -149,11 +150,11 @@ const formSchema = z.object({
     )
     .min(1, "At least one verse is required")
     .refine((list) => list.filter((item) => item.isMain).length === 1, {
-      message: "Only one main verse is allowed",
+      message: "Select exactly one main verse",
       path: [],
     })
     .refine((list) => list.filter((item) => item.isOriginal).length === 1, {
-      message: "Only one original verse is allowed",
+      message: "Select exactly one original verse",
       path: [],
     }),
   tags: z.array(z.string()),
@@ -165,6 +166,10 @@ const formSchema = z.object({
 
 type FormValues = z.infer<typeof formSchema>;
 
+function selectedSongs(rows: FormValues["songs"]) {
+  return rows.map(({ song }) => song).filter((song) => song != null);
+}
+
 const initialFormValues = (
   entry: NonNullable<EntryQuery["entry"]>,
 ): FormValues => ({
@@ -173,7 +178,7 @@ const initialFormValues = (
   vocalistsName: entry.vocalistsName || "",
   comment: entry.comment || "",
   creationDate: new Date(entry.creationDate),
-  songs: entry.songs ?? [],
+  songs: (entry.songs ?? []).map((song) => ({ song })),
   pulses: (entry.pulses ?? []).map(({ id, creationDate }) => ({
     id,
     creationDate: new Date(creationDate),
@@ -209,16 +214,16 @@ export function EntryForm({ id }: EntityFormProps) {
       id && data?.entry
         ? initialFormValues(data.entry)
         : {
-          title: "",
-          producersName: "",
-          vocalistsName: "",
-          comment: "",
-          songs: [],
-          verses: [],
-          tags: [],
-          pulses: [],
-          creationDate: new Date(),
-        },
+            title: "",
+            producersName: "",
+            vocalistsName: "",
+            comment: "",
+            songs: [],
+            verses: [],
+            tags: [],
+            pulses: [],
+            creationDate: new Date(),
+          },
     [data, id],
   );
 
@@ -275,6 +280,48 @@ export function EntryForm({ id }: EntityFormProps) {
     );
   }
 
+  const songs = selectedSongs(form.watch("songs"));
+  const { errors, isSubmitted } = form.formState;
+  // Without any registered rows the resolver puts the error on the array itself.
+  const verseError = errors.verses?.root?.message ?? errors.verses?.message;
+
+  function populate() {
+    const artists = songs.flatMap((song) => song.artists ?? []);
+    const names = (role: "Producer" | "Vocalist") =>
+      artists
+        .filter(
+          ({ ArtistOfSong }) =>
+            ArtistOfSong?.categories.includes(role) &&
+            (role === "Producer" || !ArtistOfSong.isSupport),
+        )
+        .map((artist) => artist.ArtistOfSong?.customName || artist.name)
+        .join(", ");
+
+    form.setValues(
+      {
+        title: songs.map((song) => song.name).join(", "),
+        producersName: names("Producer"),
+        vocalistsName: names("Vocalist"),
+      },
+      { shouldDirty: true, shouldValidate: isSubmitted },
+    );
+  }
+
+  function toggleVerse(
+    index: number,
+    flag: "isMain" | "isOriginal",
+    pressed: boolean,
+  ) {
+    verseFields.forEach((_, row) => {
+      if (row === index || pressed) {
+        form.setValue(`verses.${row}.${flag}`, row === index && pressed, {
+          shouldDirty: true,
+        });
+      }
+    });
+    if (isSubmitted) void form.trigger("verses");
+  }
+
   async function onSubmit(values: FormValues) {
     try {
       const submitData = {
@@ -295,7 +342,7 @@ export function EntryForm({ id }: EntityFormProps) {
           typingSequence: JSON.parse(verse.typingSequence || "[]"),
           translator: verse.translator || null,
         })),
-        songIds: (values.songs ?? []).map((song) => song.id),
+        songIds: selectedSongs(values.songs).map((song) => song.id),
         pulses: (values.pulses ?? []).map((pulse) => ({
           id: pulse.id,
           creationDate: pulse.creationDate.valueOf(),
@@ -334,12 +381,14 @@ export function EntryForm({ id }: EntityFormProps) {
       }
     } catch (e) {
       console.error(
-        `Error occurred while ${!id ? "creating" : "updating"} entry ${values?.title
+        `Error occurred while ${!id ? "creating" : "updating"} entry ${
+          values?.title
         }.`,
         e,
       );
       toast.error(
-        `Error occurred while ${!id ? "creating" : "updating"} Entry ${values?.title
+        `Error occurred while ${!id ? "creating" : "updating"} Entry ${
+          values?.title
         }. (${e})`,
       );
     }
@@ -486,54 +535,17 @@ export function EntryForm({ id }: EntityFormProps) {
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => appendSong(null)}
+                  onClick={() => appendSong({ song: null })}
                 >
                   <Plus />
                   Add song
                 </Button>
                 <Button
+                  type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => {
-                    const songs = form.getValues("songs") ?? [];
-
-                    form.setValue("title", songs.map((s) => s.name).join(", "));
-                    form.setValue(
-                      "producersName",
-                      songs
-                        .map((s) =>
-                          (s.artists || [])
-                            .filter((a: SongArtist) =>
-                              a.ArtistOfSong?.categories.includes("Producer"),
-                            )
-                            .map(
-                              (a: SongArtist) =>
-                                a.ArtistOfSong?.customName || a.name,
-                            ),
-                        )
-                        .flat()
-                        .join(", "),
-                    );
-                    form.setValue(
-                      "vocalistsName",
-                      songs
-                        .map((s) =>
-                          (s.artists || [])
-                            .filter(
-                              (a: SongArtist) =>
-                                a.ArtistOfSong?.categories.includes(
-                                  "Vocalist",
-                                ) && !a.ArtistOfSong.isSupport,
-                            )
-                            .map(
-                              (a: SongArtist) =>
-                                a.ArtistOfSong?.customName || a.name,
-                            ),
-                        )
-                        .flat()
-                        .join(", "),
-                    );
-                  }}
+                  disabled={!songs.length || songs.length !== songFields.length}
+                  onClick={populate}
                 >
                   Populate
                 </Button>
@@ -542,7 +554,7 @@ export function EntryForm({ id }: EntityFormProps) {
             {songFields.map((field, index) => (
               <div key={field.id} className="flex gap-2 items-start">
                 <SelectSongEntityBox
-                  fieldName={`songs.${index}`}
+                  fieldName={`songs.${index}.song`}
                   labelName={`Linked song #${index + 1}`}
                   form={form}
                 />
@@ -605,8 +617,8 @@ export function EntryForm({ id }: EntityFormProps) {
                                   (
                                   {value
                                     ? formatDistanceToNow(value, {
-                                      addSuffix: true,
-                                    })
+                                        addSuffix: true,
+                                      })
                                     : "unknown"}
                                   )
                                 </>
@@ -689,24 +701,9 @@ export function EntryForm({ id }: EntityFormProps) {
                                     variant="primary"
                                     size="icon"
                                     pressed={!!field.value}
-                                    onPressedChange={(pressed: boolean) => {
-                                      if (pressed) {
-                                        // Set current to true
-                                        field.onChange(true);
-                                        // Set others to false
-                                        verseFields.forEach((_, idx) => {
-                                          if (idx !== index) {
-                                            form.setValue(
-                                              `verses.${idx}.isMain`,
-                                              false,
-                                            );
-                                          }
-                                        });
-                                      } else {
-                                        // Allow unchecking, validation will handle the "exactly one" rule
-                                        field.onChange(false);
-                                      }
-                                    }}
+                                    onPressedChange={(pressed) =>
+                                      toggleVerse(index, "isMain", pressed)
+                                    }
                                     aria-label="Toggle main verse"
                                   >
                                     🄼
@@ -731,24 +728,9 @@ export function EntryForm({ id }: EntityFormProps) {
                                     variant="primary"
                                     size="icon"
                                     pressed={!!field.value}
-                                    onPressedChange={(pressed: boolean) => {
-                                      if (pressed) {
-                                        // Set current to true
-                                        field.onChange(true);
-                                        // Set others to false
-                                        verseFields.forEach((_, idx) => {
-                                          if (idx !== index) {
-                                            form.setValue(
-                                              `verses.${idx}.isOriginal`,
-                                              false,
-                                            );
-                                          }
-                                        });
-                                      } else {
-                                        // Allow unchecking, validation will handle the "exactly one" rule
-                                        field.onChange(false);
-                                      }
-                                    }}
+                                    onPressedChange={(pressed) =>
+                                      toggleVerse(index, "isOriginal", pressed)
+                                    }
                                     aria-label="Toggle original verse"
                                   >
                                     🄾
@@ -921,12 +903,13 @@ export function EntryForm({ id }: EntityFormProps) {
                 </div>
               ))}
             </div>
-            {form.formState.errors.verses?.root && (
+            {verseError && (
               <p
+                role="alert"
                 data-slot="form-message"
                 className="text-destructive-foreground text-sm"
               >
-                {form.formState.errors.verses?.root.message}
+                {verseError}
               </p>
             )}
           </div>

@@ -9,7 +9,7 @@ import type {
 import { toast } from "sonner";
 import { Plus, Disc3, Music, Trash, RefreshCw } from "lucide-react";
 import { z } from "zod";
-import { useForm } from "react-hook-form";
+import { useFieldArray, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import {
@@ -96,7 +96,7 @@ const formSchema = z.object({
     z.object({
       artist: z
         .any()
-        .refine((val) => val !== null, "Artist entity must be selected"),
+        .refine((val) => val?.id != null, "Artist entity must be selected"),
       roles: z.array(z.string()),
       effectiveRoles: z.array(z.string()),
       categories: z.string(),
@@ -106,8 +106,7 @@ const formSchema = z.object({
     z.object({
       song: z
         .any()
-        .refine((val) => val !== null, "Song entity must be selected")
-        .optional(),
+        .refine((val) => val?.id != null, "Song entity must be selected"),
       diskNumber: z.number().positive().int().optional(),
       trackNumber: z.number().positive().int().optional(),
       name: z.string().optional(),
@@ -206,6 +205,8 @@ export function AlbumEntityDialog({
     },
     mode: "onChange",
   });
+  const artists = useFieldArray({ control: form.control, name: "artists" });
+  const songs = useFieldArray({ control: form.control, name: "songs" });
 
   const refresh = useCallback(async () => {
     try {
@@ -221,7 +222,7 @@ export function AlbumEntityDialog({
         form.reset({
           name: album.name,
           sortOrder: album.sortOrder,
-          coverUrl: album.coverUrl!,
+          coverUrl: album.coverUrl ?? "",
           artists:
             album.artists?.map((v) => ({
               artist: v,
@@ -311,7 +312,11 @@ export function AlbumEntityDialog({
 
   return (
     <Sheet open={isOpen} onOpenChange={handleClose}>
-      <SheetContent className="w-5/6 md:max-w-lg lg:max-w-2xl">
+      <SheetContent
+        className="w-5/6 md:max-w-lg lg:max-w-2xl"
+        aria-describedby={undefined}
+        onSubmit={(event) => event.stopPropagation()}
+      >
         <Form {...form}>
           <form
             onSubmit={form.handleSubmit(onSubmit)}
@@ -326,8 +331,10 @@ export function AlbumEntityDialog({
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button
+                        type="button"
                         variant="ghost"
                         size="icon"
+                        aria-label="Refresh album data"
                         onClick={refresh}
                         className="absolute top-3 right-12"
                       >
@@ -414,8 +421,8 @@ export function AlbumEntityDialog({
               <div className="space-y-4">
                 <h3 className="font-semibold text-lg">Artists</h3>
                 <div className="space-y-4">
-                  {form.watch("artists")?.map((_, index) => (
-                    <Fragment key={index}>
+                  {artists.fields.map((artist, index) => (
+                    <Fragment key={artist.id}>
                       <div className="space-y-4">
                         <div className="flex gap-2">
                           <SelectArtistEntityBox
@@ -427,11 +434,8 @@ export function AlbumEntityDialog({
                             variant="outline"
                             size="icon"
                             type="button"
-                            onClick={() => {
-                              const artists = form.getValues("artists");
-                              artists.splice(index, 1);
-                              form.setValue("artists", artists);
-                            }}
+                            aria-label="Remove artist"
+                            onClick={() => artists.remove(index)}
                           >
                             <Trash />
                           </Button>
@@ -542,18 +546,14 @@ export function AlbumEntityDialog({
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => {
-                      const artists = form.getValues("artists") || [];
-                      form.setValue("artists", [
-                        ...artists,
-                        {
-                          artist: null,
-                          roles: ["Default"],
-                          effectiveRoles: ["Default"],
-                          categories: "Nothing",
-                        },
-                      ]);
-                    }}
+                    onClick={() =>
+                      artists.append({
+                        artist: null,
+                        roles: ["Default"],
+                        effectiveRoles: ["Default"],
+                        categories: "Nothing",
+                      })
+                    }
                   >
                     <Plus />
                     Add artist
@@ -565,8 +565,8 @@ export function AlbumEntityDialog({
               <div className="space-y-4">
                 <h3 className="font-semibold text-lg">Tracks</h3>
                 <div className="space-y-4">
-                  {form.watch("songs")?.map((_, index) => (
-                    <Fragment key={index}>
+                  {songs.fields.map((song, index) => (
+                    <Fragment key={song.id}>
                       <div className="space-y-4">
                         <div className="flex gap-2">
                           <SelectSongEntityBox
@@ -577,11 +577,8 @@ export function AlbumEntityDialog({
                             variant="outline"
                             size="icon"
                             type="button"
-                            onClick={() => {
-                              const songs = form.getValues("songs");
-                              songs.splice(index, 1);
-                              form.setValue("songs", songs);
-                            }}
+                            aria-label="Remove track"
+                            onClick={() => songs.remove(index)}
                           >
                             <Trash />
                           </Button>
@@ -667,10 +664,8 @@ export function AlbumEntityDialog({
                       type="button"
                       variant="outline"
                       onClick={() => {
-                        const songs = form.getValues("songs");
-                        form.setValue(
-                          "songs",
-                          [...songs].sort((a, b) => {
+                        songs.replace(
+                          form.getValues("songs").toSorted((a, b) => {
                             if (a.diskNumber === b.diskNumber) {
                               return (
                                 (a.trackNumber ?? 0) - (b.trackNumber ?? 0)
@@ -688,15 +683,7 @@ export function AlbumEntityDialog({
                       type="button"
                       variant="outline"
                       className="flex-1"
-                      onClick={() => {
-                        const songs = form.getValues("songs") || [];
-                        form.setValue("songs", [
-                          ...songs,
-                          {
-                            name: "",
-                          },
-                        ]);
-                      }}
+                      onClick={() => songs.append({ song: null, name: "" })}
                     >
                       <Plus />
                       Add Song

@@ -1,0 +1,109 @@
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AlbumEntityDialog } from "./AlbumEntityDialog";
+import { ArtistEntityDialog } from "./ArtistEntityDialog";
+import { SongEntityDialog } from "./SongEntityDialog";
+
+const mutate = vi.fn().mockResolvedValue({});
+vi.mock("@apollo/client/react", () => ({
+  useApolloClient: () => ({ mutate }),
+}));
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+it("closes the artist editor without saving on Cancel", async () => {
+  const user = userEvent.setup();
+  const toggleOpen = vi.fn();
+  render(
+    <ArtistEntityDialog
+      isOpen
+      keyword=""
+      toggleOpen={toggleOpen}
+      setKeyword={vi.fn()}
+      setArtist={vi.fn()}
+      artistToEdit={{
+        id: 3,
+        name: "Artist",
+        sortOrder: "artist",
+        type: "Producer",
+      }}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(toggleOpen).toHaveBeenCalledWith(false);
+  expect(mutate).not.toHaveBeenCalled();
+});
+
+it("keeps the surviving artist and edits together when removing the preceding row", async () => {
+  const user = userEvent.setup();
+  const outerSubmit = vi.fn();
+  const artists = ["First", "Second"].map((name, index) => ({
+    id: index + 1,
+    name,
+    sortOrder: name,
+    type: "Producer",
+    utaiteDbId: null,
+    mainPictureUrl: null,
+    ArtistOfSong: null,
+  }));
+  render(
+    <form onSubmit={outerSubmit}>
+      <SongEntityDialog
+        isOpen
+        toggleOpen={vi.fn()}
+        setKeyword={vi.fn()}
+        setSong={vi.fn()}
+        songToEdit={{ id: 5, name: "Song", sortOrder: "song", artists }}
+      />
+    </form>,
+  );
+  await user.type(screen.getAllByPlaceholderText("Custom name")[1], "Alias");
+  await user.click(screen.getAllByRole("button", { name: "Remove artist" })[0]);
+  expect(screen.getByPlaceholderText("Custom name")).toHaveValue("Alias");
+  expect(screen.getByText("Second (#2)")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Update" }));
+  await waitFor(() => expect(mutate).toHaveBeenCalledOnce());
+  expect(outerSubmit).not.toHaveBeenCalled();
+  expect(mutate.mock.calls[0][0].variables.data.artistsOfSong).toEqual([
+    expect.objectContaining({ artistId: 2, customName: "Alias" }),
+  ]);
+});
+
+it("requires a song for an appended album track and removes its error with the row", async () => {
+  const user = userEvent.setup();
+  render(
+    <AlbumEntityDialog
+      isOpen
+      keyword=""
+      toggleOpen={vi.fn()}
+      setKeyword={vi.fn()}
+      setAlbum={vi.fn()}
+      albumToEdit={{ id: 4, name: "Album", sortOrder: "album" }}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: "Add Song" }));
+  const submit = screen.getByRole("button", { name: "Update" });
+  await user.click(submit);
+  expect(await screen.findByText("Song entity must be selected")).toBeVisible();
+  expect(mutate).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Remove track" }));
+  await user.click(submit);
+  await waitFor(() => expect(mutate).toHaveBeenCalledOnce());
+  expect(mutate.mock.calls[0][0].variables.data.songsInAlbum).toEqual([]);
+});

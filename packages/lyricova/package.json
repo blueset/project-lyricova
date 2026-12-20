@@ -25,7 +25,7 @@
   "homepage": "https://github.com/blueset/project-lyricova#readme",
   "dependencies": {
     "@apollo/client": "^4.3.11",
-    "@hookform/resolvers": "^5.4.0",
+    "@hookform/resolvers": "^5.9.2",
     "@lyricova/components": "^0.1.0",
     "@next/bundle-analyzer": "^16.5.3",
     "@posthog/nextjs-config": "^1.9.68",
@@ -46,7 +46,7 @@
     "next": "^16.5.3",
     "p5": "^1.11.13",
     "posthog-js": "^1.249.3",
-    "react-hook-form": "^7.55.0",
+    "react-hook-form": "^7.94.0",
     "rxjs": "^7.8.2",
     "sonner": "^2.0.3",
     "zod": "^4.4.3"

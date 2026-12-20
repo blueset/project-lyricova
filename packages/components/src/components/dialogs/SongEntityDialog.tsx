@@ -6,7 +6,7 @@ import type { SelectSongEntryFragment } from "../../gql/graphql";
 import { toast } from "sonner";
 import { Plus, Disc3, Music, Trash } from "lucide-react";
 import { z } from "zod";
-import { useForm } from "react-hook-form";
+import { useFieldArray, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import {
@@ -91,7 +91,7 @@ const formSchema = z.object({
     z.object({
       artist: z
         .any()
-        .refine((val) => val !== null, "Artist entity must be selected"),
+        .refine((val) => val?.id != null, "Artist entity must be selected"),
       artistRoles: z.array(z.string()),
       categories: z.array(z.string()),
       customName: z.string().optional().or(z.literal("")),
@@ -102,8 +102,7 @@ const formSchema = z.object({
     z.object({
       album: z
         .any()
-        .refine((val) => val !== null, "Album entity must be selected")
-        .optional(),
+        .refine((val) => val?.id != null, "Album entity must be selected"),
       diskNumber: z.number().positive().int().optional(),
       trackNumber: z.number().positive().int().optional().or(z.literal("")),
       name: z.string().min(1, "Required"),
@@ -195,6 +194,8 @@ export function SongEntityDialog({
     },
     mode: "onChange",
   });
+  const artists = useFieldArray({ control: form.control, name: "artists" });
+  const albums = useFieldArray({ control: form.control, name: "albums" });
 
   const songId = songToEdit?.id ?? null;
 
@@ -270,7 +271,11 @@ export function SongEntityDialog({
 
   return (
     <Sheet open={isOpen} onOpenChange={handleClose}>
-      <SheetContent className="w-5/6 md:max-w-lg lg:max-w-2xl">
+      <SheetContent
+        className="w-5/6 md:max-w-lg lg:max-w-2xl"
+        aria-describedby={undefined}
+        onSubmit={(event) => event.stopPropagation()}
+      >
         <Form {...form}>
           <form
             onSubmit={form.handleSubmit(onSubmit)}
@@ -364,8 +369,8 @@ export function SongEntityDialog({
               <div className="space-y-4">
                 <h3 className="font-semibold text-lg">Artists</h3>
                 <div className="space-y-4">
-                  {form.watch("artists")?.map((_, index) => (
-                    <Fragment key={index}>
+                  {artists.fields.map((artist, index) => (
+                    <Fragment key={artist.id}>
                       <div className="space-y-4">
                         <div className="flex gap-2">
                           <SelectArtistEntityBox
@@ -377,11 +382,8 @@ export function SongEntityDialog({
                             variant="outline"
                             size="icon"
                             type="button"
-                            onClick={() => {
-                              const artists = form.getValues("artists");
-                              artists.splice(index, 1);
-                              form.setValue("artists", artists);
-                            }}
+                            aria-label="Remove artist"
+                            onClick={() => artists.remove(index)}
                           >
                             <Trash />
                           </Button>
@@ -553,19 +555,15 @@ export function SongEntityDialog({
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => {
-                      const artists = form.getValues("artists") || [];
-                      form.setValue("artists", [
-                        ...artists,
-                        {
-                          artist: null,
-                          artistRoles: ["Default"],
-                          categories: ["Nothing"],
-                          customName: "",
-                          isSupport: false,
-                        },
-                      ]);
-                    }}
+                    onClick={() =>
+                      artists.append({
+                        artist: null,
+                        artistRoles: ["Default"],
+                        categories: ["Nothing"],
+                        customName: "",
+                        isSupport: false,
+                      })
+                    }
                   >
                     <Plus />
                     Add artist
@@ -577,8 +575,8 @@ export function SongEntityDialog({
               <div className="space-y-4">
                 <h3 className="font-semibold text-lg">Albums</h3>
                 <div className="space-y-4">
-                  {form.watch("albums")?.map((_, index) => (
-                    <Fragment key={index}>
+                  {albums.fields.map((album, index) => (
+                    <Fragment key={album.id}>
                       <div className="space-y-4">
                         <div className="flex gap-2">
                           <SelectAlbumEntityBox
@@ -590,11 +588,8 @@ export function SongEntityDialog({
                             variant="outline"
                             size="icon"
                             type="button"
-                            onClick={() => {
-                              const albums = form.getValues("albums");
-                              albums.splice(index, 1);
-                              form.setValue("albums", albums);
-                            }}
+                            aria-label="Remove album"
+                            onClick={() => albums.remove(index)}
                           >
                             <Trash />
                           </Button>
@@ -679,15 +674,12 @@ export function SongEntityDialog({
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => {
-                      const albums = form.getValues("albums") || [];
-                      form.setValue("albums", [
-                        ...albums,
-                        {
-                          name: form.getValues("name") ?? "",
-                        },
-                      ]);
-                    }}
+                    onClick={() =>
+                      albums.append({
+                        album: null,
+                        name: form.getValues("name"),
+                      })
+                    }
                   >
                     <Plus />
                     Add Album

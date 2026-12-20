@@ -5,7 +5,7 @@ import {
 } from "@lyricova/components/components/ui/avatar";
 import { Music } from "lucide-react";
 import type { FieldValues, FieldPath, UseFormReturn } from "react-hook-form";
-import { cn } from "@/utils";
+import { cn } from "@lyricova/components/utils";
 
 type AvatarFieldProps<
   TFieldValues extends FieldValues = FieldValues,

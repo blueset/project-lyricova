@@ -65,6 +65,7 @@ function MultiSelect<
         ),
         ClearIndicator: (props) => (
           <Button
+            type="button"
             size="icon-xs"
             variant="ghost"
             className="hover:bg-accent dark:hover:bg-accent"
@@ -75,6 +76,7 @@ function MultiSelect<
         ),
         MultiValueRemove: (props) => (
           <Button
+            type="button"
             size="icon-xs"
             variant="ghost"
             className="hover:bg-accent dark:hover:bg-accent"

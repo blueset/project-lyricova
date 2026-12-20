@@ -166,7 +166,11 @@ export function ArtistEntityDialog({
 
   return (
     <Sheet open={isOpen} onOpenChange={handleClose}>
-      <SheetContent className="w-5/6 md:max-w-lg lg:max-w-2xl">
+      <SheetContent
+        className="w-5/6 md:max-w-lg lg:max-w-2xl"
+        aria-describedby={undefined}
+        onSubmit={(event) => event.stopPropagation()}
+      >
         <Form {...form}>
           <form
             onSubmit={form.handleSubmit(onSubmit)}
@@ -295,7 +299,7 @@ export function ArtistEntityDialog({
               />
             </div>
             <SheetFooter className="flex-row justify-end">
-              <Button variant="outline" onClick={handleClose}>
+              <Button type="button" variant="outline" onClick={handleClose}>
                 Cancel
               </Button>
               <ProgressButton
