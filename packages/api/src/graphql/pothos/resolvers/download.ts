@@ -1,5 +1,5 @@
-import Path from "path";
 import { MUSIC_FILES_PATH, YTDLP_PATH } from "../../../utils/secret.js";
+import { saveMusicDownload } from "../../../utils/musicDownload.js";
 import { swapExt } from "../../../utils/path.js";
 import YTDlpWrapModule from "yt-dlp-wrap-plus";
 // Default import is the class under CJS interop but a `{ default }` wrapper under
@@ -38,7 +38,7 @@ function publishDownloadProgress(
   eta: string | null = null,
 ): Promise<void> {
   console.log(
-    `Download progress of ${sessionId}: ${current} / ${total} @ ${speed} ETA: ${eta}}`,
+    `Download progress of ${sessionId}: ${current} / ${total} @ ${speed} ETA: ${eta}`,
   );
   return pubsub.publish(TOPIC_YOUTUBE_DL_PROGRESS, {
     sessionId,
@@ -84,6 +84,80 @@ function publishDownloadFail(sessionId: string, error: unknown): Promise<void> {
   } as PubSubSessionPayload<YouTubeDlProgressShape>);
 }
 
+function downloadFormat(url: string) {
+  return url.includes("nicovideo") ? "best" : "bestaudio";
+}
+
+async function getVideoInfo(
+  client: InstanceType<YTDlpWrapCtor>,
+  url: string,
+): Promise<Record<string, unknown>> {
+  const info = await client.getVideoInfo([
+    "-f",
+    downloadFormat(url),
+    "--",
+    url,
+  ]);
+  if (Array.isArray(info)) {
+    throw new Error("Playlist download is not supported yet");
+  }
+  if (!info || typeof info !== "object") {
+    throw new Error("Could not read video metadata.");
+  }
+  return info;
+}
+
+function extractAudio(
+  client: InstanceType<YTDlpWrapCtor>,
+  url: string,
+  filename: string,
+  output: string,
+  sessionId?: string | null,
+) {
+  return new Promise<void>((resolve, reject) => {
+    const stream = client.exec([
+      "--extract-audio",
+      "--audio-format",
+      "mp3",
+      "--audio-quality",
+      "128K",
+      "-f",
+      downloadFormat(url),
+      "--embed-thumbnail",
+      "--add-metadata",
+      "--no-playlist",
+      "--no-overwrites",
+      "-o",
+      output.replaceAll("%", "%%"),
+      "--",
+      url,
+    ]);
+    if (sessionId) {
+      // yt-dlp logs intermediate extensions as well as the final MP3.
+      const stagingStem = output.slice(0, -".mp3".length);
+      const filenameStem = filename.slice(0, -".mp3".length);
+      stream.on("progress", (progress) => {
+        publishDownloadProgress(
+          sessionId,
+          progress.percent ?? 0,
+          100,
+          progress.currentSpeed,
+          progress.eta,
+        );
+      });
+      stream.on("ytDlpEvent", (event, data) => {
+        const message = data.trim().replaceAll(stagingStem, () => filenameStem);
+        publishDownloadMessage(sessionId, `[${event}] ${message}`);
+      });
+    }
+    stream.once("error", reject);
+    stream.once("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`yt-dlp exited with status ${code ?? "unknown"}.`));
+    });
+  });
+}
+
 builder.mutationField("youtubeDlDownloadAudio", (t) =>
   t.string({
     nullable: true,
@@ -95,66 +169,29 @@ builder.mutationField("youtubeDlDownloadAudio", (t) =>
       sessionId: t.arg.string({ required: false, defaultValue: null }),
     },
     resolve: async (_root, { url, options, sessionId }) => {
-      let { filename } = options;
-      const { overwrite } = options;
-      const ytdlpWrap = new YTDlpWrap(YTDLP_PATH);
-      const format = url.includes("nicovideo") ? "best" : "bestaudio";
-      if (!filename) {
-        const info = await ytdlpWrap.getVideoInfo(["-f", format, url]);
-        filename = info.filename;
+      try {
+        const client = new YTDlpWrap(YTDLP_PATH);
+        let sourceName: unknown = options.filename;
+        if (!sourceName) {
+          const info = await getVideoInfo(client, url);
+          sourceName = info.filename ?? info._filename;
+        }
+        if (typeof sourceName !== "string" || !sourceName) {
+          throw new Error("Could not determine output filename.");
+        }
+        const filename = swapExt(sourceName, "mp3");
+        await saveMusicDownload(
+          MUSIC_FILES_PATH,
+          filename,
+          options.overwrite,
+          (output) => extractAudio(client, url, filename, output, sessionId),
+        );
+        if (sessionId) await publishDownloadSuccess(sessionId);
+        return filename;
+      } catch (error) {
+        if (sessionId) await publishDownloadFail(sessionId, error);
+        throw error;
       }
-      if (!filename) {
-        throw new Error("Could not determine output filename.");
-      }
-      filename = swapExt(filename, "mp3");
-      const fullPath = Path.resolve(MUSIC_FILES_PATH!, filename);
-      const params = [
-        url,
-        "--extract-audio",
-        "--audio-format",
-        "mp3",
-        "--audio-quality",
-        "128K",
-        "-f",
-        format,
-        "--embed-thumbnail",
-        "--add-metadata",
-        "-o",
-        fullPath,
-      ];
-      if (!overwrite) {
-        params.push("--no-overwrites");
-      }
-      return new Promise<string>((resolve, reject) => {
-        const stream = ytdlpWrap.exec(params);
-        console.log(stream);
-        stream.on("progress", (progress) => {
-          if (sessionId) {
-            publishDownloadProgress(
-              sessionId,
-              progress.percent ?? 0,
-              100,
-              progress.currentSpeed,
-              progress.eta,
-            );
-          }
-        });
-        stream.on("ytDlpEvent", (event, data) => {
-          console.log("yt-dlp event", event, data);
-          if (sessionId)
-            publishDownloadMessage(sessionId, `[${event}] ${data}`);
-        });
-        stream.on("error", (err) => {
-          console.error("yt-dlp error", err);
-          if (sessionId) publishDownloadFail(sessionId, err);
-          reject(err);
-        });
-        stream.on("close", () => {
-          console.log("yt-dlp finished downloading!");
-          if (sessionId) publishDownloadSuccess(sessionId);
-          resolve(filename);
-        });
-      });
     },
   }),
 );
@@ -164,13 +201,6 @@ builder.queryField("youtubeDlGetInfo", (t) =>
     type: "JSONObject",
     authScopes: { admin: true },
     args: { url: t.arg.string() },
-    resolve: async (_root, { url }) => {
-      const ytdlpWrap = new YTDlpWrap(YTDLP_PATH);
-      const format = url.includes("nicovideo") ? "best" : "bestaudio";
-      const info = await ytdlpWrap.getVideoInfo(["-f", format, url]);
-      if (Array.isArray(info))
-        throw new Error("Playlist download is not supported yet");
-      return info;
-    },
+    resolve: (_root, { url }) => getVideoInfo(new YTDlpWrap(YTDLP_PATH), url),
   }),
 );
