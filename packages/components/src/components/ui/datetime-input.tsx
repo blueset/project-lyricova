@@ -1,8 +1,8 @@
 import * as React from "react";
 
 import { cn } from "@lyricova/components/utils";
-import { preserveRepeatedTime } from "@lyricova/components/utils/dateTime";
-import { format, parse, isValid, getYear } from "date-fns";
+import { inputTime } from "@lyricova/components/utils/dateTime";
+import { format, parse, isValid, transpose } from "date-fns";
 import {
   useRef,
   useState,
@@ -76,6 +76,9 @@ const segmentConfigs = [
   },
 ];
 
+const invalidDateMessage =
+  "Enter a valid local date and time from 1901 to 2099. Check for skipped times when clocks change.";
+
 const mergeRefs = <T,>(...refs: Array<React.MutableRefObject<T | null>>) => {
   return (node: T | null) => {
     for (const ref of refs) {
@@ -148,12 +151,22 @@ const DateTimeInput = React.forwardRef<HTMLInputElement, DateTimeInputProps>(
       () => parseSegments(segments, formatStr, value, timezone),
       [segments, formatStr, value, timezone],
     );
+    const invalid =
+      segments.length > 0 && !inputValue && (!!value || !areAllSegmentsEmpty);
+    const errorId = React.useId();
+    const [validationOpen, setValidationOpen] = useState(false);
+    useEffect(() => {
+      // Do not submit the form's last valid timestamp in place of a local edit.
+      inputRef.current?.setCustomValidity(invalid ? invalidDateMessage : "");
+      if (!invalid) setValidationOpen(false);
+    }, [invalid]);
+
     const onSegmentsChange = useCallback(
       (updatedSegments: Segment[]) => {
         setSegments(updatedSegments);
         const date = parseSegments(updatedSegments, formatStr, value, timezone);
         if (date && value?.getTime() !== date.getTime()) {
-          options.onChange?.(new Date(date));
+          options.onChange?.(date);
         }
       },
       [formatStr, value, timezone, options.onChange],
@@ -195,8 +208,8 @@ const DateTimeInput = React.forwardRef<HTMLInputElement, DateTimeInputProps>(
         const segment =
           direction === "left"
             ? [...validSegments]
-              .reverse()
-              .find((s) => s.index < curSegment.index)
+                .reverse()
+                .find((s) => s.index < curSegment.index)
             : validSegments.find((s) => s.index > curSegment.index);
         if (segment) {
           setCurrentSegment(segment);
@@ -215,14 +228,13 @@ const DateTimeInput = React.forwardRef<HTMLInputElement, DateTimeInputProps>(
           const length = segment.symbols.length;
           const rawValue = parseInt(segment.value).toString();
           let newValue = rawValue.length < length ? rawValue + num : num;
-          let parsedDate = parse(
+          const parsedDate = parse(
             newValue.padStart(length, "0"),
             segment.symbols,
-            safeDate(timezone),
+            parseReference,
           );
           if (!isValid(parsedDate) && newValue.length > 1) {
             newValue = num;
-            parsedDate = parse(newValue, segment.symbols, safeDate(timezone));
           }
           const updatedSegments = segments.map((s) =>
             s.index === segment.index ? { ...segment, value: newValue } : s,
@@ -357,12 +369,36 @@ const DateTimeInput = React.forwardRef<HTMLInputElement, DateTimeInputProps>(
           ref={mergeRefs(inputRef)}
           className="font-mono flex-grow min-w-0 bg-transparent py-1 pe-2 text-sm focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
           onFocus={() => setIsFocused(true)}
-          onBlur={() => setIsFocused(false)}
+          onBlur={() => {
+            setIsFocused(false);
+            setValidationOpen(false);
+          }}
           onClick={onClick}
           onKeyDown={onKeyDown}
           value={inputStr}
           placeholder={formatStr}
-          onChange={() => { }}
+          aria-invalid={invalid}
+          aria-describedby={invalid ? errorId : undefined}
+          onInvalid={(event) => {
+            // A native validation bubble can cover Update after a segment edit.
+            event.preventDefault();
+            const field = event.currentTarget;
+            const firstInvalid = Array.from(
+              field.form?.elements ?? [field],
+            ).find(
+              (control) =>
+                (control instanceof HTMLInputElement ||
+                  control instanceof HTMLSelectElement ||
+                  control instanceof HTMLTextAreaElement) &&
+                control.willValidate &&
+                !control.validity.valid,
+            );
+            if (firstInvalid === field) {
+              field.focus();
+              setValidationOpen(true);
+            }
+          }}
+          onChange={() => {}}
           disabled={options.disabled}
           spellCheck={false}
         />
@@ -373,20 +409,21 @@ const DateTimeInput = React.forwardRef<HTMLInputElement, DateTimeInputProps>(
             )
           ) : (
             <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger className="flex items-center justify-center">
+              <Tooltip open={validationOpen} onOpenChange={setValidationOpen}>
+                <TooltipTrigger
+                  id={errorId}
+                  aria-label={invalidDateMessage}
+                  className="flex items-center justify-center"
+                >
                   <CircleAlert
                     className={cn(
                       "size-4",
-                      !areAllSegmentsEmpty && "text-red-500",
+                      invalid && "text-destructive-foreground",
                     )}
                   />
                 </TooltipTrigger>
-                <TooltipContent>
-                  <p>
-                    Please enter a valid value. The input cannot be empty and
-                    must be within the range of years 1900 to 2100.
-                  </p>
+                <TooltipContent className="max-w-64">
+                  <p>{invalidDateMessage}</p>
                 </TooltipContent>
               </Tooltip>
             </TooltipProvider>
@@ -419,6 +456,10 @@ function formatSegments(segments: Segment[]) {
     .join("");
 }
 
+// Parse format tokens without applying a host time-zone transition. Temporal
+// resolves the complete wall-clock fields in the requested zone below.
+const parseReference = new TZDate(2000, 0, 1, "UTC");
+
 function parseSegments(
   segments: Segment[],
   formatStr: string,
@@ -432,17 +473,28 @@ function parseSegments(
     return;
   }
   const text = formatSegments(segments);
-  const date = parse(
-    text,
-    formatStr,
-    value ?? new TZDate(new Date(), timezone),
+  const reference = transpose(
+    value ?? new TZDate(Date.now(), timezone),
+    parseReference,
   );
-  // A clock change can normalize a nonexistent local hour into a valid one.
+  const date = parse(text, formatStr, reference);
   if (!isValid(date) || format(date, formatStr) !== text) return;
-  const year = getYear(date);
-  if (year > 1900 && year < 2100) {
-    return preserveRepeatedTime(date, value);
-  }
+  const year = date.getFullYear();
+  if (year <= 1900 || year >= 2100) return;
+  const zoned = inputTime(
+    {
+      year,
+      month: date.getMonth() + 1,
+      day: date.getDate(),
+      hour: date.getHours(),
+      minute: date.getMinutes(),
+      second: date.getSeconds(),
+      millisecond: date.getMilliseconds(),
+    },
+    value,
+    timezone,
+  );
+  return zoned && new Date(zoned.epochMilliseconds);
 }
 
 function parseFormat(formatStr: string, value?: Date) {
@@ -479,10 +531,6 @@ function parseFormat(formatStr: string, value?: Date) {
     });
   return views;
 }
-
-const safeDate = (timezone?: string) => {
-  return new TZDate("2000-01-01T00:00:00", timezone);
-};
 
 const isAndroid = () => /Android/i.test(navigator.userAgent);
 

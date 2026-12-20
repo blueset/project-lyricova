@@ -7,28 +7,7 @@
 
 import * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  endOfHour,
-  endOfMinute,
-  format,
-  getMonth,
-  getYear,
-  setHours,
-  setMinutes,
-  setMonth as setMonthFns,
-  setSeconds,
-  setYear,
-  startOfHour,
-  startOfMinute,
-  startOfYear,
-  startOfMonth,
-  endOfMonth,
-  endOfYear,
-  addMonths,
-  subMonths,
-  startOfDay,
-  endOfDay,
-} from "date-fns";
+import { format } from "date-fns";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -39,11 +18,17 @@ import {
   XCircle,
   Calendar,
 } from "lucide-react";
-import type { DayPickerProps, Matcher, PropsSingle } from "react-day-picker";
+import type { DayPickerProps, PropsSingle } from "react-day-picker";
 import { DayPicker, TZDate } from "react-day-picker";
 
 import { cn } from "@lyricova/components/utils";
-import { preserveRepeatedTime } from "@lyricova/components/utils/dateTime";
+import {
+  clampTime,
+  editZonedTime,
+  temporal,
+  timeSlot,
+  zonedTime,
+} from "@lyricova/components/utils/dateTime";
 import {
   Button,
   buttonVariants,
@@ -62,6 +47,14 @@ export type CalendarProps = Omit<
 
 const AM_VALUE = 0;
 const PM_VALUE = 1;
+
+function pickerDate(value: Temporal.ZonedDateTime) {
+  return new TZDate(value.epochMilliseconds, value.timeZoneId);
+}
+
+function firstOfMonth(month: Temporal.PlainYearMonth, timeZone: string) {
+  return pickerDate(month.toPlainDate({ day: 1 }).toZonedDateTime(timeZone));
+}
 
 export type DateTimePickerProps = {
   /**
@@ -88,7 +81,7 @@ export type DateTimePickerProps = {
    */
   max?: Date;
   /**
-   * The timezone to display the datetime in, based on the date-fns.
+   * The time zone for displaying and editing the timestamp. Defaults to local time.
    * For a complete list of valid time zone identifiers, refer to:
    * https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
    * @default undefined
@@ -163,50 +156,55 @@ export function DateTimePicker({
   const [monthYearPicker, setMonthYearPicker] = useState<
     "month" | "year" | false
   >(false);
-  const initDate = useMemo(
-    () => new TZDate(value ?? new Date(), timezone),
+  const initial = useMemo(
+    () => zonedTime(value ?? new Date(), timezone),
     [value, timezone],
   );
-
-  const [month, setMonth] = useState<Date>(initDate);
-  const [date, setDate] = useState<Date>(initDate);
-
-  const endMonth = useMemo(() => {
-    return setYear(month, getYear(month) + 1);
-  }, [month]);
   const minDate = useMemo(
-    () => (min ? new TZDate(min, timezone) : undefined),
+    () => (min ? zonedTime(min, timezone) : undefined),
     [min, timezone],
   );
   const maxDate = useMemo(
-    () => (max ? new TZDate(max, timezone) : undefined),
+    () => (max ? zonedTime(max, timezone) : undefined),
     [max, timezone],
   );
+  const minMonth = minDate?.toPlainDate().toPlainYearMonth();
+  const maxMonth = maxDate?.toPlainDate().toPlainYearMonth();
+  const firstDay = minDate && pickerDate(minDate);
+  const lastDay = maxDate && pickerDate(maxDate);
+  const openingTime = clampTime(initial, minDate, maxDate);
+  const [draft, setDraft] = useState(openingTime);
+  const [invalidDay, setInvalidDay] = useState(false);
+  const [month, setMonth] = useState(() =>
+    openingTime.toPlainDate().toPlainYearMonth(),
+  );
+  const monthDate = useMemo(
+    () => firstOfMonth(month, initial.timeZoneId),
+    [month, initial.timeZoneId],
+  );
 
-  function updateDraft(next: Date) {
-    const candidate = preserveRepeatedTime(next, date);
-    if (minDate && candidate < minDate) setDate(minDate);
-    else if (maxDate && candidate > maxDate) setDate(maxDate);
-    else setDate(candidate);
+  function updateDraft(next: Temporal.ZonedDateTime) {
+    setInvalidDay(false);
+    setDraft(clampTime(next, minDate, maxDate));
   }
 
-  function onDayChanged(day: Date) {
-    const next = new TZDate(day, timezone);
-    next.setHours(
-      date.getHours(),
-      date.getMinutes(),
-      date.getSeconds(),
-      date.getMilliseconds(),
-    );
+  function onDayChanged(selected: Date) {
+    const { year, month, day } = zonedTime(selected, draft.timeZoneId);
+    const next = editZonedTime(draft, { year, month, day });
+    if (!next) {
+      setInvalidDay(true);
+      return;
+    }
     updateDraft(next);
   }
+
   const onSubmit = useCallback(() => {
-    onChange(new Date(date));
+    onChange(new Date(draft.epochMilliseconds));
     setOpen(false);
-  }, [date, onChange]);
+  }, [draft, onChange]);
 
   const onMonthYearChanged = useCallback(
-    (d: Date, mode: "month" | "year") => {
+    (d: Temporal.PlainYearMonth, mode: "month" | "year") => {
       setMonth(d);
       if (mode === "year") {
         setMonthYearPicker("month");
@@ -217,21 +215,25 @@ export function DateTimePicker({
     [setMonth, setMonthYearPicker],
   );
   const onNextMonth = useCallback(() => {
-    setMonth(addMonths(month, 1));
-  }, [month]);
+    setMonth((month) => month.add({ months: 1 }));
+  }, []);
   const onPrevMonth = useCallback(() => {
-    setMonth(subMonths(month, 1));
-  }, [month]);
+    setMonth((month) => month.subtract({ months: 1 }));
+  }, []);
 
   useEffect(() => {
     if (open) {
-      setDate(initDate);
-      setMonth(initDate);
+      setDraft(openingTime);
+      setInvalidDay(false);
+      setMonth(openingTime.toPlainDate().toPlainYearMonth());
       setMonthYearPicker(false);
     }
-  }, [open, initDate]);
+  }, [open, openingTime]);
 
-  const displayValue = open ? date : value && initDate;
+  const displayValue = useMemo(
+    () => (open ? pickerDate(draft) : value && pickerDate(initial)),
+    [open, draft, value, initial],
+  );
 
   const dislayFormat = useMemo(() => {
     if (!displayValue) return "Pick a date";
@@ -303,7 +305,7 @@ export function DateTimePicker({
                   )
                 }
               >
-                {format(month, "MMMM")}
+                {format(monthDate, "MMMM")}
               </span>
               <span
                 className="ms-1"
@@ -313,7 +315,7 @@ export function DateTimePicker({
                   )
                 }
               >
-                {format(month, "yyyy")}
+                {format(monthDate, "yyyy")}
               </span>
             </div>
             <Button
@@ -329,10 +331,22 @@ export function DateTimePicker({
           <div
             className={cn("flex space-x-2", monthYearPicker ? "hidden" : "")}
           >
-            <Button variant="ghost" size="icon" onClick={onPrevMonth}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Previous month"
+              disabled={minMonth?.equals(month)}
+              onClick={onPrevMonth}
+            >
               <ChevronLeftIcon />
             </Button>
-            <Button variant="ghost" size="icon" onClick={onNextMonth}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Next month"
+              disabled={maxMonth?.equals(month)}
+              onClick={onNextMonth}
+            >
               <ChevronRightIcon />
             </Button>
           </div>
@@ -341,17 +355,20 @@ export function DateTimePicker({
           <DayPicker
             timeZone={timezone}
             mode="single"
-            selected={date}
-            onSelect={(d) => d && onDayChanged(d)}
-            month={month}
-            endMonth={endMonth}
-            disabled={
-              [
-                maxDate ? { after: maxDate } : null,
-                minDate ? { before: minDate } : null,
-              ].filter(Boolean) as Matcher[]
+            selected={displayValue}
+            onSelect={(_, day) => onDayChanged(day)}
+            month={monthDate}
+            startMonth={firstDay}
+            endMonth={lastDay}
+            disabled={[
+              ...(lastDay ? [{ after: lastDay }] : []),
+              ...(firstDay ? [{ before: firstDay }] : []),
+            ]}
+            onMonthChange={(d) =>
+              setMonth(
+                zonedTime(d, draft.timeZoneId).toPlainDate().toPlainYearMonth(),
+              )
             }
-            onMonthChange={setMonth}
             classNames={{
               dropdowns: "flex w-full gap-2",
               months: "flex w-full h-fit",
@@ -393,8 +410,8 @@ export function DateTimePicker({
             value={month}
             mode={monthYearPicker}
             onChange={onMonthYearChanged}
-            minDate={minDate}
-            maxDate={maxDate}
+            minDate={minMonth}
+            maxDate={maxMonth}
             className={cn(
               "absolute top-0 left-0 bottom-0 right-0",
               monthYearPicker ? "" : "hidden",
@@ -405,15 +422,30 @@ export function DateTimePicker({
           {!hideTime && (
             <TimePicker
               timePicker={timePicker}
-              value={date}
+              value={draft}
               onChange={updateDraft}
               use12HourFormat={use12HourFormat}
               min={minDate}
               max={maxDate}
             />
           )}
+          {invalidDay && (
+            <p
+              role="alert"
+              className="max-w-64 text-sm text-destructive-foreground"
+            >
+              This time does not exist on that date.{" "}
+              {hideTime
+                ? "Choose a different date."
+                : "Choose another time, then select the date again."}
+            </p>
+          )}
           <div className="flex flex-row-reverse items-center justify-between">
-            <Button className="ms-2 h-7 px-2" onClick={onSubmit}>
+            <Button
+              className="ms-2 h-7 px-2"
+              onClick={onSubmit}
+              disabled={invalidDay}
+            >
               Done
             </Button>
             {timezone && (
@@ -437,48 +469,46 @@ function MonthYearPicker({
   onChange,
   className,
 }: {
-  value: Date;
+  value: Temporal.PlainYearMonth;
   mode: "month" | "year" | false;
-  minDate?: Date;
-  maxDate?: Date;
-  onChange: (value: Date, mode: "month" | "year") => void;
+  minDate?: Temporal.PlainYearMonth;
+  maxDate?: Temporal.PlainYearMonth;
+  onChange: (value: Temporal.PlainYearMonth, mode: "month" | "year") => void;
   className?: string;
 }) {
   const yearRef = useRef<HTMLDivElement>(null);
   const years = useMemo(() => {
     const years: TimeOption[] = [];
     for (let i = 1912; i < 2100; i++) {
-      let disabled = false;
-      const startY = startOfYear(setYear(value, i));
-      const endY = endOfYear(setYear(value, i));
-      if (minDate && endY < minDate) disabled = true;
-      if (maxDate && startY > maxDate) disabled = true;
+      const disabled =
+        (!!minDate && i < minDate.year) || (!!maxDate && i > maxDate.year);
       years.push({ value: i, label: i.toString(), disabled });
     }
     return years;
-  }, [value, minDate, maxDate]);
+  }, [minDate, maxDate]);
   const months = useMemo(() => {
     const months: TimeOption[] = [];
-    for (let i = 0; i < 12; i++) {
-      let disabled = false;
-      const startM = startOfMonth(setMonthFns(value, i));
-      const endM = endOfMonth(setMonthFns(value, i));
-      if (minDate && endM < minDate) disabled = true;
-      if (maxDate && startM > maxDate) disabled = true;
-      months.push({ value: i, label: format(new Date(0, i), "MMM"), disabled });
+    for (let i = 1; i <= 12; i++) {
+      const month = value.with({ month: i });
+      const disabled =
+        (!!minDate && temporal.PlainYearMonth.compare(month, minDate) < 0) ||
+        (!!maxDate && temporal.PlainYearMonth.compare(month, maxDate) > 0);
+      months.push({
+        value: i,
+        label: format(new Date(2000, i - 1), "MMM"),
+        disabled,
+      });
     }
     return months;
   }, [value, minDate, maxDate]);
 
   const onYearChange = useCallback(
     (v: TimeOption) => {
-      let newDate = setYear(value, v.value);
-      if (minDate && newDate < minDate) {
-        newDate = setMonthFns(newDate, getMonth(minDate));
-      }
-      if (maxDate && newDate > maxDate) {
-        newDate = setMonthFns(newDate, getMonth(maxDate));
-      }
+      let newDate = value.with({ year: v.value });
+      if (minDate && temporal.PlainYearMonth.compare(newDate, minDate) < 0)
+        newDate = minDate;
+      if (maxDate && temporal.PlainYearMonth.compare(newDate, maxDate) > 0)
+        newDate = maxDate;
       onChange(newDate, "year");
     },
     [onChange, value, minDate, maxDate],
@@ -497,11 +527,11 @@ function MonthYearPicker({
             {years.map((year) => (
               <div
                 key={year.value}
-                ref={year.value === getYear(value) ? yearRef : undefined}
+                ref={year.value === value.year ? yearRef : undefined}
               >
                 <Button
                   disabled={year.disabled}
-                  variant={getYear(value) === year.value ? "default" : "ghost"}
+                  variant={value.year === year.value ? "default" : "ghost"}
                   className="rounded-full"
                   onClick={() => onYearChange(year)}
                 >
@@ -518,10 +548,10 @@ function MonthYearPicker({
                 key={month.value}
                 size="lg"
                 disabled={month.disabled}
-                variant={getMonth(value) === month.value ? "default" : "ghost"}
+                variant={value.month === month.value ? "default" : "ghost"}
                 className="rounded-full"
                 onClick={() =>
-                  onChange(setMonthFns(value, month.value), "month")
+                  onChange(value.with({ month: month.value }), "month")
                 }
               >
                 {month.label}
@@ -540,6 +570,12 @@ interface TimeOption {
   disabled: boolean;
 }
 
+interface ClockOption {
+  value: number;
+  label: string;
+  date: Temporal.ZonedDateTime | undefined;
+}
+
 function TimePicker({
   value,
   onChange,
@@ -549,74 +585,41 @@ function TimePicker({
   timePicker,
 }: {
   use12HourFormat?: boolean;
-  value: Date;
-  onChange: (date: Date) => void;
-  min?: Date;
-  max?: Date;
+  value: Temporal.ZonedDateTime;
+  onChange: (date: Temporal.ZonedDateTime) => void;
+  min?: Temporal.ZonedDateTime;
+  max?: Temporal.ZonedDateTime;
   timePicker?: DateTimePickerProps["timePicker"];
 }) {
-  const hour = value.getHours();
-  const minute = value.getMinutes();
-  const second = value.getSeconds();
+  const { hour, minute, second } = value;
   const ampm = hour < 12 ? AM_VALUE : PM_VALUE;
 
-  const hours: TimeOption[] = useMemo(
-    () =>
-      Array.from({ length: use12HourFormat ? 12 : 24 }, (_, i) => {
-        const hourValue = use12HourFormat ? i + ampm * 12 : i;
-        const hDate = setHours(value, hourValue);
-        return {
-          value: hourValue,
-          label: String(use12HourFormat && i === 0 ? 12 : i).padStart(2, "0"),
-          disabled:
-            hDate.getHours() !== hourValue ||
-            (!!min && preserveRepeatedTime(endOfHour(hDate), value) < min) ||
-            (!!max && preserveRepeatedTime(startOfHour(hDate), value) > max),
-        };
-      }),
-    [value, min, max, use12HourFormat, ampm],
-  );
-  const minutes: TimeOption[] = useMemo(() => {
-    return Array.from({ length: 60 }, (_, i) => {
-      const mDate = setMinutes(value, i);
-      return {
-        value: i,
-        label: i.toString().padStart(2, "0"),
-        disabled:
-          mDate.getMinutes() !== i ||
-          (!!min && preserveRepeatedTime(endOfMinute(mDate), value) < min) ||
-          (!!max && preserveRepeatedTime(startOfMinute(mDate), value) > max),
-      };
-    });
-  }, [value, min, max]);
-  const seconds: TimeOption[] = useMemo(() => {
-    const minuteStart = Math.floor(value.getTime() / 1000) - second;
-    const first = min ? Math.floor(min.getTime() / 1000) : -Infinity;
-    const last = max ? Math.floor(max.getTime() / 1000) : Infinity;
-    return Array.from({ length: 60 }, (_, i) => ({
-      value: i,
-      label: i.toString().padStart(2, "0"),
-      disabled: minuteStart + i < first || minuteStart + i > last,
-    }));
-  }, [value, second, min, max]);
-  const ampmOptions = useMemo(() => {
-    const start = startOfDay(value);
-    const noon = setHours(start, 12);
-    return [
-      {
-        value: AM_VALUE,
-        label: "AM",
-        disabled: (!!min && min >= noon) || (!!max && max < start),
-      },
-      {
-        value: PM_VALUE,
-        label: "PM",
-        disabled: (!!min && min > endOfDay(value)) || (!!max && max < noon),
-      },
-    ];
-  }, [value, min, max]);
-
   const [open, setOpen] = useState(false);
+  const options = useMemo(() => {
+    if (!open) return;
+    const option = (
+      unit: "hour" | "minute" | "second" | "period",
+      amount: number,
+      label = String(amount).padStart(2, "0"),
+    ): ClockOption => ({
+      value: amount,
+      label,
+      date: timeSlot(value, unit, amount, min, max),
+    });
+    return {
+      hours: Array.from({ length: use12HourFormat ? 12 : 24 }, (_, i) =>
+        use12HourFormat
+          ? option("hour", i + ampm * 12, String(i || 12).padStart(2, "0"))
+          : option("hour", i),
+      ),
+      minutes: Array.from({ length: 60 }, (_, i) => option("minute", i)),
+      seconds: Array.from({ length: 60 }, (_, i) => option("second", i)),
+      ampmOptions: [
+        option("period", AM_VALUE, "AM"),
+        option("period", PM_VALUE, "PM"),
+      ],
+    };
+  }, [open, value, min, max, use12HourFormat, ampm]);
 
   const hourRef = useRef<HTMLDivElement>(null);
   const minuteRef = useRef<HTMLDivElement>(null);
@@ -644,7 +647,10 @@ function TimePicker({
         }
       }
     }
-    return format(value, arr.join(":") + (use12HourFormat ? " a" : ""));
+    return format(
+      pickerDate(value),
+      arr.join(":") + (use12HourFormat ? " a" : ""),
+    );
   }, [value, use12HourFormat, timePicker]);
 
   return (
@@ -667,7 +673,7 @@ function TimePicker({
             {(!timePicker || timePicker.hour) && (
               <ScrollArea className="h-full flex-grow">
                 <div className="flex grow flex-col items-stretch overflow-y-auto pe-2 pb-48">
-                  {hours.map((v) => (
+                  {options?.hours.map((v) => (
                     <div
                       key={v.value}
                       ref={v.value === hour ? hourRef : undefined}
@@ -675,9 +681,8 @@ function TimePicker({
                       <TimeItem
                         option={v}
                         selected={v.value === hour}
-                        onSelect={(v) => onChange(setHours(value, v.value))}
+                        onSelect={onChange}
                         className="h-8"
-                        disabled={v.disabled}
                       />
                     </div>
                   ))}
@@ -687,7 +692,7 @@ function TimePicker({
             {(!timePicker || timePicker.minute) && (
               <ScrollArea className="h-full flex-grow">
                 <div className="flex grow flex-col items-stretch overflow-y-auto pe-2 pb-48">
-                  {minutes.map((v) => (
+                  {options?.minutes.map((v) => (
                     <div
                       key={v.value}
                       ref={v.value === minute ? minuteRef : undefined}
@@ -695,9 +700,8 @@ function TimePicker({
                       <TimeItem
                         option={v}
                         selected={v.value === minute}
-                        onSelect={(v) => onChange(setMinutes(value, v.value))}
+                        onSelect={onChange}
                         className="h-8"
-                        disabled={v.disabled}
                       />
                     </div>
                   ))}
@@ -707,7 +711,7 @@ function TimePicker({
             {(!timePicker || timePicker.second) && (
               <ScrollArea className="h-full flex-grow">
                 <div className="flex grow flex-col items-stretch overflow-y-auto pe-2 pb-48">
-                  {seconds.map((v) => (
+                  {options?.seconds.map((v) => (
                     <div
                       key={v.value}
                       ref={v.value === second ? secondRef : undefined}
@@ -715,9 +719,8 @@ function TimePicker({
                       <TimeItem
                         option={v}
                         selected={v.value === second}
-                        onSelect={(v) => onChange(setSeconds(value, v.value))}
+                        onSelect={onChange}
                         className="h-8"
-                        disabled={v.disabled}
                       />
                     </div>
                   ))}
@@ -727,16 +730,13 @@ function TimePicker({
             {use12HourFormat && (
               <ScrollArea className="h-full flex-grow">
                 <div className="flex grow flex-col items-stretch overflow-y-auto pe-2">
-                  {ampmOptions.map((v) => (
+                  {options?.ampmOptions.map((v) => (
                     <TimeItem
                       key={v.value}
                       option={v}
                       selected={v.value === ampm}
-                      onSelect={(v) =>
-                        onChange(setHours(value, (hour % 12) + v.value * 12))
-                      }
+                      onSelect={onChange}
                       className="h-8"
-                      disabled={v.disabled}
                     />
                   ))}
                 </div>
@@ -754,20 +754,18 @@ const TimeItem = ({
   selected,
   onSelect,
   className,
-  disabled,
 }: {
-  option: TimeOption;
+  option: ClockOption;
   selected: boolean;
-  onSelect: (option: TimeOption) => void;
+  onSelect: (date: Temporal.ZonedDateTime) => void;
   className?: string;
-  disabled?: boolean;
 }) => {
   return (
     <Button
       variant="ghost"
       className={cn("flex justify-center px-1 pe-2 ps-1", className)}
-      onClick={() => onSelect(option)}
-      disabled={disabled}
+      onClick={() => option.date && onSelect(option.date)}
+      disabled={!option.date}
     >
       <div className="w-4">
         {selected && <CheckIcon className="my-auto size-4" />}

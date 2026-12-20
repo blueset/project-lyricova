@@ -50,6 +50,7 @@
     "slugify": "^1.6.6",
     "sonner": "^2.0.3",
     "tailwind-merge": "^3.1.0",
+    "temporal-polyfill": "^1.0.9",
     "tw-animate-css": "^1.2.5",
     "vaul": "^1.1.2",
     "zod": "^4.4.3"

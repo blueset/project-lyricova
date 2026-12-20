@@ -6,6 +6,7 @@ import { DateTimeInput } from "./datetime-input";
 import { DateTimePicker } from "./datetime-picker";
 
 afterEach(cleanup);
+afterEach(() => vi.unstubAllGlobals());
 
 function EntryDateField({
   creationDate,
@@ -229,13 +230,30 @@ describe("DateTimeInput", () => {
   });
 
   it("keeps a nonexistent spring-forward time local instead of publishing a different hour", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
     const onChange = vi.fn();
+    const onSubmit = vi.fn();
     render(
-      <DateTimeInput
-        value={new Date("2026-03-08T06:30:00Z")}
-        timezone="America/New_York"
-        onChange={onChange}
-      />,
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSubmit();
+        }}
+      >
+        <DateTimeInput
+          value={new Date("2026-03-08T06:30:00Z")}
+          timezone="America/New_York"
+          onChange={onChange}
+        />
+        <button type="submit">Update</button>
+      </form>,
     );
     const input = screen.getByRole("textbox");
     fireEvent.click(input, { target: { selectionStart: 11 } });
@@ -243,26 +261,58 @@ describe("DateTimeInput", () => {
     fireEvent.keyDown(input, { key: "2" });
     expect(input).toHaveValue("2026-03-08 02:30:00");
     expect(onChange).not.toHaveBeenCalled();
-  });
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(input).toHaveFocus();
+    expect(screen.getByRole("tooltip")).toHaveTextContent(/skipped times/);
 
-  it("edits the second occurrence of a repeated hour without jumping to the first", () => {
-    const onChange = vi.fn();
-    render(
-      <DateTimeInput
-        value={new Date("2026-11-01T06:30:24Z")}
-        timezone="America/New_York"
-        onChange={onChange}
-      />,
-    );
-    const input = screen.getByRole("textbox");
-    expect(input).toHaveValue("2026-11-01 01:30:24");
-    fireEvent.click(input, { target: { selectionStart: 17 } });
-    fireEvent.keyDown(input, { key: "9" });
+    fireEvent.keyDown(input, { key: "Backspace" });
+    fireEvent.keyDown(input, { key: "3" });
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    expect(onSubmit).toHaveBeenCalledOnce();
     expect(onChange).toHaveBeenCalledExactlyOnceWith(
-      new Date("2026-11-01T06:30:09Z"),
+      new Date("2026-03-08T07:30:00Z"),
     );
   });
 
+  it("chooses the earlier occurrence when typing a new ambiguous time", () => {
+    const onChange = vi.fn();
+    render(<DateTimeInput timezone="America/New_York" onChange={onChange} />);
+    const input = screen.getByRole("textbox");
+    fireEvent.click(input, { target: { selectionStart: 0 } });
+    for (const key of "2026110101309") fireEvent.keyDown(input, { key });
+    expect(input).toHaveValue("2026-11-01 01:30:09");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      new Date("2026-11-01T05:30:09Z"),
+    );
+  });
+
+  it.each([
+    ["America/New_York", "2026-11-01T05:30", "2026-11-01 01:30"],
+    ["America/New_York", "2026-11-01T06:30", "2026-11-01 01:30"],
+    ["Australia/Lord_Howe", "2026-04-04T14:47", "2026-04-05 01:47"],
+    ["Australia/Lord_Howe", "2026-04-04T15:17", "2026-04-05 01:47"],
+  ])(
+    "keeps the original occurrence of a repeated time in %s at %sZ",
+    (timezone, utc, local) => {
+      const onChange = vi.fn();
+      render(
+        <DateTimeInput
+          value={new Date(`${utc}:24Z`)}
+          timezone={timezone}
+          onChange={onChange}
+        />,
+      );
+      const input = screen.getByRole("textbox");
+      expect(input).toHaveValue(`${local}:24`);
+      fireEvent.click(input, { target: { selectionStart: 17 } });
+      fireEvent.keyDown(input, { key: "9" });
+      expect(onChange).toHaveBeenCalledExactlyOnceWith(new Date(`${utc}:09Z`));
+    },
+  );
+});
+
+describe("DateTimePicker", () => {
   it("preserves the exact instant when confirming a repeated hour", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
@@ -298,6 +348,125 @@ describe("DateTimeInput", () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith(
       new Date("2026-03-08T08:20:10Z"),
     );
+  });
+
+  it("blocks a day change into a skipped hour until a valid time is chosen", () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimePicker
+        value={new Date("2026-03-07T07:30:00.456Z")}
+        timezone="America/New_York"
+        use12HourFormat
+        timePicker={{ hour: true }}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getByText("Mar 7, 2026 02:30:00 AM"));
+    const day = screen.getByRole("button", { name: /March 8th, 2026/ });
+    fireEvent.click(day);
+    expect(screen.getByRole("alert")).toHaveTextContent(/does not exist/);
+    expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
+    expect(onChange).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("combobox"));
+    fireEvent.click(screen.getByRole("button", { name: "PM" }));
+    fireEvent.click(screen.getByRole("combobox"));
+    fireEvent.click(day);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("combobox"));
+    expect(screen.getByRole("button", { name: "AM" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      new Date("2026-03-08T18:30:00.456Z"),
+    );
+  });
+
+  it("allows only the existing minutes of a half-hour spring transition", () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimePicker
+        value={new Date("2026-10-03T15:36:12.789Z")}
+        timezone="Australia/Lord_Howe"
+        timePicker={{ minute: true }}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getByText("Oct 4, 2026 02:36:12"));
+    fireEvent.click(screen.getByRole("combobox"));
+    expect(screen.getByRole("button", { name: "29" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "30" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      new Date("2026-10-03T15:30:12.789Z"),
+    );
+  });
+
+  it("browses from a 31st to leap day without changing the clock or milliseconds", () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimePicker
+        value={new Date("2024-01-30T20:30:24.123Z")}
+        timezone="Asia/Kathmandu"
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getByText("Jan 31, 2024 02:15:24"));
+    fireEvent.click(screen.getByText("January"));
+    fireEvent.click(screen.getByRole("button", { name: "Feb" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /February 29th, 2024/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      new Date("2024-02-28T20:30:24.123Z"),
+    );
+  });
+
+  it("limits the visible month and clamps partial hours to exact instants in the display zone", () => {
+    const onChange = vi.fn();
+    const max = new Date("2026-02-28T21:30:28.987Z");
+    render(
+      <DateTimePicker
+        value={new Date("2026-02-28T20:45:24.456Z")}
+        min={new Date("2026-02-28T19:00:12.301Z")}
+        max={max}
+        timezone="Asia/Kathmandu"
+        timePicker={{ hour: true }}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getByText("Mar 1, 2026 02:30:24"));
+    expect(
+      screen.getByRole("button", { name: "Previous month" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next month" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("combobox"));
+    expect(screen.getByRole("button", { name: "04" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "00" }));
+    expect(screen.getByText("Mar 1, 2026 00:45:12")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "03" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(max);
+  });
+
+  it("bounds an empty draft at epoch zero and only clears on request", () => {
+    const onChange = vi.fn();
+    const picker = (value?: Date) => (
+      <DateTimePicker
+        value={value}
+        max={new Date(0)}
+        timezone="UTC"
+        clearable
+        onChange={onChange}
+      />
+    );
+    const { rerender } = render(picker());
+    fireEvent.click(screen.getByText("Pick a date"));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(new Date(0));
+    rerender(picker(new Date(0)));
+    fireEvent.click(screen.getByRole("button", { name: "Clear date" }));
+    expect(onChange).toHaveBeenNthCalledWith(2, undefined);
   });
 
   it("carries the latest wall time across a day change and DST boundary", async () => {
