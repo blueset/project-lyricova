@@ -11,7 +11,6 @@ import {
   endOfHour,
   endOfMinute,
   format,
-  parse,
   getMonth,
   getYear,
   setHours,
@@ -27,9 +26,6 @@ import {
   endOfYear,
   addMonths,
   subMonths,
-  setMilliseconds,
-  addHours,
-  subHours,
   startOfDay,
   endOfDay,
 } from "date-fns";
@@ -47,6 +43,7 @@ import type { DayPickerProps, Matcher, PropsSingle } from "react-day-picker";
 import { DayPicker, TZDate } from "react-day-picker";
 
 import { cn } from "@lyricova/components/utils";
+import { preserveRepeatedTime } from "@lyricova/components/utils/dateTime";
 import {
   Button,
   buttonVariants,
@@ -167,7 +164,7 @@ export function DateTimePicker({
     "month" | "year" | false
   >(false);
   const initDate = useMemo(
-    () => new TZDate(value || new Date(), timezone),
+    () => new TZDate(value ?? new Date(), timezone),
     [value, timezone],
   );
 
@@ -186,19 +183,23 @@ export function DateTimePicker({
     [max, timezone],
   );
 
-  const onDayChanged = useCallback(
-    (d: Date) => {
-      d.setHours(date.getHours(), date.getMinutes(), date.getSeconds());
-      if (min && d < min) {
-        d.setHours(min.getHours(), min.getMinutes(), min.getSeconds());
-      }
-      if (max && d > max) {
-        d.setHours(max.getHours(), max.getMinutes(), max.getSeconds());
-      }
-      setDate(d);
-    },
-    [setDate, setMonth],
-  );
+  function updateDraft(next: Date) {
+    const candidate = preserveRepeatedTime(next, date);
+    if (minDate && candidate < minDate) setDate(minDate);
+    else if (maxDate && candidate > maxDate) setDate(maxDate);
+    else setDate(candidate);
+  }
+
+  function onDayChanged(day: Date) {
+    const next = new TZDate(day, timezone);
+    next.setHours(
+      date.getHours(),
+      date.getMinutes(),
+      date.getSeconds(),
+      date.getMilliseconds(),
+    );
+    updateDraft(next);
+  }
   const onSubmit = useCallback(() => {
     onChange(new Date(date));
     setOpen(false);
@@ -230,10 +231,7 @@ export function DateTimePicker({
     }
   }, [open, initDate]);
 
-  const displayValue = useMemo(() => {
-    if (!open && !value) return value;
-    return open ? date : initDate;
-  }, [date, value, open]);
+  const displayValue = open ? date : value && initDate;
 
   const dislayFormat = useMemo(() => {
     if (!displayValue) return "Pick a date";
@@ -274,6 +272,7 @@ export function DateTimePicker({
             </div>
             {clearable && value && (
               <Button
+                type="button"
                 disabled={disabled}
                 variant="ghost"
                 size="sm"
@@ -348,8 +347,8 @@ export function DateTimePicker({
             endMonth={endMonth}
             disabled={
               [
-                max ? { after: max } : null,
-                min ? { before: min } : null,
+                maxDate ? { after: maxDate } : null,
+                minDate ? { before: minDate } : null,
               ].filter(Boolean) as Matcher[]
             }
             onMonthChange={setMonth}
@@ -407,7 +406,7 @@ export function DateTimePicker({
             <TimePicker
               timePicker={timePicker}
               value={date}
-              onChange={setDate}
+              onChange={updateDraft}
               use12HourFormat={use12HourFormat}
               min={minDate}
               max={maxDate}
@@ -457,7 +456,7 @@ function MonthYearPicker({
       years.push({ value: i, label: i.toString(), disabled });
     }
     return years;
-  }, [value]);
+  }, [value, minDate, maxDate]);
   const months = useMemo(() => {
     const months: TimeOption[] = [];
     for (let i = 0; i < 12; i++) {
@@ -469,7 +468,7 @@ function MonthYearPicker({
       months.push({ value: i, label: format(new Date(0, i), "MMM"), disabled });
     }
     return months;
-  }, [value]);
+  }, [value, minDate, maxDate]);
 
   const onYearChange = useCallback(
     (v: TimeOption) => {
@@ -556,112 +555,65 @@ function TimePicker({
   max?: Date;
   timePicker?: DateTimePickerProps["timePicker"];
 }) {
-  // hours24h = HH
-  // hours12h = hh
-  const formatStr = useMemo(
-    () =>
-      use12HourFormat
-        ? "yyyy-MM-dd hh:mm:ss.SSS a xxxx"
-        : "yyyy-MM-dd HH:mm:ss.SSS xxxx",
-    [use12HourFormat],
-  );
-  const [ampm, setAmpm] = useState(
-    format(value, "a") === "AM" ? AM_VALUE : PM_VALUE,
-  );
-  const [hour, setHour] = useState(
-    use12HourFormat ? +format(value, "hh") : value.getHours(),
-  );
-  const [minute, setMinute] = useState(value.getMinutes());
-  const [second, setSecond] = useState(value.getSeconds());
-
-  useEffect(() => {
-    onChange(
-      buildTime({
-        use12HourFormat,
-        value,
-        formatStr,
-        hour,
-        minute,
-        second,
-        ampm,
-      }),
-    );
-  }, [hour, minute, second, ampm, formatStr, use12HourFormat]);
-
-  const _hourIn24h = useMemo(() => {
-    // if (use12HourFormat) {
-    //   return (hour % 12) + ampm * 12;
-    // }
-    return use12HourFormat ? (hour % 12) + ampm * 12 : hour;
-  }, [value, use12HourFormat, ampm]);
+  const hour = value.getHours();
+  const minute = value.getMinutes();
+  const second = value.getSeconds();
+  const ampm = hour < 12 ? AM_VALUE : PM_VALUE;
 
   const hours: TimeOption[] = useMemo(
     () =>
       Array.from({ length: use12HourFormat ? 12 : 24 }, (_, i) => {
-        let disabled = false;
-        const hourValue = use12HourFormat ? (i === 0 ? 12 : i) : i;
-        const hDate = setHours(value, use12HourFormat ? i + ampm * 12 : i);
-        const hStart = startOfHour(hDate);
-        const hEnd = endOfHour(hDate);
-        if (min && hEnd < min) disabled = true;
-        if (max && hStart > max) disabled = true;
+        const hourValue = use12HourFormat ? i + ampm * 12 : i;
+        const hDate = setHours(value, hourValue);
         return {
           value: hourValue,
-          label: hourValue.toString().padStart(2, "0"),
-          disabled,
+          label: String(use12HourFormat && i === 0 ? 12 : i).padStart(2, "0"),
+          disabled:
+            hDate.getHours() !== hourValue ||
+            (!!min && preserveRepeatedTime(endOfHour(hDate), value) < min) ||
+            (!!max && preserveRepeatedTime(startOfHour(hDate), value) > max),
         };
       }),
     [value, min, max, use12HourFormat, ampm],
   );
   const minutes: TimeOption[] = useMemo(() => {
-    const anchorDate = setHours(value, _hourIn24h);
     return Array.from({ length: 60 }, (_, i) => {
-      let disabled = false;
-      const mDate = setMinutes(anchorDate, i);
-      const mStart = startOfMinute(mDate);
-      const mEnd = endOfMinute(mDate);
-      if (min && mEnd < min) disabled = true;
-      if (max && mStart > max) disabled = true;
+      const mDate = setMinutes(value, i);
       return {
         value: i,
         label: i.toString().padStart(2, "0"),
-        disabled,
+        disabled:
+          mDate.getMinutes() !== i ||
+          (!!min && preserveRepeatedTime(endOfMinute(mDate), value) < min) ||
+          (!!max && preserveRepeatedTime(startOfMinute(mDate), value) > max),
       };
     });
-  }, [value, min, max, _hourIn24h]);
+  }, [value, min, max]);
   const seconds: TimeOption[] = useMemo(() => {
-    const anchorDate = setMilliseconds(
-      setMinutes(setHours(value, _hourIn24h), minute),
-      0,
-    );
-    const _min = min ? setMilliseconds(min, 0) : undefined;
-    const _max = max ? setMilliseconds(max, 0) : undefined;
-    return Array.from({ length: 60 }, (_, i) => {
-      let disabled = false;
-      const sDate = setSeconds(anchorDate, i);
-      if (_min && sDate < _min) disabled = true;
-      if (_max && sDate > _max) disabled = true;
-      return {
-        value: i,
-        label: i.toString().padStart(2, "0"),
-        disabled,
-      };
-    });
-  }, [value, minute, min, max, _hourIn24h]);
+    const minuteStart = Math.floor(value.getTime() / 1000) - second;
+    const first = min ? Math.floor(min.getTime() / 1000) : -Infinity;
+    const last = max ? Math.floor(max.getTime() / 1000) : Infinity;
+    return Array.from({ length: 60 }, (_, i) => ({
+      value: i,
+      label: i.toString().padStart(2, "0"),
+      disabled: minuteStart + i < first || minuteStart + i > last,
+    }));
+  }, [value, second, min, max]);
   const ampmOptions = useMemo(() => {
-    const startD = startOfDay(value);
-    const endD = endOfDay(value);
+    const start = startOfDay(value);
+    const noon = setHours(start, 12);
     return [
-      { value: AM_VALUE, label: "AM" },
-      { value: PM_VALUE, label: "PM" },
-    ].map((v) => {
-      let disabled = false;
-      const start = addHours(startD, v.value * 12);
-      const end = subHours(endD, (1 - v.value) * 12);
-      if (min && end < min) disabled = true;
-      if (max && start > max) disabled = true;
-      return { ...v, disabled };
-    });
+      {
+        value: AM_VALUE,
+        label: "AM",
+        disabled: (!!min && min >= noon) || (!!max && max < start),
+      },
+      {
+        value: PM_VALUE,
+        label: "PM",
+        disabled: (!!min && min > endOfDay(value)) || (!!max && max < noon),
+      },
+    ];
   }, [value, min, max]);
 
   const [open, setOpen] = useState(false);
@@ -680,129 +632,6 @@ function TimePicker({
     }, 1);
     return () => clearTimeout(timeoutId);
   }, [open]);
-
-  const onHourChange = useCallback(
-    (v: TimeOption) => {
-      if (min) {
-        const newTime = buildTime({
-          use12HourFormat,
-          value,
-          formatStr,
-          hour: v.value,
-          minute,
-          second,
-          ampm,
-        });
-        if (newTime < min) {
-          setMinute(min.getMinutes());
-          setSecond(min.getSeconds());
-        }
-      }
-      if (max) {
-        const newTime = buildTime({
-          use12HourFormat,
-          value,
-          formatStr,
-          hour: v.value,
-          minute,
-          second,
-          ampm,
-        });
-        if (newTime > max) {
-          setMinute(max.getMinutes());
-          setSecond(max.getSeconds());
-        }
-      }
-      setHour(v.value);
-    },
-    [setHour, use12HourFormat, value, formatStr, minute, second, ampm],
-  );
-
-  const onMinuteChange = useCallback(
-    (v: TimeOption) => {
-      if (min) {
-        const newTime = buildTime({
-          use12HourFormat,
-          value,
-          formatStr,
-          hour: v.value,
-          minute,
-          second,
-          ampm,
-        });
-        if (newTime < min) {
-          setSecond(min.getSeconds());
-        }
-      }
-      if (max) {
-        const newTime = buildTime({
-          use12HourFormat,
-          value,
-          formatStr,
-          hour: v.value,
-          minute,
-          second,
-          ampm,
-        });
-        if (newTime > max) {
-          setSecond(newTime.getSeconds());
-        }
-      }
-      setMinute(v.value);
-    },
-    [setMinute, use12HourFormat, value, formatStr, hour, second, ampm],
-  );
-
-  const onAmpmChange = useCallback(
-    (v: TimeOption) => {
-      if (min) {
-        const newTime = buildTime({
-          use12HourFormat,
-          value,
-          formatStr,
-          hour,
-          minute,
-          second,
-          ampm: v.value,
-        });
-        if (newTime < min) {
-          const minH = min.getHours() % 12;
-          setHour(minH === 0 ? 12 : minH);
-          setMinute(min.getMinutes());
-          setSecond(min.getSeconds());
-        }
-      }
-      if (max) {
-        const newTime = buildTime({
-          use12HourFormat,
-          value,
-          formatStr,
-          hour,
-          minute,
-          second,
-          ampm: v.value,
-        });
-        if (newTime > max) {
-          const maxH = max.getHours() % 12;
-          setHour(maxH === 0 ? 12 : maxH);
-          setMinute(max.getMinutes());
-          setSecond(max.getSeconds());
-        }
-      }
-      setAmpm(v.value);
-    },
-    [
-      setAmpm,
-      use12HourFormat,
-      value,
-      formatStr,
-      hour,
-      minute,
-      second,
-      min,
-      max,
-    ],
-  );
 
   const display = useMemo(() => {
     const arr = [];
@@ -846,7 +675,7 @@ function TimePicker({
                       <TimeItem
                         option={v}
                         selected={v.value === hour}
-                        onSelect={onHourChange}
+                        onSelect={(v) => onChange(setHours(value, v.value))}
                         className="h-8"
                         disabled={v.disabled}
                       />
@@ -866,7 +695,7 @@ function TimePicker({
                       <TimeItem
                         option={v}
                         selected={v.value === minute}
-                        onSelect={onMinuteChange}
+                        onSelect={(v) => onChange(setMinutes(value, v.value))}
                         className="h-8"
                         disabled={v.disabled}
                       />
@@ -886,7 +715,7 @@ function TimePicker({
                       <TimeItem
                         option={v}
                         selected={v.value === second}
-                        onSelect={(v) => setSecond(v.value)}
+                        onSelect={(v) => onChange(setSeconds(value, v.value))}
                         className="h-8"
                         disabled={v.disabled}
                       />
@@ -903,7 +732,9 @@ function TimePicker({
                       key={v.value}
                       option={v}
                       selected={v.value === ampm}
-                      onSelect={onAmpmChange}
+                      onSelect={(v) =>
+                        onChange(setHours(value, (hour % 12) + v.value * 12))
+                      }
                       className="h-8"
                       disabled={v.disabled}
                     />
@@ -945,44 +776,3 @@ const TimeItem = ({
     </Button>
   );
 };
-
-interface BuildTimeOptions {
-  use12HourFormat?: boolean;
-  value: Date;
-  formatStr: string;
-  hour: number;
-  minute: number;
-  second: number;
-  ampm: number;
-}
-
-function buildTime(options: BuildTimeOptions) {
-  const { use12HourFormat, value, formatStr, hour, minute, second, ampm } =
-    options;
-  let date: Date;
-  if (use12HourFormat) {
-    const dateStrRaw = format(value, formatStr);
-    // yyyy-MM-dd hh:mm:ss.SSS a zzzz
-    // 2024-10-14 01:20:07.524 AM GMT+00:00
-    let dateStr =
-      dateStrRaw.slice(0, 11) +
-      hour.toString().padStart(2, "0") +
-      dateStrRaw.slice(13);
-    dateStr =
-      dateStr.slice(0, 14) +
-      minute.toString().padStart(2, "0") +
-      dateStr.slice(16);
-    dateStr =
-      dateStr.slice(0, 17) +
-      second.toString().padStart(2, "0") +
-      dateStr.slice(19);
-    dateStr =
-      dateStr.slice(0, 24) +
-      (ampm == AM_VALUE ? "AM" : "PM") +
-      dateStr.slice(26);
-    date = parse(dateStr, formatStr, value);
-  } else {
-    date = setHours(setMinutes(setSeconds(value, second), minute), hour);
-  }
-  return date;
-}

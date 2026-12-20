@@ -34,7 +34,7 @@
     "base64url": "^3.0.1",
     "body-scroll-lock-upgrade": "^1.1.0",
     "clsx": "^2.1.1",
-    "date-fns": "^3.6.0",
+    "date-fns": "^4.4.0",
     "dotenv": "^17.4.2",
     "framer-motion": "^12.43.0",
     "graphql": "^16.15.0",

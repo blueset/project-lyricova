@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import LyricsPreview from "./LyricsPreview";
 import { lyricsAnalysis } from "@/frontendUtils/lyricsCheck";
-import { format } from "date-fns";
+import { formatLyricsTimestamp } from "@/frontendUtils/strings";
 import { Lyrics } from "lyrics-kit/core";
 import { useNamedState } from "../../../hooks/useNamedState";
 import LyricsEditDialog from "./LyricsEditDialog";
@@ -150,10 +150,7 @@ export default function LyricsPanel({
                 </p>
                 <p>
                   Last timestamp:{" "}
-                  {analysisResult?.lastTimestamp &&
-                  !Number.isNaN(analysisResult?.lastTimestamp)
-                    ? format(analysisResult?.lastTimestamp * 1000, "HH:mm:ss")
-                    : "N/A"}
+                  {formatLyricsTimestamp(analysisResult?.lastTimestamp)}
                 </p>
               </>
             )}

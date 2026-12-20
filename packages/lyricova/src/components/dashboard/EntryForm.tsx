@@ -158,7 +158,7 @@ const formSchema = z.object({
     }),
   tags: z.array(z.string()),
   pulses: z.array(
-    z.any().refine((val) => val !== null, "Pulse entity must be selected"),
+    z.object({ id: z.number().optional(), creationDate: z.date() }),
   ),
   creationDate: z.date(),
 });
@@ -174,7 +174,10 @@ const initialFormValues = (
   comment: entry.comment || "",
   creationDate: new Date(entry.creationDate),
   songs: entry.songs ?? [],
-  pulses: entry.pulses ?? [],
+  pulses: (entry.pulses ?? []).map(({ id, creationDate }) => ({
+    id,
+    creationDate: new Date(creationDate),
+  })),
   tags: (entry.tags ?? []).map((tag) => tag.slug),
   verses: (entry.verses ?? []).map((verse) => ({
     id: verse.id,
@@ -278,7 +281,7 @@ export function EntryForm({ id }: EntityFormProps) {
         title: values.title,
         producersName: values.producersName,
         vocalistsName: values.vocalistsName,
-        creationDate: values.creationDate.valueOf() || Date.now().valueOf(),
+        creationDate: values.creationDate.valueOf(),
         comment: values.comment || null,
         tagSlugs: values.tags,
         verses: values.verses.map((verse) => ({
@@ -294,8 +297,8 @@ export function EntryForm({ id }: EntityFormProps) {
         })),
         songIds: (values.songs ?? []).map((song) => song.id),
         pulses: (values.pulses ?? []).map((pulse) => ({
-          id: pulse.id || undefined,
-          creationDate: pulse.creationDate.valueOf() || Date.now().valueOf(),
+          id: pulse.id,
+          creationDate: pulse.creationDate.valueOf(),
         })),
       };
 

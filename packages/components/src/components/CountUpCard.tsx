@@ -18,7 +18,7 @@ interface CountUpCardProps {
 
 export function CountUpCard({ title, now, time, className }: CountUpCardProps) {
   let countUpValue = <>...</>;
-  if (time) {
+  if (time != null) {
     const dur = intervalToDuration({ start: time, end: now });
     let highestLevel = 2;
     if (dur.years ?? 0 > 0) {
@@ -65,7 +65,7 @@ export function CountUpCard({ title, now, time, className }: CountUpCardProps) {
       </CardHeader>
       <CardFooter>
         <CardDescription className="mt-1">
-          since {time ? format(new Date(time), "PP") : "..."}
+          since {time != null ? format(new Date(time), "PP") : "..."}
         </CardDescription>
       </CardFooter>
     </Card>

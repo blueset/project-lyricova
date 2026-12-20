@@ -210,16 +210,135 @@ describe("DateTimeInput", () => {
     );
   });
 
+  it("edits the displayed day in a zone with a fractional offset", () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimeInput
+        value={new Date("2026-02-28T20:30:24Z")}
+        timezone="Asia/Kathmandu"
+        onChange={onChange}
+      />,
+    );
+    const input = screen.getByRole("textbox");
+    expect(input).toHaveValue("2026-03-01 02:15:24");
+    fireEvent.click(input, { target: { selectionStart: 17 } });
+    fireEvent.keyDown(input, { key: "9" });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      new Date("2026-02-28T20:30:09Z"),
+    );
+  });
+
+  it("keeps a nonexistent spring-forward time local instead of publishing a different hour", () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimeInput
+        value={new Date("2026-03-08T06:30:00Z")}
+        timezone="America/New_York"
+        onChange={onChange}
+      />,
+    );
+    const input = screen.getByRole("textbox");
+    fireEvent.click(input, { target: { selectionStart: 11 } });
+    fireEvent.keyDown(input, { key: "Backspace" });
+    fireEvent.keyDown(input, { key: "2" });
+    expect(input).toHaveValue("2026-03-08 02:30:00");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("edits the second occurrence of a repeated hour without jumping to the first", () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimeInput
+        value={new Date("2026-11-01T06:30:24Z")}
+        timezone="America/New_York"
+        onChange={onChange}
+      />,
+    );
+    const input = screen.getByRole("textbox");
+    expect(input).toHaveValue("2026-11-01 01:30:24");
+    fireEvent.click(input, { target: { selectionStart: 17 } });
+    fireEvent.keyDown(input, { key: "9" });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      new Date("2026-11-01T06:30:09Z"),
+    );
+  });
+
+  it("preserves the exact instant when confirming a repeated hour", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const value = new Date("2026-11-01T06:30:24.456Z");
+    render(
+      <DateTimePicker
+        value={value}
+        timezone="America/New_York"
+        onChange={onChange}
+      />,
+    );
+    await user.click(screen.getByText("Nov 1, 2026 01:30:24"));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(value);
+  });
+
+  it("uses the selected hour's offset when the 12-hour clock crosses a DST change", () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimePicker
+        value={new Date("2026-03-08T06:20:10Z")}
+        timezone="America/New_York"
+        use12HourFormat
+        timePicker={{ hour: true }}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getByText("Mar 8, 2026 01:20:10 AM"));
+    fireEvent.click(screen.getByRole("combobox"));
+    expect(screen.getByRole("button", { name: "02" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "04" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      new Date("2026-03-08T08:20:10Z"),
+    );
+  });
+
+  it("carries the latest wall time across a day change and DST boundary", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const picker = (value: Date) => (
+      <DateTimePicker
+        value={value}
+        timezone="America/New_York"
+        onChange={onChange}
+      />
+    );
+    const { rerender } = render(picker(new Date("2026-03-02T12:00:00Z")));
+    rerender(picker(new Date("2026-03-07T19:25:36.451Z")));
+    await user.click(screen.getByText("Mar 7, 2026 14:25:36"));
+    await user.click(screen.getByRole("button", { name: /March 9th, 2026/ }));
+    expect(onChange).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      new Date("2026-03-09T18:25:36.451Z"),
+    );
+  });
+
   it("does not emit calendar previews or cancellation, but still submits Done", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
+    const onSubmit = vi.fn();
     const creationDate = new Date("2020-04-05T06:07:08.123");
     render(
-      <EntryDateField
-        creationDate={creationDate}
-        loading={false}
-        onChange={onChange}
-      />,
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSubmit();
+        }}
+      >
+        <EntryDateField
+          creationDate={creationDate}
+          loading={false}
+          onChange={onChange}
+        />
+      </form>,
     );
 
     await user.click(screen.getByRole("button"));
@@ -232,6 +351,7 @@ describe("DateTimeInput", () => {
     await user.click(screen.getByRole("button"));
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(onChange).toHaveBeenCalledExactlyOnceWith(creationDate);
+    expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox")).toHaveValue("2020-04-05 06:07:08");
   });
 });

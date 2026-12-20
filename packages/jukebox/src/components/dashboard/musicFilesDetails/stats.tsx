@@ -59,7 +59,7 @@ export default function StatsPanel({
     resolver: zodResolver(formSchema),
     values: {
       playCount: playCount ?? 0,
-      lastPlayed: lastPlayed ? new Date(lastPlayed) : undefined,
+      lastPlayed: lastPlayed == null ? undefined : new Date(lastPlayed),
     },
     resetOptions: {
       keepDefaultValues: true,
