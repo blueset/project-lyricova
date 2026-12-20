@@ -1,6 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { authClient } from "@lyricova/components";
+import { usePasskeyAutofill } from "@lyricova/components/hooks/usePasskeyAutofill";
 import { useApolloClient } from "@apollo/client/react";
 import { useCallback, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -55,27 +56,7 @@ export default function Login() {
     }
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    const publicKeyCredential = window.PublicKeyCredential;
-    if (!publicKeyCredential) return;
-
-    const conditionalAvailable =
-      publicKeyCredential.isConditionalMediationAvailable;
-    if (!conditionalAvailable) return;
-
-    void (async () => {
-      if (!(await conditionalAvailable.call(publicKeyCredential))) return;
-      const result = await authClient.signIn.passkey({ autoFill: true });
-      if (!active || result.error) return;
-      await apolloClient.resetStore();
-      router.push(loginDestination());
-    })();
-
-    return () => {
-      active = false;
-    };
-  }, [apolloClient, router]);
+  usePasskeyAutofill(loginDestination);
 
   const webauthnLogin = useCallback(async () => {
     try {
