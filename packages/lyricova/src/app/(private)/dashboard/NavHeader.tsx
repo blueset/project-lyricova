@@ -8,7 +8,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@lyricova/components/components/ui/breadcrumb";
-import { NextComposedLink } from "@lyricova/components";
+import { NextComposedLink } from "@lyricova/components/components/Link";
 import type { ReactNode } from "react";
 import { Fragment } from "react";
 

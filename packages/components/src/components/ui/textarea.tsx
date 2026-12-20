@@ -4,7 +4,7 @@ import * as React from "react";
 import { cn } from "@lyricova/components/utils";
 import { mergeRefs } from "react-merge-refs";
 
-const supportsFieldSizing = globalThis?.CSS?.supports(
+const supportsFieldSizing = globalThis.CSS?.supports?.(
   "field-sizing",
   "content",
 );

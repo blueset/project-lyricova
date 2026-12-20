@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import slugify from "slugify";
 import type {
   FieldPath,
@@ -29,36 +29,34 @@ type Props<
 export function SlugifyAdornment<
   TFieldValues extends FieldValues = FieldValues,
 >({ form, sourceName, destinationName }: Props<TFieldValues>) {
-  const { setValue, resetField } = form;
+  const { getFieldState, getValues, setValue, resetField } = form;
   const sourceValue = form.watch(sourceName);
+  const lastGenerated = useRef("");
 
-  const convertUrl = useCallback(() => {
-    const slugValue = slugify(sourceValue as string, {
-      lower: true,
-    }) as PathValue<TFieldValues, Path<TFieldValues>>;
-    resetField(destinationName, {
-      defaultValue: slugValue,
-    });
-    return false;
-  }, [destinationName, resetField, sourceValue]);
+  const generateSlug = useCallback(() => {
+    lastGenerated.current = slugify(sourceValue as string, { lower: true });
+    return lastGenerated.current as PathValue<TFieldValues, Path<TFieldValues>>;
+  }, [sourceValue]);
 
   useEffect(() => {
-    if (!form.getFieldState(destinationName).isDirty) {
-      const slugValue = slugify(sourceValue as string, {
-        lower: true,
-      }) as PathValue<TFieldValues, Path<TFieldValues>>;
-      setValue(destinationName, slugValue, {
-        shouldValidate: false,
-        shouldDirty: false,
-        shouldTouch: false,
-      });
+    // A saved slug is pristine too. Only replace the value we generated.
+    const { isDirty, invalid } = getFieldState(destinationName);
+    if (!isDirty && getValues(destinationName) === lastGenerated.current) {
+      setValue(destinationName, generateSlug(), { shouldValidate: invalid });
     }
-  }, [sourceName, destinationName, setValue, sourceValue]);
+  }, [destinationName, generateSlug, getFieldState, getValues, setValue]);
 
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <InputGroupButton size="icon-xs" onClick={convertUrl} type="button">
+        <InputGroupButton
+          size="icon-xs"
+          type="button"
+          aria-label="Reset slug"
+          onClick={() =>
+            resetField(destinationName, { defaultValue: generateSlug() })
+          }
+        >
           <ListRestart />
         </InputGroupButton>
       </TooltipTrigger>
