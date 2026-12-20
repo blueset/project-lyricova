@@ -1,4 +1,4 @@
-import { WebAuthnCredManager } from "@lyricova/components";
+import { WebAuthnCredManager } from "@lyricova/components/components/WebAuthnCredManager";
 import { NavHeader } from "../NavHeader";
 
 export const metadata = {

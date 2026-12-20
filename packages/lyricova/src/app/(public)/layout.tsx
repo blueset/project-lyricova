@@ -7,7 +7,8 @@ import {
 import clsx from "clsx";
 import type * as React from "react";
 import type { Metadata, Viewport } from "next";
-import { palette, TelemetryProvider } from "@lyricova/components";
+import { TelemetryProvider } from "@lyricova/components/components/TelemetryProvider";
+import { palette } from "@lyricova/components/utils/theme";
 import { siteName } from "@/utils/consts";
 import "../../styles/global.scss";
 import "@lyricova/components/styles/tailwindGlobal.css";
