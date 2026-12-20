@@ -1,11 +1,14 @@
 import SchemaBuilder from "@pothos/core";
 import ScopeAuthPlugin from "@pothos/plugin-scope-auth";
 import DrizzlePlugin from "@pothos/plugin-drizzle";
+import { enableDevMode, GraphQLError } from "graphql";
 import { GraphQLJSONObject } from "graphql-scalars";
 import type { Request } from "express";
 import type { fullSchema } from "../../drizzle/client.js";
 import { db } from "../../drizzle/client.js";
 import type { RequestAuth, AuthUser } from "../../auth/session.js";
+
+if (process.env.NODE_ENV !== "production") enableDevMode();
 
 /**
  * Pothos schema builder (replaced the former TypeGraphQL setup).
@@ -61,9 +64,17 @@ builder.addScalarType("JSONObject", GraphQLJSONObject);
 builder.scalarType("Timestamp", {
   description:
     "The javascript `Date` as integer. Type represents date and time as number of milliseconds from start of UNIX epoch.",
-  serialize: (value) =>
-    value instanceof Date ? value.getTime() : (value as number),
-  parseValue: (value) => new Date(value as number),
+  coerceOutputValue: (value) =>
+    value instanceof Date ? value.getTime() : value,
+  coerceInputValue: (value) => {
+    if (typeof value === "number" || typeof value === "string") {
+      const date = new Date(value);
+      if (Number.isFinite(date.getTime())) return date;
+    }
+    throw new GraphQLError(
+      "Timestamp must be valid epoch milliseconds or a date string.",
+    );
+  },
 });
 
 // --- Root operation types (fields are attached by resolver modules) ---
