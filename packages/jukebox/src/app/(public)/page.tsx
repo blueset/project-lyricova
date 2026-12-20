@@ -280,7 +280,6 @@ export default function Index() {
     );
 
   const moduleNode = (MODULE_LIST[module] ?? MODULE_LIST.focused).render;
-  const nowPlaying = useAppSelector((s) => s.playlist.nowPlaying);
   const currentSong = useAppSelector(currentSongSelector);
   const textureUrl = useAppSelector((s) => s.display.textureUrl);
   const { playerRef } = useAppContext();
@@ -305,14 +304,20 @@ export default function Index() {
     onError: handlePictureInPictureError,
   });
 
+  const fileId = currentSong?.id;
   const lyricsQuery = useQuery(
     LYRICS_QUERY,
-    currentSong?.id ? { variables: { id: currentSong.id } } : skipToken,
+    fileId ? { variables: { id: fileId } } : skipToken,
   );
 
+  // skipToken retains the last result even when there is no current song.
+  const lyrics =
+    fileId && lyricsQuery.dataState === "complete"
+      ? lyricsQuery.data.musicFile?.lyrics
+      : undefined;
   const languages = useMemo(
-    () => lyricsQuery.data?.musicFile?.lyrics?.translationLanguages ?? [],
-    [lyricsQuery.data?.musicFile?.lyrics?.translationLanguages],
+    () => lyrics?.translationLanguages ?? [],
+    [lyrics?.translationLanguages],
   );
   const translationLanguageIdx = resolveTranslationLanguageIdx(
     languages,
@@ -396,20 +401,12 @@ export default function Index() {
   let node;
   if (lyricsQuery.loading) {
     node = <MessageBox>Loading...</MessageBox>;
+  } else if (!fileId) {
+    node = <MessageBox>No track.</MessageBox>;
   } else if (lyricsQuery.error) {
-    if (nowPlaying !== null) {
-      node = <MessageBox>{`${lyricsQuery.error}`}</MessageBox>;
-    } else {
-      node = <MessageBox>No track.</MessageBox>;
-    }
-  } else if (
-    lyricsQuery?.dataState === "complete" &&
-    lyricsQuery.data.musicFile?.lyrics
-  ) {
-    node = moduleNode(
-      lyricsQuery.data.musicFile.lyrics,
-      translationLanguageIdx,
-    );
+    node = <MessageBox>{`${lyricsQuery.error}`}</MessageBox>;
+  } else if (lyrics) {
+    node = moduleNode(lyrics, translationLanguageIdx);
   } else {
     node = <MessageBox>No lyrics.</MessageBox>;
   }

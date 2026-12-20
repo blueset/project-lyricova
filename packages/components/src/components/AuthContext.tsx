@@ -1,6 +1,6 @@
 "use client";
 import type { ReactNode } from "react";
-import { createContext, useEffect, useContext } from "react";
+import { createContext, useEffect, useContext, useRef } from "react";
 import { useQuery } from "@apollo/client/react";
 import { graphql } from "../gql";
 import type { CurrentUserQuery } from "../gql/graphql";
@@ -52,32 +52,50 @@ export function AuthContext({
     error: sessionError,
     isPending,
   } = authClient.useSession();
-  const { loading, error, data } = useQuery(CURRENT_USER_QUERY, {
+  const previousUserId = useRef(session?.user.id);
+  const { loading, error, data, observable } = useQuery(CURRENT_USER_QUERY, {
     skip: !session,
+    // CurrentUser has no variables to distinguish one session from the next.
+    fetchPolicy: "no-cache",
+    context: { queryDeduplication: false },
   });
+  const user =
+    session && !loading && data?.currentUser?.id === Number(session.user.id)
+      ? data.currentUser
+      : undefined;
 
   const router = useRouter();
   const postHog = usePostHog();
 
   useEffect(() => {
+    const previous = previousUserId.current;
+    previousUserId.current = session?.user.id;
+    if (previous && session && previous !== session.user.id) {
+      // A direct account switch never toggles skip. Unlike refetch,
+      // reobserve replaces any outstanding lookup for the previous user.
+      void observable.reobserve().catch((error: unknown) => {
+        console.error("Error refreshing current user", error);
+      });
+      return;
+    }
     if (noRedirect) return;
 
     const needAuth = !authRedirect;
     if (isPending || (session && loading)) return;
-    if (sessionError || error) {
+    if (sessionError || (session && error)) {
       console.error("Check auth error", sessionError ?? error);
       return;
     }
-    const hasSession = !!session && !!data?.currentUser;
-    if (hasSession && !needAuth) {
+    if (user && !needAuth) {
       router?.push(authRedirect);
-    } else if (!hasSession && needAuth) {
+    } else if (!user && needAuth) {
       router?.push("/login");
     }
   }, [
     loading,
     error,
-    data,
+    user,
+    observable,
     session,
     sessionError,
     isPending,
@@ -87,19 +105,19 @@ export function AuthContext({
   ]);
 
   useEffect(() => {
-    if (isTelemetryEnabled() && postHog && data?.currentUser) {
-      postHog.identify(`${data.currentUser.id}`, {
-        username: data.currentUser.username,
-        displayName: data.currentUser.displayName,
-        role: data.currentUser.role,
-        creationDate: data.currentUser.creationDate,
-        emailMD5: data.currentUser.emailMD5,
+    if (isTelemetryEnabled() && postHog && user) {
+      postHog.identify(`${user.id}`, {
+        username: user.username,
+        displayName: user.displayName,
+        role: user.role,
+        creationDate: user.creationDate,
+        emailMD5: user.emailMD5,
       });
     }
-  }, [postHog, data]);
+  }, [postHog, user]);
 
   const value = {
-    user: data?.currentUser ?? undefined,
+    user,
     session: session ?? null,
   };
 
