@@ -1,35 +1,31 @@
 import Path from "path";
 import { writeFile } from "fs/promises";
+import type * as YTDlpWrapModule from "yt-dlp-wrap-plus";
 import { ARTIST, TITLE } from "../../core/idTagKey.js";
 import { LyricsProviderSourceId } from "../lyricsProviderSourceId.js";
 import { LyricsSearchRequest } from "../lyricsSearchRequest.js";
 import type { YouTubeSearchResult } from "../types/youtube/searchResult.js";
 
-const { mockGetVideoInfo, mockExecPromise } = vi.hoisted(() => ({
-  mockGetVideoInfo: vi.fn(),
-  mockExecPromise: vi.fn(),
-}));
+const mockExecPromise = vi.hoisted(() => vi.fn());
 
-vi.mock("yt-dlp-wrap-plus", () => ({
-  __esModule: true,
-  default: vi.fn(function () {
-    return {
-      getVideoInfo: mockGetVideoInfo,
-      execPromise: mockExecPromise,
-    };
-  }),
-}));
+vi.mock("yt-dlp-wrap-plus", async (importOriginal) => {
+  const { default: YTDlpWrap } = await importOriginal<typeof YTDlpWrapModule>();
+  return {
+    default: class extends YTDlpWrap {
+      execPromise = mockExecPromise;
+    },
+  };
+});
 
 import { YouTubeProvider } from "./youtube.js";
 
 describe("YouTubeProvider yt-dlp integration", () => {
   beforeEach(() => {
-    mockGetVideoInfo.mockReset();
     mockExecPromise.mockReset();
   });
 
-  it("normalizes yt-dlp search results and prefers manual captions", async () => {
-    mockGetVideoInfo.mockResolvedValueOnce([
+  it("reads JSON lines without a trailing newline and prefers manual captions", async () => {
+    const resultsFromCli = [
       {
         id: "manual-video",
         title: "Manual Song",
@@ -46,17 +42,29 @@ describe("YouTubeProvider yt-dlp integration", () => {
           en: [{ ext: "json3" }],
         },
       },
-    ]);
+      {
+        id: "second",
+        title: "Second",
+        duration: 32,
+        subtitles: { zh: [{ ext: "json3" }] },
+      },
+    ];
+    mockExecPromise.mockResolvedValueOnce(
+      resultsFromCli.map((row) => JSON.stringify(row)).join("\r\n\r\n"),
+    );
 
     const provider = new YouTubeProvider();
     const results = await provider.searchLyrics(
       LyricsSearchRequest.fromInfo("Manual Song", "Uploader", 65),
     );
 
-    expect(mockGetVideoInfo).toHaveBeenCalledWith([
-      "ytsearch5:Manual Song Uploader",
-      "--skip-download",
-    ]);
+    expect(mockExecPromise).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        "ytsearch5:Manual Song Uploader",
+        "--skip-download",
+        "--dump-json",
+      ]),
+    );
     expect(results).toEqual([
       {
         id: "manual-video",
@@ -77,6 +85,16 @@ describe("YouTubeProvider yt-dlp integration", () => {
         language: "en",
         url: "https://www.youtube.com/watch?v=manual-video",
         isAutomatic: true,
+      },
+      {
+        id: "second",
+        title: "Second (zh)",
+        thumbnail: "",
+        uploader: "",
+        durationText: "0:32",
+        language: "zh",
+        url: "https://www.youtube.com/watch?v=second",
+        isAutomatic: false,
       },
     ]);
   });
