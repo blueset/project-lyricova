@@ -9,26 +9,17 @@ import { WebSocketServer } from "ws";
 import { useServer } from "graphql-ws/use/ws";
 import cors from "cors";
 import { json } from "express";
-import { printSchema } from "graphql";
-import { writeFileSync } from "fs";
-import { buildPothosSchema } from "./pothos/schema.js";
+import type { GraphQLSchema } from "graphql";
 import type { Context } from "./pothos/builder.js";
 import { postHog } from "../utils/posthog.js";
 import { resolveRequestAuth } from "../auth/session.js";
 import { authConfig } from "../auth/config.js";
 
-export async function applyApollo(app: Application): Promise<Server> {
-  // GraphQL schema is now built with Pothos (replacing TypeGraphQL).
-  const schema = buildPothosSchema();
+export async function applyApollo(
+  app: Application,
+  schema: GraphQLSchema,
+): Promise<{ httpServer: Server; stop: () => Promise<void> }> {
   const trustedOrigins = new Set(authConfig.trustedOrigins);
-
-  // Keep schema.graphql fresh for the frontend codegen + parity checks
-  // (replaces the TypeGraphQL `emitSchemaFile` behaviour).
-  try {
-    writeFileSync(`${import.meta.dirname}/../../schema.graphql`, printSchema(schema));
-  } catch (e) {
-    console.error("Failed to emit schema.graphql:", e);
-  }
 
   const httpServer = createServer(app);
 
@@ -61,6 +52,8 @@ export async function applyApollo(app: Application): Promise<Server> {
 
   const apolloServer = new ApolloServer<Context>({
     schema,
+    // The entrypoint also handles nodemon's SIGUSR2 and drains both transports.
+    stopOnTerminationSignals: false,
     plugins: [
       // Proper shutdown for the HTTP server.
       ApolloServerPluginDrainHttpServer({ httpServer }),
@@ -142,5 +135,5 @@ export async function applyApollo(app: Application): Promise<Server> {
     }),
   );
 
-  return httpServer;
+  return { httpServer, stop: () => apolloServer.stop() };
 }

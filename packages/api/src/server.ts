@@ -1,7 +1,11 @@
+import { writeFileSync } from "node:fs";
 import errorHandler from "errorhandler";
+import { printSchema } from "graphql";
 
 import App from "./app.js";
+import { pool } from "./drizzle/client.js";
 import { applyApollo } from "./graphql/index.js";
+import { buildPothosSchema } from "./graphql/pothos/schema.js";
 import { postHog } from "./utils/posthog.js";
 import { compat } from "./utils/expressCompat.js";
 
@@ -10,36 +14,39 @@ import { compat } from "./utils/expressCompat.js";
 
   app.enable("trust proxy");
 
-  const httpServer = await applyApollo(app);
+  const schema = buildPothosSchema();
+  try {
+    writeFileSync(
+      new URL("../schema.graphql", import.meta.url),
+      printSchema(schema),
+    );
+  } catch (error) {
+    console.error("Failed to emit schema.graphql:", error);
+  }
+  const { httpServer, stop } = await applyApollo(app, schema);
 
   app.use(compat(errorHandler()));
 
-  // Graceful shutdown handling
-  const gracefulShutdown = (signal: string) => {
+  let stopping = false;
+  const gracefulShutdown = async (signal: string) => {
+    if (stopping) return;
+    stopping = true;
     console.log(`\n${signal} received. Starting graceful shutdown...`);
 
-    postHog?.shutdown();
-
-    httpServer.close((err) => {
-      if (err) {
-        console.error("Error during server shutdown:", err);
-        process.exit(1);
-      }
-
-      console.log("HTTP server closed.");
-
-      // Close database connections if any
-      // Add any other cleanup logic here (close Redis connections, etc.)
-
-      console.log("Graceful shutdown complete.");
-      process.exit(0);
-    });
-
-    // Force shutdown after 30 seconds
     setTimeout(() => {
       console.error("Forcing shutdown after timeout");
       process.exit(1);
-    }, 30000);
+    }, 30000).unref();
+
+    try {
+      await stop();
+      await Promise.all([pool.end(), postHog?.shutdown()]);
+      console.log("Graceful shutdown complete.");
+      process.exit();
+    } catch (error) {
+      console.error("Error during server shutdown:", error);
+      process.exit(1);
+    }
   };
 
   // Handle various shutdown signals
@@ -50,11 +57,13 @@ import { compat } from "./utils/expressCompat.js";
   // Handle uncaught exceptions and unhandled rejections
   process.on("uncaughtException", (err) => {
     console.error("Uncaught Exception:", err);
+    process.exitCode = 1;
     gracefulShutdown("uncaughtException");
   });
 
   process.on("unhandledRejection", (reason, promise) => {
     console.error("Unhandled Rejection at:", promise, "reason:", reason);
+    process.exitCode = 1;
     gracefulShutdown("unhandledRejection");
   });
 

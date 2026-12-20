@@ -380,11 +380,15 @@ three** frontend packages; every operation's types land in the shared
 `!**/*.d.ts` does not exclude declarations reached through `../jukebox` or
 `../lyricova`. The loader also recognizes `#graphql`-marked template literals.
 
-Codegen 8 supports the current GraphQL 16 schema. Keep its GraphQL Tools 13
-dependencies separate from Apollo Server 5's GraphQL Tools 12. The root
-`graphql-config@6.0.0` override selects patched `minimatch` 11 for that tool
-only. Recheck it when [graphql-hive/graphql-config#1805](https://github.com/graphql-hive/graphql-config/pull/1805)
-ships.
+Codegen 8 and Apollo Server 6 share GraphQL Tools 13. Keep `graphql` aligned
+at the root, API, components and both apps: the schema builder, HTTP and
+WebSocket servers must use a single GraphQL.js instance. API tests use Node's
+export conditions so Vitest doesn't load the GraphQL 17 development build
+alongside the default build used by Pothos and Apollo.
+
+The root `graphql-config@6.0.0` override selects patched `minimatch` 11 for
+that tool only. Recheck it when
+[graphql-hive/graphql-config#1805](https://github.com/graphql-hive/graphql-config/pull/1805) ships.
 
 ### 5.3 GraphQL — **API schema** changes (resolver / type / field)
 
