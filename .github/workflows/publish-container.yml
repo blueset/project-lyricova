@@ -6,8 +6,8 @@
 # publishes it to `ghcr.io/<owner>/<repo>:nightly`.
 #
 # No database or `.env` is required: nothing in the build graph queries the DB
-# (GraphQL/OpenAPI codegen reads the committed `packages/api/schema.graphql`,
-# the API build is `tsc`/eslint only, the drizzle pool connects lazily, and
+# (GraphQL codegen reads the committed `packages/api/schema.graphql`,
+# OpenAPI is built from local annotations, the Drizzle pool connects lazily, and
 # both Next apps fetch with `cache: "no-store"`, so no route is prerendered
 # with data). PostHog upload remains optional and self-skips without its secret.
 #
@@ -30,6 +30,9 @@ on:
       - package.json
       - package-lock.json
       - "packages/*/package.json"
+      - turbo.json
+      - packages/api/scripts/emit-openapi.mjs
+      - packages/api/src/controller/DocsController.ts
       - packages/api/src/drizzle/mysqlPool.ts
       - packages/api/src/drizzle/client.ts
       - packages/api/scripts/adopt-drizzle-baseline.mjs
@@ -203,11 +206,13 @@ jobs:
           echo '--- compiled entrypoints and runtime assets ---'
           docker run --rm "$IMAGE_REF" node -e '
             const { existsSync, readdirSync } = require("node:fs");
-            for (const name of ["drizzle-kit", "esbuild", "vite", "vitest", "eslint", "sass"]) {
+            for (const name of ["drizzle-kit", "esbuild", "vite", "vitest", "eslint", "sass", "swagger-jsdoc"]) {
               if (existsSync(`node_modules/${name}`)) throw new Error(`Unexpected runtime dependency: ${name}`);
             }
             const required = [
               "/app/packages/api/dist/server.js",
+              "/app/packages/api/openapi.json",
+              "/app/packages/api/src/images/og-cover-bg.png",
               "/app/packages/lyricova/.next",
               "/app/packages/jukebox/.next",
               "/app/packages/glyph-renderer/pkg/glyph_renderer_bg.wasm",
@@ -251,7 +256,7 @@ jobs:
             node --input-type=module -e 'await import("drizzle-orm/mysql2/migrator"); await import("mysql2/promise"); console.log("OK - migration deps resolve")'
           docker run --rm -w /app/packages/api "$IMAGE_REF" node -e '
             const { existsSync, readdirSync } = require("node:fs");
-            for (const p of ["scripts/adopt-drizzle-baseline.mjs", "scripts/migrate.mjs",
+            for (const p of ["scripts/adopt-drizzle-baseline.mjs", "scripts/migrate.mjs", "src/drizzle/mysqlPool.ts",
                              "drizzle/migrations/meta/_journal.json"]) {
               if (!existsSync(p)) { console.error("Missing: " + p); process.exit(1); }
             }
@@ -344,6 +349,13 @@ jobs:
           curl -fsS --retry 15 --retry-all-errors --retry-delay 2 --max-time 10 \
             http://127.0.0.1:59742/feed -o feed.xml
           grep -q '<rss' feed.xml
+          curl -fsS --max-time 10 http://127.0.0.1:59742/api/swagger.json -o openapi.json
+          node -e '
+            const assert = require("node:assert/strict");
+            const spec = require("./openapi.json");
+            assert.equal(spec.components.securitySchemes.sessionCookie.in, "cookie");
+            assert.ok(spec.paths["/files/upload"].post);
+          '
           curl -fsS --retry 15 --retry-all-errors --retry-delay 2 --max-time 10 \
             http://127.0.0.1:58532/api/glyph-renderer/wasm -o glyph.wasm
           node -e 'if (!WebAssembly.validate(require("node:fs").readFileSync("glyph.wasm"))) process.exit(1)'

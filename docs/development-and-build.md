@@ -97,7 +97,7 @@ lyrics-kit ─┐
 
 | Package                                | `build`                                                                           | `dev`                                                                                                                             |
 | -------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `@lyricova/api`                        | `build:ts` (tsc) → `lint`                                                         | `nodemon dist/server.js` + `tsc -w` + **`pothos:emit:watch`** (re-emits `schema.graphql`)                                         |
+| `@lyricova/api`                        | `build:ts` (OpenAPI emit + tsc) → `lint`                                          | `nodemon` (OpenAPI emit + `dist/server.js`) + `tsc -w` + **`pothos:emit:watch`** (re-emits `schema.graphql`)                      |
 | `@lyricova/components`                 | **`codegen`** → `tsc` → `tsc-alias`                                               | **`codegen:watch`** (regenerates typed docs + schema types) + `tsc -w` + `tsc-alias -w`                                           |
 | `@lyricova/glyph-renderer`             | `build:wasm` (**`wasm-pack`** → `pkg/`) → `build:ts` (`tsc` → `build/`)           | _no `dev` task_ — its only consumer (`jukebox`) bootstraps it via a `predev` hook (see [§4.1](#41-glyph-renderer-wasm-artifacts)) |
 | `@lyricova/jukebox`                    | `next build` in PostHog CLI dry-run mode (`prebuild` bootstraps `glyph-renderer`) | `next dev` (PORT 8082; `predev` bootstraps `glyph-renderer`)                                                                      |
@@ -206,12 +206,25 @@ Know these so you don't hunt for "missing" files or commit generated output:
 | ------------------------------------ | ----------------------------------------- | --------------------------------- |
 | `packages/components/src/gql/**`     | `npm run codegen -w @lyricova/components` | **No** (git-ignored)              |
 | `packages/api/schema.pothos.graphql` | `npm run pothos:emit`                     | **No** (transient emit)           |
+| `packages/api/openapi.json`          | `npm run openapi:emit -w @lyricova/api`   | **No** (cached API build output)  |
+| `packages/api/src/openapi/schema.ts` | `npm run openapi -w @lyricova/api`        | **Yes** — REST types              |
 | `packages/api/dist/**`               | `tsc`                                     | **No**                            |
 | `packages/api/schema.graphql`        | _hand-updated_ from the Pothos emit       | **Yes** — codegen source of truth |
 | `packages/api/drizzle/migrations/**` | `npm run db:generate`                     | **Yes**                           |
 | `packages/glyph-renderer/pkg/**`     | `npm run build:wasm` (`wasm-pack`)        | **No** (git-ignored)              |
 | `packages/glyph-renderer/build/**`   | `npm run build:ts` (`tsc`)                | **No** (git-ignored)              |
 | `packages/glyph-renderer/target/**`  | `cargo` (Rust intermediates)              | **No** (git-ignored)              |
+
+The API build emits `openapi.json` from local `@openapi` comments without
+starting the server or fetching external references. Package it alongside
+`dist/` for `/api/swagger.json` and `/api/docs`. In development, nodemon
+refreshes it before each server start. After changing the REST contract, run
+`npm run openapi -w @lyricova/api` separately and review the generated types.
+That step resolves external VocaDB references and can require network access.
+
+`swagger-jsdoc` 6.3.0 pins an obsolete `glob` 11.1.0. Its scoped override shares
+the patched `glob` 15 used by rimraf. Recheck the override when the generator
+updates; neither package is needed by the running API.
 
 ### 4.1 `glyph-renderer` wasm artifacts
 

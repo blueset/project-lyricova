@@ -12,9 +12,9 @@
 #   host-build - SECONDARY. OS deps only, for the legacy bind-mount workflow.
 #
 # `runtime` needs no database to build: nothing in the build graph queries the
-# DB. GraphQL/OpenAPI codegen reads the committed `packages/api/schema.graphql`,
-# the API build is `tsc`/eslint only, its drizzle pool connects lazily, and both
-# Next apps fetch with `cache: "no-store"` so no route is prerendered with data.
+# DB. GraphQL codegen reads the committed `packages/api/schema.graphql` and
+# OpenAPI generation reads source annotations. The Drizzle pool connects lazily,
+# and both Next apps use `cache: "no-store"` for data-dependent routes.
 # A database is still required at *runtime* (and for `db:migrate`).
 
 
@@ -313,21 +313,21 @@ COPY --from=builder /app/packages/glyph-renderer/Cargo.lock ./packages/glyph-ren
 COPY --from=builder /app/packages/glyph-renderer/rust-toolchain.toml ./packages/glyph-renderer/
 COPY --from=builder /app/packages/glyph-renderer/tsconfig.json ./packages/glyph-renderer/
 
-# The API serves several assets straight from `src/` (fonts via
-# `resolve(import.meta.dirname, "../../src/fonts")`, the OG cover image) and
-# swagger-jsdoc globs `./src/**/*.ts` to build the OpenAPI spec, so `src/` is a
-# runtime input here, not just a build input.
+# The API serves the built OpenAPI document, not the annotated TypeScript.
+# Fonts and the OG background are still read directly from src/.
 COPY --from=builder /app/packages/api/dist ./packages/api/dist
-COPY --from=builder /app/packages/api/src ./packages/api/src
+COPY --from=builder /app/packages/api/openapi.json /app/packages/api/schema.graphql ./packages/api/
+COPY --from=builder /app/packages/api/src/fonts ./packages/api/src/fonts
+COPY --from=builder /app/packages/api/src/images ./packages/api/src/images
 COPY --from=builder /app/packages/api/drizzle ./packages/api/drizzle
-COPY --from=builder /app/packages/api/schema.graphql ./packages/api/
 
 # Everything `node --run db:migrate` needs, so migrations can be applied from the
 # published image (`docker compose --profile migrate run --rm migrate`) without
 # a source checkout, a Node install, or the dev toolchain on the deploy host.
 # The migration SQL + meta/_journal.json arrive with `drizzle/` above; this adds
-# the runtime migrator and the adopt-baseline guard.
-COPY --from=builder /app/packages/api/scripts ./packages/api/scripts
+# the two migration scripts and the source module they import directly.
+COPY --from=builder /app/packages/api/scripts/adopt-drizzle-baseline.mjs /app/packages/api/scripts/migrate.mjs ./packages/api/scripts/
+COPY --from=builder /app/packages/api/src/drizzle/mysqlPool.ts ./packages/api/src/drizzle/
 
 COPY --from=builder /app/packages/lyricova/.next ./packages/lyricova/.next
 COPY --from=builder /app/packages/lyricova/public ./packages/lyricova/public
