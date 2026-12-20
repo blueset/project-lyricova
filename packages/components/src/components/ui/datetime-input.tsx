@@ -1,6 +1,7 @@
 import * as React from "react";
 
 import { cn } from "@lyricova/components/utils";
+import { preserveRepeatedTime } from "@lyricova/components/utils/dateTime";
 import { format, parse, isValid, getYear } from "date-fns";
 import {
   useRef,
@@ -152,7 +153,7 @@ const DateTimeInput = React.forwardRef<HTMLInputElement, DateTimeInputProps>(
         setSegments(updatedSegments);
         const date = parseSegments(updatedSegments, formatStr, value, timezone);
         if (date && value?.getTime() !== date.getTime()) {
-          options.onChange?.(date);
+          options.onChange?.(new Date(date));
         }
       },
       [formatStr, value, timezone, options.onChange],
@@ -342,7 +343,13 @@ const DateTimeInput = React.forwardRef<HTMLInputElement, DateTimeInputProps>(
         )}
       >
         {!options.hideCalendarIcon && (
-          <Button variant="ghost" size="icon" onClick={options.onCalendarClick}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Choose date"
+            onClick={options.onCalendarClick}
+          >
             <CalendarIcon className="size-4 text-muted-foreground" />
           </Button>
         )}
@@ -424,14 +431,17 @@ function parseSegments(
   ) {
     return;
   }
+  const text = formatSegments(segments);
   const date = parse(
-    formatSegments(segments),
+    text,
     formatStr,
-    value || new TZDate(new Date(), timezone),
+    value ?? new TZDate(new Date(), timezone),
   );
+  // A clock change can normalize a nonexistent local hour into a valid one.
+  if (!isValid(date) || format(date, formatStr) !== text) return;
   const year = getYear(date);
-  if (isValid(date) && year > 1900 && year < 2100) {
-    return date;
+  if (year > 1900 && year < 2100) {
+    return preserveRepeatedTime(date, value);
   }
 }
 
