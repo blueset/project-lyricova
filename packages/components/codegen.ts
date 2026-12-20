@@ -15,14 +15,12 @@ import type { CodegenConfig } from "@graphql-codegen/cli";
  */
 const config: CodegenConfig = {
   schema: "../api/schema.graphql",
-  documents: [
-    "src/**/*.{ts,tsx}",
-    "../jukebox/src/**/*.{ts,tsx}",
-    "../lyricova/src/**/*.{ts,tsx}",
-    "!**/gql/**",
-    "!**/*.d.ts",
-  ],
-  ignoreNoDocuments: true,
+  // A bare ** exclusion does not cross `..` into the sibling apps.
+  documents: ["src", "../jukebox/src", "../lyricova/src"].flatMap((root) => [
+    `${root}/**/*.{ts,tsx}`,
+    `!${root}/**/gql/**`,
+    `!${root}/**/*.d.ts`,
+  ]),
   generates: {
     "src/gql/": {
       preset: "client",

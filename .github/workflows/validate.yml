@@ -92,6 +92,25 @@ jobs:
           npm run build -w @lyricova/components
           npm run build -w @lyricova/glyph-renderer
 
+      - name: Verify Turbo tracks the GraphQL schema and document sources
+        working-directory: packages/components
+        run: |
+          node --input-type=module <<'NODE'
+          import { execFileSync } from "node:child_process";
+          import { globSync } from "node:fs";
+          import { loadCodegenConfig } from "@graphql-codegen/cli";
+          const { tasks } = JSON.parse(execFileSync("../../node_modules/.bin/turbo", [
+            "run", "build", "--filter=@lyricova/components", "--dry=json",
+          ], { encoding: "utf8" }));
+          const { inputs } = tasks.find(t => t.taskId === "@lyricova/components#build");
+          const { config } = await loadCodegenConfig({ configFilePath: "codegen.ts" });
+          const include = config.documents.filter(p => !p.startsWith("!"));
+          const exclude = config.documents.filter(p => p.startsWith("!")).map(p => p.slice(1));
+          const sources = [config.schema, ...globSync(include, { exclude })];
+          const missing = sources.filter(file => !Object.hasOwn(inputs, file));
+          if (missing.length) throw new Error(`Missing Codegen cache inputs:\n${missing.join("\n")}`);
+          NODE
+
       # Both packages ship a tsc binary. Check the workspace scripts, not just
       # the installed packages, so a .bin collision can't silently swap lanes.
       - name: Verify workspace TypeScript versions

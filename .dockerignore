@@ -20,6 +20,7 @@ node_modules
 **/target
 **/tsconfig.tsbuildinfo
 packages/api/openapi.json
+packages/components/src/gql
 
 # Secrets: never bake .env into an image layer. docker-compose supplies these
 # at runtime via `env_file`.
