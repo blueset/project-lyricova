@@ -17,6 +17,13 @@
     },
     "@lyricova/components#build": {
       "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/api/schema.graphql",
+        "$TURBO_ROOT$/packages/{jukebox,lyricova}/src/**/*.{ts,tsx}",
+        "!$TURBO_ROOT$/packages/{jukebox,lyricova}/src/**/*.d.ts",
+        "!$TURBO_ROOT$/packages/{jukebox,lyricova}/src/**/gql/**"
+      ],
       "outputs": ["build/**", "src/gql/**"]
     },
     "@lyricova/blog#build": {

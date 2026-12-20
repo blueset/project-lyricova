@@ -92,6 +92,11 @@ lyrics-kit ─┐
 > guarantees codegen has run before they build. `components` codegen reads the
 > **committed** `packages/api/schema.graphql` file (not `api`'s build output),
 > which is why it can run in parallel with `api`.
+>
+> The components build also reads the two apps' TypeScript sources. Keep its
+> `inputs` in `turbo.json` aligned with `packages/components/codegen.ts` when
+> adding document locations. Otherwise a cache hit can restore a client that
+> predates an operation or schema edit.
 
 ### What each package's `build` / `dev` does
 
@@ -371,7 +376,15 @@ Anywhere in `components`, `jukebox`, or `lyricova`:
 
 The codegen `documents` globs in `packages/components/codegen.ts` span **all
 three** frontend packages; every operation's types land in the shared
-`@lyricova/components/gql`.
+`@lyricova/components/gql`. Scope exclusions to each source root: a bare
+`!**/*.d.ts` does not exclude declarations reached through `../jukebox` or
+`../lyricova`. The loader also recognizes `#graphql`-marked template literals.
+
+Codegen 8 supports the current GraphQL 16 schema. Keep its GraphQL Tools 13
+dependencies separate from Apollo Server 5's GraphQL Tools 12. The root
+`graphql-config@6.0.0` override selects patched `minimatch` 11 for that tool
+only. Recheck it when [graphql-hive/graphql-config#1805](https://github.com/graphql-hive/graphql-config/pull/1805)
+ships.
 
 ### 5.3 GraphQL — **API schema** changes (resolver / type / field)
 
