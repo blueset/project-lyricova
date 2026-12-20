@@ -18,8 +18,7 @@ import {
   XCircle,
   Calendar,
 } from "lucide-react";
-import type { DayPickerProps, PropsSingle } from "react-day-picker";
-import { DayPicker, TZDate } from "react-day-picker";
+import { DayPicker, type DayPickerProps, TZDate } from "@daypicker/react";
 
 import { cn } from "@lyricova/components/utils";
 import {
@@ -35,15 +34,13 @@ import {
 } from "@lyricova/components/components/ui/button";
 import {
   Popover,
+  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
 } from "@lyricova/components/components/ui/popover";
 import { ScrollArea } from "@lyricova/components/components/ui/scroll-area";
 
-export type CalendarProps = Omit<
-  React.ComponentProps<typeof DayPicker>,
-  "mode"
->;
+export type CalendarProps = Omit<DayPickerProps, "mode">;
 
 const AM_VALUE = 0;
 const PM_VALUE = 1;
@@ -156,6 +153,7 @@ export function DateTimePicker({
   const [monthYearPicker, setMonthYearPicker] = useState<
     "month" | "year" | false
   >(false);
+  const monthYearToggle = useRef<HTMLButtonElement>(null);
   const initial = useMemo(
     () => zonedTime(value ?? new Date(), timezone),
     [value, timezone],
@@ -210,6 +208,7 @@ export function DateTimePicker({
         setMonthYearPicker("month");
       } else {
         setMonthYearPicker(false);
+        monthYearToggle.current?.focus();
       }
     },
     [setMonth, setMonthYearPicker],
@@ -247,54 +246,55 @@ export function DateTimePicker({
 
   return (
     <Popover open={open} onOpenChange={setOpen} modal={modal}>
-      <PopoverTrigger asChild>
-        {renderTrigger ? (
-          renderTrigger({
-            value: displayValue,
-            open,
-            timezone,
-            disabled,
-            use12HourFormat,
-            setOpen,
-          })
-        ) : (
-          <div
-            className={cn(
-              "flex w-full cursor-pointer items-center h-9 ps-3 pe-1 font-normal border border-input rounded-md text-sm shadow-sm",
-              !displayValue && "text-muted-foreground",
-              (!clearable || !value) && "pe-3",
-              disabled && "opacity-50 cursor-not-allowed",
-              classNames?.trigger,
-            )}
-            tabIndex={0}
+      {renderTrigger ? (
+        <PopoverAnchor>
+          <PopoverTrigger asChild>
+            {renderTrigger({
+              value: displayValue,
+              open,
+              timezone,
+              disabled,
+              use12HourFormat,
+              setOpen,
+            })}
+          </PopoverTrigger>
+        </PopoverAnchor>
+      ) : (
+        <PopoverAnchor
+          className={cn(
+            "flex h-9 w-full items-center rounded-md border border-input text-sm font-normal shadow-sm",
+            !displayValue && "text-muted-foreground",
+            disabled && "opacity-50",
+            classNames?.trigger,
+          )}
+        >
+          <PopoverTrigger
+            disabled={disabled}
+            className="flex h-full grow cursor-pointer items-center rounded-md px-3 disabled:cursor-not-allowed"
           >
-            <div className="flex-grow flex items-center">
-              <Calendar className="mr-2 size-4" />
-              {dislayFormat}
-            </div>
-            {clearable && value && (
-              <Button
-                type="button"
-                disabled={disabled}
-                variant="ghost"
-                size="sm"
-                role="button"
-                aria-label="Clear date"
-                className="size-6 p-1 ms-1"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  onChange(undefined);
-                  setOpen(false);
-                }}
-              >
-                <XCircle className="size-4" />
-              </Button>
-            )}
-          </div>
-        )}
-      </PopoverTrigger>
-      <PopoverContent className="w-auto p-2 flex flex-col gap-2">
+            <Calendar className="mr-2 size-4" />
+            {dislayFormat}
+          </PopoverTrigger>
+          {clearable && value && (
+            <Button
+              type="button"
+              disabled={disabled}
+              variant="ghost"
+              size="sm"
+              aria-label="Clear date"
+              className="me-1 size-6 p-1"
+              onClick={() => {
+                onChange(undefined);
+                setOpen(false);
+              }}
+            >
+              <XCircle className="size-4" />
+            </Button>
+          )}
+        </PopoverAnchor>
+      )}
+      {/* Unmount on close so a quick reopen cannot focus a cancelled day. */}
+      <PopoverContent className="flex w-auto flex-col gap-2 p-2 data-[state=closed]:hidden">
         <div className="flex items-center justify-between">
           <div className="text-md font-bold ms-2 flex items-center cursor-pointer">
             <div>
@@ -319,8 +319,11 @@ export function DateTimePicker({
               </span>
             </div>
             <Button
+              ref={monthYearToggle}
               variant="ghost"
               size="icon"
+              aria-label="Choose year and month"
+              aria-expanded={!!monthYearPicker}
               onClick={() =>
                 setMonthYearPicker(monthYearPicker ? false : "year")
               }
@@ -354,9 +357,9 @@ export function DateTimePicker({
         <div className="relative overflow-hidden flex flex-col gap-2">
           <DayPicker
             timeZone={timezone}
-            mode="single"
-            selected={displayValue}
-            onSelect={(_, day) => onDayChanged(day)}
+            autoFocus
+            hideNavigation
+            showOutsideDays
             month={monthDate}
             startMonth={firstDay}
             endMonth={lastDay}
@@ -369,54 +372,45 @@ export function DateTimePicker({
                 zonedTime(d, draft.timeZoneId).toPlainDate().toPlainYearMonth(),
               )
             }
+            {...props}
+            mode="single"
+            required
+            selected={displayValue}
+            onSelect={onDayChanged}
             classNames={{
+              root: monthYearPicker ? "invisible" : "",
               dropdowns: "flex w-full gap-2",
               months: "flex w-full h-fit",
               month: "flex flex-col w-full",
-              month_caption: "hidden",
-              button_previous: "hidden",
-              button_next: "hidden",
+              month_caption: "sr-only",
               month_grid: "w-full border-collapse",
               weekdays: "flex justify-between mt-2",
               weekday:
                 "text-muted-foreground rounded-md w-9 font-normal text-[0.8rem]",
               week: "flex w-full justify-between mt-2",
-              day: "h-9 w-9 text-center text-sm p-0 relative flex items-center justify-center [&:has([aria-selected].day-range-end)]:rounded-r-md [&:has([aria-selected].day-outside)]:bg-accent/50 [&:has([aria-selected])]:bg-accent first:[&:has([aria-selected])]:rounded-l-md last:[&:has([aria-selected])]:rounded-r-md focus-within:relative focus-within:z-20 rounded-1",
+              day: "relative flex size-9 items-center justify-center p-0 text-center text-sm focus-within:z-20",
               day_button: cn(
                 buttonVariants({ variant: "ghost" }),
-                "size-9 rounded-md p-0 font-normal aria-selected:opacity-100",
+                "size-9 rounded-md p-0 font-normal",
               ),
-              range_end: "day-range-end",
               selected:
                 "bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground focus:bg-primary focus:text-primary-foreground rounded-l-md rounded-r-md",
               today: "bg-accent text-accent-foreground",
               outside:
-                "day-outside text-muted-foreground opacity-50 aria-selected:bg-accent/50 aria-selected:text-muted-foreground aria-selected:opacity-30",
+                "text-muted-foreground opacity-50 aria-selected:bg-accent/50 aria-selected:text-muted-foreground aria-selected:opacity-30",
               disabled: "text-muted-foreground opacity-50",
-              range_middle:
-                "aria-selected:bg-accent aria-selected:text-accent-foreground",
               hidden: "invisible",
             }}
-            showOutsideDays={true}
-            {...(props as Omit<DayPickerProps & PropsSingle, "mode">)}
           />
-          <div
-            className={cn(
-              "absolute top-0 left-0 bottom-0 right-0",
-              monthYearPicker ? "bg-popover" : "hidden",
-            )}
-          ></div>
-          <MonthYearPicker
-            value={month}
-            mode={monthYearPicker}
-            onChange={onMonthYearChanged}
-            minDate={minMonth}
-            maxDate={maxMonth}
-            className={cn(
-              "absolute top-0 left-0 bottom-0 right-0",
-              monthYearPicker ? "" : "hidden",
-            )}
-          />
+          {monthYearPicker && (
+            <MonthYearPicker
+              value={month}
+              mode={monthYearPicker}
+              onChange={onMonthYearChanged}
+              minDate={minMonth}
+              maxDate={maxMonth}
+            />
+          )}
         </div>
         <div className="flex flex-col gap-2">
           {!hideTime && (
@@ -465,16 +459,14 @@ function MonthYearPicker({
   value,
   minDate,
   maxDate,
-  mode = "month",
+  mode,
   onChange,
-  className,
 }: {
   value: Temporal.PlainYearMonth;
-  mode: "month" | "year" | false;
+  mode: "month" | "year";
   minDate?: Temporal.PlainYearMonth;
   maxDate?: Temporal.PlainYearMonth;
   onChange: (value: Temporal.PlainYearMonth, mode: "month" | "year") => void;
-  className?: string;
 }) {
   const yearRef = useRef<HTMLDivElement>(null);
   const years = useMemo(() => {
@@ -520,7 +512,7 @@ function MonthYearPicker({
     }
   }, [mode, value]);
   return (
-    <div className={cn(className)}>
+    <div className="absolute inset-0">
       <ScrollArea className="h-full">
         {mode === "year" && (
           <div className="grid grid-cols-4">
@@ -531,6 +523,7 @@ function MonthYearPicker({
               >
                 <Button
                   disabled={year.disabled}
+                  autoFocus={value.year === year.value}
                   variant={value.year === year.value ? "default" : "ghost"}
                   className="rounded-full"
                   onClick={() => onYearChange(year)}
@@ -550,6 +543,7 @@ function MonthYearPicker({
                 disabled={month.disabled}
                 variant={value.month === month.value ? "default" : "ghost"}
                 className="rounded-full"
+                autoFocus={value.month === month.value}
                 onClick={() =>
                   onChange(value.with({ month: month.value }), "month")
                 }
