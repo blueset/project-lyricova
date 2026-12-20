@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Controller, FormProvider, useForm } from "react-hook-form";
@@ -313,6 +319,61 @@ describe("DateTimeInput", () => {
 });
 
 describe("DateTimePicker", () => {
+  it("opens the calendar on the selected day and returns focus on Escape", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <EntryDateField
+        creationDate={new Date(2024, 0, 31, 14, 25, 36, 451)}
+        loading={false}
+        onChange={onChange}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: "Choose date" });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    expect(
+      screen.getByRole("button", { name: /January 31st, 2024/ }),
+    ).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(
+      screen.getByRole("button", { name: /February 1st, 2024/ }),
+    ).toHaveFocus();
+    await user.keyboard("{Enter}{Escape}");
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(screen.getByRole("textbox")).toHaveValue("2024-01-31 14:25:36");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("supports keyboard paging and selection on the default trigger without submitting its form", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const onSubmit = vi.fn();
+    render(
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSubmit();
+        }}
+      >
+        <DateTimePicker
+          value={new Date("2024-01-30T20:30:24.123Z")}
+          timezone="Asia/Kathmandu"
+          onChange={onChange}
+        />
+      </form>,
+    );
+    await user.tab();
+    await user.keyboard("{Enter}{PageDown}{Enter}");
+    expect(screen.getByText("Feb 29, 2024 02:15:24")).toBeVisible();
+    expect(onChange).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      new Date("2024-02-28T20:30:24.123Z"),
+    );
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it("preserves the exact instant when confirming a repeated hour", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
@@ -412,7 +473,11 @@ describe("DateTimePicker", () => {
     );
     fireEvent.click(screen.getByText("Jan 31, 2024 02:15:24"));
     fireEvent.click(screen.getByText("January"));
+    expect(screen.getByRole("button", { name: "Jan" })).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "Feb" }));
+    expect(
+      screen.getByRole("button", { name: "Choose year and month" }),
+    ).toHaveFocus();
     fireEvent.click(
       screen.getByRole("button", { name: /February 29th, 2024/ }),
     );

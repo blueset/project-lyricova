@@ -20,9 +20,12 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@lyricova/components/components/ui/tooltip";
-import { TZDate } from "react-day-picker";
+import { TZDate } from "@daypicker/react";
 
-type DateTimeInputProps = {
+type DateTimeInputProps = Pick<
+  React.ComponentProps<"button">,
+  "aria-controls" | "aria-expanded" | "aria-haspopup" | "onClick"
+> & {
   className?: string;
   value?: Date;
   /** Called for valid user edits, not when synchronizing the controlled value. */
@@ -86,7 +89,7 @@ const mergeRefs = <T,>(...refs: Array<React.MutableRefObject<T | null>>) => {
     }
   };
 };
-const DateTimeInput = React.forwardRef<HTMLInputElement, DateTimeInputProps>(
+const DateTimeInput = React.forwardRef<HTMLButtonElement, DateTimeInputProps>(
   (options: DateTimeInputProps, ref) => {
     const {
       format: formatProp,
@@ -346,7 +349,6 @@ const DateTimeInput = React.forwardRef<HTMLInputElement, DateTimeInputProps>(
     const [isFocused, setIsFocused] = useState(false);
     return (
       <div
-        ref={ref}
         className={cn(
           "flex h-10 items-center justify-start rounded-md border border-input bg-input dark:bg-input/30 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground  disabled:cursor-not-allowed disabled:opacity-50",
           isFocused ? "outline-none ring-2 ring-ring ring-offset-2" : "",
@@ -356,11 +358,15 @@ const DateTimeInput = React.forwardRef<HTMLInputElement, DateTimeInputProps>(
       >
         {!options.hideCalendarIcon && (
           <Button
+            ref={ref}
             type="button"
             variant="ghost"
             size="icon"
             aria-label="Choose date"
-            onClick={options.onCalendarClick}
+            aria-controls={options["aria-controls"]}
+            aria-expanded={options["aria-expanded"]}
+            aria-haspopup={options["aria-haspopup"]}
+            onClick={options.onCalendarClick ?? options.onClick}
           >
             <CalendarIcon className="size-4 text-muted-foreground" />
           </Button>
