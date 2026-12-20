@@ -1,6 +1,22 @@
+import {
+  filePickerAccept,
+  matchesFileFormat,
+} from "@/frontendUtils/uploadFiles";
+
 export const MAX_UPLOAD_FILE_SIZE = 500 * 1024 * 1024;
 export const MAX_UPLOAD_BATCH_FILES = 50;
-export const SUPPORTED_UPLOAD_EXTENSIONS = [".mp3", ".flac", ".aiff"] as const;
+const musicFormats = {
+  ".mp3": [
+    "audio/mpeg",
+    "audio/mp3",
+    "audio/x-mp3",
+    "audio/x-mpeg",
+    "audio/mpeg3",
+  ],
+  ".flac": ["audio/flac", "audio/x-flac", "application/x-flac"],
+  ".aiff": ["audio/aiff", "audio/x-aiff", "audio/aif", "audio/x-aif"],
+};
+export const MUSIC_FILE_ACCEPT = filePickerAccept(musicFormats);
 
 export function uploadFileKey(
   file: Pick<File, "name" | "size" | "lastModified">,
@@ -9,14 +25,9 @@ export function uploadFileKey(
 }
 
 export function validateUploadFile(
-  file: Pick<File, "name" | "size">,
+  file: Pick<File, "name" | "size"> & { type?: string },
 ): string | null {
-  const lowerName = file.name.toLowerCase();
-  if (
-    !SUPPORTED_UPLOAD_EXTENSIONS.some((extension) =>
-      lowerName.endsWith(extension),
-    )
-  ) {
+  if (!matchesFileFormat(file, musicFormats)) {
     return "Only MP3, FLAC, and AIFF files are supported.";
   }
   if (file.size === 0) {

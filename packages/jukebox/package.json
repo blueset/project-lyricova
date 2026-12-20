@@ -76,7 +76,7 @@
     "lyrics-kit": "file:../lyrics-kit",
     "next": "^16.5.3",
     "posthog-js": "^1.249.3",
-    "react-dropzone": "^14.2.3",
+    "react-dropzone": "^14.4.1",
     "react-hook-form": "^7.55.0",
     "react-redux": "^9.3.1",
     "redux-persist": "^6.0.0",

@@ -2,15 +2,32 @@ import { toast } from "sonner";
 import { useNamedState } from "../../../hooks/useNamedState";
 import type { ChangeEvent } from "react";
 import { useCallback, useEffect } from "react";
-import { useDropzone } from "react-dropzone";
+import { useFileDropzone } from "@/hooks/useFileDropzone";
+import {
+  filePickerAccept,
+  matchesFileFormat,
+} from "@/frontendUtils/uploadFiles";
 import { Music, ImageOff } from "lucide-react";
 import { Button } from "@lyricova/components/components/ui/button";
 import { Input } from "@lyricova/components/components/ui/input";
 
-interface SelectedImage {
-  url?: string;
-  blob?: Blob;
-}
+// Mirror the file extensions accepted by MusicFileController's cover upload.
+const jpegTypes = ["image/jpeg", "image/jpg", "image/pjpeg"];
+const coverFormats = {
+  ".jpg": jpegTypes,
+  ".jpeg": jpegTypes,
+  ".png": ["image/png", "image/x-png"],
+  ".gif": ["image/gif"],
+  ".webp": ["image/webp"],
+  ".bmp": ["image/bmp", "image/x-ms-bmp"],
+  ".tif": ["image/tiff", "image/tif"],
+};
+const coverAccept = filePickerAccept(coverFormats);
+
+type SelectedImage =
+  | { kind: "file"; file: File }
+  | { kind: "url"; url: string }
+  | { kind: "error"; message: string };
 
 interface Props {
   fileId: number;
@@ -38,15 +55,18 @@ export default function CoverArtPanel({
     "selectedImage",
   );
   const [urlField, setUrlField] = useNamedState<string>("", "urlField");
+  const [previewUrl, setPreviewUrl] = useNamedState<string | null>(
+    null,
+    "previewUrl",
+  );
   const [isSubmitting, toggleSubmitting] = useNamedState(false, "isSubmitting");
   const [cacheBustingToken, setCacheBustingToken] = useNamedState(
     new Date().getTime(),
     "cacheBustingToken",
   );
 
-  // Apply URL.
   const setImageUrl = useCallback(
-    (url: string) => () => setSelectedImage({ url }),
+    (url: string) => () => setSelectedImage({ kind: "url", url }),
     [setSelectedImage],
   );
   const handleUrlFieldOnChange = useCallback(
@@ -56,71 +76,50 @@ export default function CoverArtPanel({
     [setUrlField],
   );
 
-  // Apply file selection
-  const handleFileFieldOnChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      const file = event.target.files?.[0];
-      if (file) {
-        setSelectedImage({ blob: file });
-      }
-    },
+  const rejectCover = useCallback(
+    (message: string) => setSelectedImage({ kind: "error", message }),
     [setSelectedImage],
   );
-
-  // Drag and drop file
-  const onDrop = useCallback(
-    (acceptedFiles: File[]) => {
-      if (acceptedFiles.length > 0) {
-        setSelectedImage({ blob: acceptedFiles[0] });
+  const selectCover = useCallback(
+    ([file]: File[]) => {
+      if (!matchesFileFormat(file, coverFormats)) {
+        rejectCover("Choose a JPG, PNG, GIF, WebP, BMP or TIF image.");
+      } else if (file.size === 0) {
+        rejectCover("The image file is empty.");
+      } else {
+        setSelectedImage({ kind: "file", file });
       }
     },
-    [setSelectedImage],
+    [rejectCover, setSelectedImage],
   );
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({
-    noClick: true,
-    noKeyboard: true,
-    onDrop,
+  const { getRootProps, getInputProps, isDragActive, open } = useFileDropzone({
+    multiple: false,
+    onFiles: selectCover,
+    onError: rejectCover,
   });
 
-  // File from pasteboard
-  const onPaste = useCallback(
-    (e: ClipboardEvent) => {
-      if (!e.clipboardData) return;
-      const items = e.clipboardData.items;
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        if (!item.type.startsWith("image/")) continue;
-        const blob = item.getAsFile();
-        if (!blob) continue;
-        setSelectedImage({ blob });
-        break;
-      }
-    },
-    [setSelectedImage],
-  );
   useEffect(() => {
-    const thisOnPaste = onPaste;
-    window.addEventListener("paste", thisOnPaste);
-    return () => {
-      window.removeEventListener("paste", thisOnPaste);
-    };
-  }, [onPaste]);
-
-  // Submit button action
-  const applyCover = useCallback(async () => {
-    toggleSubmitting(true);
-
-    if (!selectedImage) return;
-    const data = new FormData();
-
-    if (selectedImage.url) {
-      data.append("url", selectedImage.url);
-    } else if (selectedImage.blob) {
-      data.append("cover", selectedImage.blob);
-    } else {
+    if (selectedImage?.kind !== "file") {
+      setPreviewUrl(selectedImage?.kind === "url" ? selectedImage.url : null);
       return;
     }
+    const url = URL.createObjectURL(selectedImage.file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [selectedImage, setPreviewUrl]);
 
+  const applyCover = useCallback(async () => {
+    if (!selectedImage || selectedImage.kind === "error" || isSubmitting)
+      return;
+
+    const data = new FormData();
+    if (selectedImage.kind === "url") {
+      data.append("url", selectedImage.url);
+    } else {
+      data.append("cover", selectedImage.file);
+    }
+
+    toggleSubmitting(true);
     try {
       const result = await fetch(`/api/files/${fileId}/cover`, {
         method: "PATCH",
@@ -131,20 +130,24 @@ export default function CoverArtPanel({
         toast.success("Cover image updated.");
         await refresh();
         setCacheBustingToken(new Date().getTime());
-        toggleSubmitting(false);
       } else {
-        const body = await result
+        const body: { message?: unknown } | null = await result
           .json()
-          .catch(() => ({ message: result.statusText }));
-        toast.error(body.message);
-        toggleSubmitting(false);
+          .catch(() => null);
+        toast.error(
+          typeof body?.message === "string" && body.message.trim()
+            ? body.message
+            : `Cover update failed (HTTP ${result.status}).`,
+        );
       }
     } catch (e) {
       toast.error(`Error occurred while saving cover: ${e}`);
+    } finally {
       toggleSubmitting(false);
     }
   }, [
     fileId,
+    isSubmitting,
     refresh,
     selectedImage,
     setCacheBustingToken,
@@ -157,8 +160,8 @@ export default function CoverArtPanel({
       {...getRootProps()}
     >
       {isDragActive && (
-        <div className="absolute inset-0 flex items-center justify-center bg-secondary/80 border-2 border-secondary z-10">
-          Drag here to set cover.
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-secondary/80 border-2 border-secondary z-10">
+          Drop one image here to set the cover.
         </div>
       )}
       <div>
@@ -239,27 +242,39 @@ export default function CoverArtPanel({
       <div>
         <h2 className="text-lg font-semibold mb-3">Cover to upload</h2>
         <div className="relative w-full pt-[100%] mb-2 bg-secondary rounded-lg overflow-hidden">
-          {selectedImage ? (
+          {selectedImage?.kind === "error" ? (
+            <div
+              role="alert"
+              className="absolute inset-0 flex items-center justify-center p-3 text-center text-sm text-destructive-foreground"
+            >
+              {selectedImage.message}
+            </div>
+          ) : previewUrl ? (
             <img
-              src={
-                selectedImage.url ??
-                (selectedImage.blob
-                  ? URL.createObjectURL(selectedImage.blob)
-                  : "")
-              }
+              key={previewUrl}
+              src={previewUrl}
+              onError={() => setPreviewUrl(null)}
               alt="Selected cover art"
               className="absolute inset-0 w-full h-full object-contain"
             />
           ) : (
-            <div className="absolute inset-0 flex items-center justify-center">
-              {hasAlbum ? <Music /> : <ImageOff />}
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center text-sm">
+              <ImageOff />
+              {selectedImage?.kind === "file" && (
+                <span className="max-w-full truncate">
+                  {selectedImage.file.name}
+                </span>
+              )}
             </div>
           )}
         </div>
         <Button
+          type="button"
           variant="default"
           className="w-full"
-          disabled={selectedImage === null || isSubmitting}
+          disabled={
+            !selectedImage || selectedImage.kind === "error" || isSubmitting
+          }
           onClick={applyCover}
         >
           {isSubmitting ? "Applying..." : "Apply"}
@@ -268,6 +283,7 @@ export default function CoverArtPanel({
       <div className="col-span-full">
         <div className="flex items-center gap-4">
           <Input
+            aria-label="Import from URL"
             placeholder="Import from URL"
             value={urlField}
             onChange={handleUrlFieldOnChange}
@@ -279,16 +295,14 @@ export default function CoverArtPanel({
           >
             Import
           </Button>
-          <Button variant="outline" className="relative" asChild>
-            <label>
-              Select file
-              <input
-                type="file"
-                className="hidden"
-                onChange={handleFileFieldOnChange}
-                {...(getInputProps() as object)}
-              />
-            </label>
+          <input
+            {...getInputProps({
+              accept: coverAccept,
+              "aria-label": "Cover image",
+            })}
+          />
+          <Button type="button" variant="outline" onClick={open}>
+            Select file
           </Button>
         </div>
       </div>
