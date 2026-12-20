@@ -10,6 +10,7 @@
 
 # Generated code (do not hand-format)
 packages/components/src/gql
+packages/api/openapi.json
 packages/api/src/openapi/schema.ts
 packages/api/schema.graphql
 packages/api/drizzle/migrations

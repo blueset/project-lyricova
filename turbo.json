@@ -11,6 +11,10 @@
         "pkg/**"
       ]
     },
+    "@lyricova/api#build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**", "openapi.json"]
+    },
     "@lyricova/components#build": {
       "dependsOn": ["^build"],
       "outputs": ["build/**", "src/gql/**"]

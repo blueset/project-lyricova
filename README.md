@@ -203,8 +203,8 @@ in VocaDB.net.</small>
     inside the image, then ships the compiled output on top of an
     `npm ci --omit=dev` tree. **No host build is required**, and **no database
     is needed to build the image** — nothing in the build graph queries the DB
-    (GraphQL/OpenAPI codegen reads the committed `packages/api/schema.graphql`,
-    the API build is `tsc`/eslint only, the drizzle pool connects lazily, and
+    (GraphQL codegen reads the committed `packages/api/schema.graphql`,
+    OpenAPI is built from local annotations, the Drizzle pool connects lazily, and
     both Next apps fetch with `cache: "no-store"`, so no route is prerendered
     with data). A database is still required at **runtime** and for
     `db:migrate`. It is tagged separately (`project-lyricova:local`) so it never
