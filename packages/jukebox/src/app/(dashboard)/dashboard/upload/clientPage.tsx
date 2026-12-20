@@ -136,11 +136,12 @@ export default function UploadMusicFiles() {
     [commitItems],
   );
 
-  const { getRootProps, getInputProps, isDragActive, open } = useFileDropzone({
-    multiple: true,
-    onFiles: enqueueFiles,
-    onError: toast.error,
-  });
+  const { rootProps, getInputProps, isDragActive, isProcessing, open } =
+    useFileDropzone({
+      multiple: true,
+      onFiles: enqueueFiles,
+      onError: toast.error,
+    });
 
   const updateItem = useCallback(
     (id: string, update: Partial<UploadQueueItem>) => {
@@ -274,7 +275,7 @@ export default function UploadMusicFiles() {
       />
       <div className="h-full mx-4 flex flex-col gap-4 mb-2">
         <div
-          {...getRootProps()}
+          {...rootProps}
           className={`rounded-lg border-2 border-dashed p-8 text-center transition-colors ${
             isDragActive ? "border-primary bg-primary/5" : "border-border"
           }`}
@@ -299,7 +300,7 @@ export default function UploadMusicFiles() {
             <Button
               type="button"
               onClick={uploadQueued}
-              disabled={queuedCount === 0 || uploading}
+              disabled={queuedCount === 0 || uploading || isProcessing}
             >
               <Upload />
               Upload {queuedCount > 0 ? `(${queuedCount})` : ""}

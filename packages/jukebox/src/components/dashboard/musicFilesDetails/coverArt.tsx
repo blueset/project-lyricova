@@ -65,10 +65,6 @@ export default function CoverArtPanel({
     "cacheBustingToken",
   );
 
-  const setImageUrl = useCallback(
-    (url: string) => () => setSelectedImage({ kind: "url", url }),
-    [setSelectedImage],
-  );
   const handleUrlFieldOnChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       setUrlField(event.target.value);
@@ -92,11 +88,26 @@ export default function CoverArtPanel({
     },
     [rejectCover, setSelectedImage],
   );
-  const { getRootProps, getInputProps, isDragActive, open } = useFileDropzone({
+  const {
+    rootProps,
+    getInputProps,
+    isDragActive,
+    isProcessing,
+    clearFiles,
+    open,
+  } = useFileDropzone({
     multiple: false,
     onFiles: selectCover,
     onError: rejectCover,
   });
+
+  const setImageUrl = useCallback(
+    (url: string) => () => {
+      clearFiles();
+      setSelectedImage({ kind: "url", url });
+    },
+    [clearFiles, setSelectedImage],
+  );
 
   useEffect(() => {
     if (selectedImage?.kind !== "file") {
@@ -108,9 +119,13 @@ export default function CoverArtPanel({
     return () => URL.revokeObjectURL(url);
   }, [selectedImage, setPreviewUrl]);
 
+  const canApply =
+    selectedImage !== null &&
+    selectedImage.kind !== "error" &&
+    !isSubmitting &&
+    !isProcessing;
   const applyCover = useCallback(async () => {
-    if (!selectedImage || selectedImage.kind === "error" || isSubmitting)
-      return;
+    if (!canApply) return;
 
     const data = new FormData();
     if (selectedImage.kind === "url") {
@@ -146,8 +161,8 @@ export default function CoverArtPanel({
       toggleSubmitting(false);
     }
   }, [
+    canApply,
     fileId,
-    isSubmitting,
     refresh,
     selectedImage,
     setCacheBustingToken,
@@ -157,7 +172,7 @@ export default function CoverArtPanel({
   return (
     <div
       className="relative grid grid-cols-1 @2xl/dashboard:grid-cols-2 @4xl/dashboard:grid-cols-4 gap-6"
-      {...getRootProps()}
+      {...rootProps}
     >
       {isDragActive && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-secondary/80 border-2 border-secondary z-10">
@@ -272,15 +287,19 @@ export default function CoverArtPanel({
           type="button"
           variant="default"
           className="w-full"
-          disabled={
-            !selectedImage || selectedImage.kind === "error" || isSubmitting
-          }
+          disabled={!canApply}
           onClick={applyCover}
         >
           {isSubmitting ? "Applying..." : "Apply"}
         </Button>
       </div>
       <div className="col-span-full">
+        <input
+          {...getInputProps({
+            accept: coverAccept,
+            "aria-label": "Cover image",
+          })}
+        />
         <div className="flex items-center gap-4">
           <Input
             aria-label="Import from URL"
@@ -295,12 +314,6 @@ export default function CoverArtPanel({
           >
             Import
           </Button>
-          <input
-            {...getInputProps({
-              accept: coverAccept,
-              "aria-label": "Cover image",
-            })}
-          />
           <Button type="button" variant="outline" onClick={open}>
             Select file
           </Button>
