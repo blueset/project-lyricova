@@ -1,5 +1,11 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -44,13 +50,23 @@ function renderPanel() {
   );
 }
 
-function pasteImage() {
-  const file = new File(["art"], "pasted.png", { type: "image/png" });
-  fireEvent.paste(document.body, {
-    clipboardData: {
-      files: [file],
-      items: [{ kind: "file", type: file.type, getAsFile: () => file }],
-    },
+function transfer(files: File[]) {
+  return {
+    files,
+    types: ["Files"],
+    items: files.map((file) => ({
+      kind: "file",
+      type: file.type,
+      getAsFile: () => file,
+    })),
+  };
+}
+
+function pasteImage(target = document.body) {
+  return fireEvent.paste(target, {
+    clipboardData: transfer([
+      new File(["art"], "pasted.png", { type: "image/png" }),
+    ]),
   });
 }
 
@@ -83,25 +99,81 @@ it("opens one image picker from the keyboard and only sends the selected file on
 });
 
 it.each([
-  [new File(["text"], "fake.png", { type: "text/plain" })],
-  [new File(["art"], "cover.svg", { type: "image/svg+xml" })],
-  [new File([], "empty.jpg", { type: "image/jpeg" })],
-  [new File(["art"], "one.png"), new File(["art"], "two.png")],
+  {
+    files: [new File(["text"], "fake.png", { type: "text/plain" })],
+    reason: /Choose a JPG/,
+  },
+  {
+    files: [new File(["art"], "cover.svg", { type: "image/svg+xml" })],
+    reason: /Choose a JPG/,
+  },
+  {
+    files: [new File([], "empty.jpg", { type: "image/jpeg" })],
+    reason: /empty/,
+  },
+  {
+    files: [new File(["art"], "one.png"), new File(["art"], "two.png")],
+    reason: /one file at a time/,
+  },
 ])(
-  "rejects an invalid cover drop without applying a stale selection (%#)",
-  async (...files) => {
+  "rejects an invalid cover drop without applying a stale selection ($reason)",
+  async ({ files, reason }) => {
     renderPanel();
     pasteImage();
     await screen.findByAltText("Selected cover art");
     fireEvent.drop(screen.getByText("Cover to upload"), {
-      dataTransfer: { files, types: ["Files"] },
+      dataTransfer: transfer(files),
     });
-    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(await screen.findByRole("alert")).toHaveTextContent(reason);
     expect(screen.queryByAltText("Selected cover art")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
     expect(request).not.toHaveBeenCalled();
   },
 );
+
+it("leaves pastes in the URL field to the browser", () => {
+  renderPanel();
+  const input = screen.getByRole("textbox", { name: "Import from URL" });
+  expect(pasteImage(input)).toBe(true);
+  expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+});
+
+it("does not replace an imported URL when an older file read finishes", async () => {
+  vi.stubGlobal("isSecureContext", true);
+  const pending = Promise.withResolvers<null>();
+  const user = userEvent.setup();
+  renderPanel();
+  const url = "https://example.org/new.jpg";
+  await user.type(
+    screen.getByRole("textbox", { name: "Import from URL" }),
+    url,
+  );
+  pasteImage();
+  const data = transfer([new File(["art"], "old.jpg", { type: "image/jpeg" })]);
+  const target = screen.getByText("Cover to upload");
+  fireEvent.drop(target, {
+    dataTransfer: {
+      ...data,
+      items: [
+        { ...data.items[0], getAsFileSystemHandle: () => pending.promise },
+      ],
+    },
+  });
+  const apply = screen.getByRole("button", { name: "Apply" });
+  expect(apply).toBeDisabled();
+  fireEvent.drop(target, {
+    dataTransfer: {
+      files: [],
+      types: ["text/plain"],
+      items: [{ kind: "string" }],
+    },
+  });
+  expect(apply).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Import" }));
+  await act(async () => pending.resolve(null));
+  expect(screen.getByAltText("Selected cover art")).toHaveAttribute("src", url);
+  expect(apply).toBeEnabled();
+});
 
 it("reuses the preview across renders and releases it on URL import and unmount", async () => {
   const user = userEvent.setup();
@@ -128,10 +200,7 @@ it("reuses the preview across renders and releases it on URL import and unmount"
 it("dismisses the drag prompt when the user cancels without leaving the panel", async () => {
   renderPanel();
   const target = screen.getByText("Cover to upload");
-  const dataTransfer = {
-    files: [new File(["art"], "cover.png")],
-    types: ["Files"],
-  };
+  const dataTransfer = transfer([new File(["art"], "cover.png")]);
   fireEvent.dragEnter(target, { dataTransfer });
   await screen.findByText(/Drop one image/);
   fireEvent.dragEnd(document, { dataTransfer });
