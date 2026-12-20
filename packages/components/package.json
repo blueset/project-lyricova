@@ -56,9 +56,9 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@graphql-codegen/cli": "^7.4.6",
-    "@graphql-codegen/client-preset": "^6.2.3",
-    "@graphql-codegen/typescript": "^6.0.2",
+    "@graphql-codegen/cli": "^8.0.0",
+    "@graphql-codegen/client-preset": "^7.0.1",
+    "@graphql-codegen/typescript": "^7.0.2",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
