@@ -23,11 +23,12 @@ import {
   Upload,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useDropzone } from "react-dropzone";
+import { useFileDropzone } from "@/hooks/useFileDropzone";
 import { toast } from "sonner";
 import { NavHeader } from "../NavHeader";
 import {
   MAX_UPLOAD_BATCH_FILES,
+  MUSIC_FILE_ACCEPT,
   uploadFileKey,
   validateUploadFile,
 } from "./uploadQueue";
@@ -64,14 +65,6 @@ function newQueueId(): string {
   return crypto.randomUUID();
 }
 
-function isEditablePasteTarget(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    (target instanceof HTMLElement && target.isContentEditable)
-  );
-}
-
 export default function UploadMusicFiles() {
   const [items, setItems] = useState<UploadQueueItem[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -82,10 +75,11 @@ export default function UploadMusicFiles() {
 
   useEffect(() => {
     mounted.current = true;
+    const pending = requests.current;
     return () => {
       mounted.current = false;
-      for (const request of requests.current.values()) request.abort();
-      requests.current.clear();
+      for (const request of pending.values()) request.abort();
+      pending.clear();
     };
   }, []);
 
@@ -142,24 +136,11 @@ export default function UploadMusicFiles() {
     [commitItems],
   );
 
-  const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
-    noClick: true,
-    noKeyboard: true,
+  const { getRootProps, getInputProps, isDragActive, open } = useFileDropzone({
     multiple: true,
-    onDrop: enqueueFiles,
+    onFiles: enqueueFiles,
+    onError: toast.error,
   });
-
-  useEffect(() => {
-    const onPaste = (event: ClipboardEvent) => {
-      if (isEditablePasteTarget(event.target)) return;
-      const files = Array.from(event.clipboardData?.files ?? []);
-      if (files.length === 0) return;
-      event.preventDefault();
-      enqueueFiles(files);
-    };
-    window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
-  }, [enqueueFiles]);
 
   const updateItem = useCallback(
     (id: string, update: Partial<UploadQueueItem>) => {
@@ -300,7 +281,8 @@ export default function UploadMusicFiles() {
         >
           <input
             {...getInputProps({
-              accept: ".mp3,.flac,.aiff,audio/mpeg,audio/flac,audio/aiff",
+              accept: MUSIC_FILE_ACCEPT,
+              "aria-label": "Music files",
             })}
           />
           <Upload className="mx-auto mb-3 size-10 text-muted-foreground" />
@@ -366,7 +348,10 @@ export default function UploadMusicFiles() {
                     </div>
                   )}
                   {item.error && (
-                    <AttachmentDescription className="whitespace-normal">
+                    <AttachmentDescription
+                      role="alert"
+                      className="whitespace-normal"
+                    >
                       {item.error}
                     </AttachmentDescription>
                   )}
