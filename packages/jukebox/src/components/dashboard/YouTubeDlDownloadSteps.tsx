@@ -7,7 +7,12 @@ import type {
 } from "react";
 import { useCallback } from "react";
 import { useNamedState } from "../../hooks/useNamedState";
-import { useApolloClient, useLazyQuery } from "@apollo/client/react";
+import {
+  skipToken,
+  useApolloClient,
+  useLazyQuery,
+  useSubscription,
+} from "@apollo/client/react";
 import { toast } from "sonner";
 import { filesize } from "filesize";
 import { ExternalLink } from "lucide-react";
@@ -133,12 +138,13 @@ const WRITE_TAGS_TO_MUSIC_FILE_MUTATION = graphql(`
 
 interface YouTubeDlInfo {
   fulltitle: string;
-  _filename: string;
+  _filename?: string;
+  filename?: string;
   uploader: string;
   thumbnail: string;
   duration: number;
   duration_string: string;
-  formats: {
+  formats?: {
     format: string;
     filesize: number;
     format_note: string;
@@ -170,6 +176,49 @@ export default function YouTubeDlDownloadSteps({
     "downloadProgress",
   );
   const [downloadInfo, setDownloadInfo] = useNamedState("", "downloadInfo");
+  const [progressSession, setProgressSession] = useNamedState<string | null>(
+    null,
+    "progressSession",
+  );
+
+  useSubscription(
+    YOUTUBE_DL_DOWNLOAD_PROGRESS_SUBSCRIPTION,
+    progressSession && step === 3
+      ? {
+          variables: { sessionId: progressSession },
+          fetchPolicy: "no-cache",
+          onData: ({ data }) => {
+            const progress = data.data?.youTubeDlDownloadProgress;
+            if (progress?.__typename === "YouTubeDlProgressValue") {
+              setDownloadProgress((progress.current / progress.total) * 100);
+              setDownloadInfo(
+                [
+                  `${progress.current}/${progress.total}`,
+                  progress.speed,
+                  progress.eta && `ETA: ${progress.eta}`,
+                ]
+                  .filter(Boolean)
+                  .join(", "),
+              );
+            } else if (progress?.__typename === "YouTubeDlProgressMessage") {
+              // The wrapper also emits the raw [download] line after each percentage.
+              if (!progress.message.startsWith("[download]")) {
+                setDownloadProgress(null);
+              }
+              setDownloadInfo(progress.message);
+            } else {
+              setDownloadProgress(null);
+              setDownloadInfo("");
+            }
+          },
+          onError: (error) => {
+            console.error("Download progress unavailable", error);
+            setDownloadProgress(null);
+            setDownloadInfo("Live progress unavailable. Waiting for download.");
+          },
+        }
+      : skipToken,
+  );
 
   const handleChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
@@ -192,24 +241,21 @@ export default function YouTubeDlDownloadSteps({
     [toggleOverwrite],
   );
 
-  const [fetchInfo, fetchInfoQuery] = useLazyQuery(YOUTUBE_DL_INFO_QUERY);
+  const [fetchInfo, fetchInfoQuery] = useLazyQuery(YOUTUBE_DL_INFO_QUERY, {
+    errorPolicy: "all",
+  });
   const fetchInfoQueryData = fetchInfoQuery?.data
     ?.youtubeDlGetInfo as unknown as YouTubeDlInfo | undefined;
   const handleVerify = useCallback(
     async (e: FormEvent) => {
       e.preventDefault();
       const result = await fetchInfo({ variables: { url: videoURL } });
-      setStep((v) => v + 1);
-      if (result?.data?.youtubeDlGetInfo) {
-        setFilename(
-          swapExt(
-            (result.data.youtubeDlGetInfo as unknown as YouTubeDlInfo)
-              ._filename,
-            ".mp3",
-          ),
-        );
-      }
-      return false;
+      const info = result.data?.youtubeDlGetInfo;
+      const sourceName = info?._filename ?? info?.filename;
+      setFilename(
+        typeof sourceName === "string" ? swapExt(sourceName, ".mp3") : "",
+      );
+      setStep(2);
     },
     [fetchInfo, videoURL, setStep, setFilename],
   );
@@ -221,54 +267,21 @@ export default function YouTubeDlDownloadSteps({
   );
 
   const downloadFile = useCallback(async () => {
-    setStep((v) => v + 1);
+    setStep(3);
     setDownloadState(null);
+    setDownloadProgress(null);
+    setDownloadInfo("");
 
     try {
       const sessionId = `${Math.random()}`;
-      const outcomePromise = apolloClient.mutate({
-        mutation: YOUTUBE_DL_DOWNLOAD_MUTATION,
-        variables: { url: videoURL, filename, overwrite, sessionId },
-      });
-
-      // Subscribe to download progress.
-      const subscription = apolloClient.subscribe({
-        query: YOUTUBE_DL_DOWNLOAD_PROGRESS_SUBSCRIPTION,
-        variables: { sessionId },
-      });
-      const zenSubscription = subscription.subscribe({
-        next(x) {
-          console.log("subscription event", x);
-          const progress = x.data?.youTubeDlDownloadProgress;
-          if (progress?.__typename === "YouTubeDlProgressValue") {
-            setDownloadProgress((progress.current / progress.total) * 100);
-            setDownloadInfo(
-              `${progress.current}/${progress.total}, ${progress.speed}, ETA: ${progress.eta}`,
-            );
-          } else if (progress?.__typename === "YouTubeDlProgressMessage") {
-            setDownloadProgress(null);
-            setDownloadInfo(progress.message);
-          } else {
-            setDownloadProgress(null);
-            setDownloadInfo("");
-          }
-        },
-        error(err) {
-          console.log(`Finished with error: ${err}`);
-        },
-        complete() {
-          console.log("Finished");
-        },
-      });
-
-      const outcome = await outcomePromise;
-      zenSubscription.unsubscribe();
+      setProgressSession(sessionId);
+      const outcome = await apolloClient
+        .mutate({
+          mutation: YOUTUBE_DL_DOWNLOAD_MUTATION,
+          variables: { url: videoURL, filename, overwrite, sessionId },
+        })
+        .finally(() => setProgressSession(null));
       const filePath = outcome.data?.youtubeDlDownloadAudio;
-      if (filePath === null) {
-        toast.error(`Failed to download ${videoURL} as ${filename}`);
-        setDownloadState(-1);
-        return;
-      }
       if (!filePath) {
         toast.error(`Failed to download ${videoURL} as ${filename}`);
         setDownloadState(-1);
@@ -399,8 +412,10 @@ export default function YouTubeDlDownloadSteps({
       );
     } catch (e) {
       console.error("Error occurred while downloading file", e);
-      toast.error(`Error occurred while downloading file: ${e}`);
-      setStep((v) => v - 1);
+      toast.error(
+        `Error occurred while downloading file: ${e instanceof Error ? e.message : String(e)}`,
+      );
+      setStep((current) => (current === 3 ? 2 : current));
     }
   }, [
     apolloClient,
@@ -409,12 +424,13 @@ export default function YouTubeDlDownloadSteps({
     setDownloadInfo,
     setDownloadProgress,
     setDownloadState,
+    setProgressSession,
     setStep,
     videoURL,
   ]);
 
   return (
-    <Stepper activeStep={step} orientation="vertical">
+    <Stepper activeStep={step} orientation="vertical" className="wrap-anywhere">
       {firstStep}
       <Step key="youtube-dl-1">
         <StepLabel>
@@ -448,6 +464,7 @@ export default function YouTubeDlDownloadSteps({
                 Verify
               </ProgressButton>
               <Button
+                type="button"
                 disabled={fetchInfoQuery.loading}
                 variant="outline"
                 onClick={() => setStep((v) => v - 1)}
@@ -468,7 +485,7 @@ export default function YouTubeDlDownloadSteps({
           ) : fetchInfoQuery.error ? (
             <Alert variant="destructive">
               <AlertDescription>
-                Error: {`${fetchInfoQuery.error}`}
+                Error: {fetchInfoQuery.error.message}
               </AlertDescription>
             </Alert>
           ) : fetchInfoQueryData ? (
@@ -490,19 +507,24 @@ export default function YouTubeDlDownloadSteps({
                 </div>
               </div>
               <p>
-                Filename (video): <code>{fetchInfoQueryData._filename}</code>
+                Filename (video):{" "}
+                <code>
+                  {fetchInfoQueryData._filename ?? fetchInfoQueryData.filename}
+                </code>
               </p>
               <div className="flex flex-wrap gap-2">
                 {fetchInfoQueryData.formats
-                  .filter((v) => v.abr)
+                  ?.filter((v) => v.abr)
                   .map((v) => {
                     let badgeLabel = v.format;
                     if (v.abr) {
-                      badgeLabel = `${badgeLabel}, ♪${v.abr}k@[${v.acodec || "Unknown codec"
-                        }]`;
+                      badgeLabel = `${badgeLabel}, ♪${v.abr}k@[${
+                        v.acodec || "Unknown codec"
+                      }]`;
                     }
-                    badgeLabel = `${badgeLabel}, ${v.filesize ? filesize(v.filesize) : "Unknown size"
-                      }, ${v.ext}`;
+                    badgeLabel = `${badgeLabel}, ${
+                      v.filesize ? filesize(v.filesize) : "Unknown size"
+                    }, ${v.ext}`;
                     return (
                       <Badge key={v.format_id} variant="secondary">
                         {badgeLabel}
@@ -533,7 +555,12 @@ export default function YouTubeDlDownloadSteps({
               <ProgressButton
                 variant="default"
                 onClick={downloadFile}
-                progress={!fetchInfoQuery.data}
+                progress={fetchInfoQuery.loading}
+                disabled={
+                  !fetchInfoQueryData ||
+                  !!fetchInfoQuery.error ||
+                  !!progressSession
+                }
               >
                 Download
               </ProgressButton>
@@ -556,13 +583,14 @@ export default function YouTubeDlDownloadSteps({
           {downloadState === null && (
             <div className="space-y-2">
               <Progress
-                value={downloadProgress ?? 0}
+                aria-label="Download progress"
+                value={downloadProgress}
                 className={cn(downloadProgress === null && "animate-pulse")}
               />
               <p className="text-sm text-muted-foreground">{downloadInfo}</p>
             </div>
           )}
-          <div className="flex gap-2 mt-4">
+          <div className="flex flex-wrap gap-2 mt-4">
             {downloadState !== null && downloadState >= 0 ? (
               <Button variant="default" asChild>
                 <NextComposedLink href={`/dashboard/review/${downloadState}`}>
