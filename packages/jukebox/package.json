@@ -44,7 +44,7 @@
     "@applemusic-like-lyrics/react": "^0.7.2",
     "@graphql-typed-document-node/core": "^3.2.0",
     "@hello-pangea/dnd": "^18.0.1",
-    "@hookform/resolvers": "^5.9.2",
+    "@hookform/resolvers": "^7.0.24",
     "@lyricova/components": "^0.1.0",
     "@lyricova/glyph-renderer": "^0.1.0",
     "@next/bundle-analyzer": "^16.5.3",

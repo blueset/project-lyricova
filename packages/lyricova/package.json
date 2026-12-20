@@ -25,7 +25,7 @@
   "homepage": "https://github.com/blueset/project-lyricova#readme",
   "dependencies": {
     "@apollo/client": "^4.3.11",
-    "@hookform/resolvers": "^5.9.2",
+    "@hookform/resolvers": "^7.0.24",
     "@lyricova/components": "^0.1.0",
     "@next/bundle-analyzer": "^16.5.3",
     "@posthog/nextjs-config": "^1.9.68",
