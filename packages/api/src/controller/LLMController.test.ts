@@ -12,7 +12,6 @@ import {
   it,
   vi,
 } from "vitest";
-import { compat } from "../utils/expressCompat.js";
 import { LLMController } from "./LLMController.js";
 
 vi.mock("../utils/secret.js", () => ({ OPENAI_MODEL: "gpt-4o" }));
@@ -28,7 +27,7 @@ let baseUrl: string;
 
 beforeAll(async () => {
   const app = express();
-  app.use(compat(compression()));
+  app.use(compression());
   app.use(express.json());
   app.use("/api/llm", new LLMController().router);
   server = app.listen(0, "127.0.0.1");

@@ -236,6 +236,13 @@ refreshes it before each server start. After changing the REST contract, run
 `npm run openapi -w @lyricova/api` separately and review the generated types.
 That step resolves external VocaDB references and can require network access.
 
+The API's nodemon commands set `NODE_ENV=development` explicitly. Only that
+mode loads `errorhandler` and returns detailed diagnostics. Other modes,
+including an unset `NODE_ENV`, return the HTTP status message for unhandled
+Express errors. Server logs retain 5xx diagnostics but omit 4xx parser details
+that can contain submitted text. Explicit controller and GraphQL responses
+are unchanged. Production installs omit the development handler.
+
 `/api/docs` serves Scalar's standalone script from the API, not a floating CDN
 URL. The API build and dev server run `scalar:prepare` to fetch the exact npm
 archive with scripts disabled, verify its integrity, and extract only the

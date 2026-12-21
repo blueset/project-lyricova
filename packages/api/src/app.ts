@@ -6,7 +6,6 @@ import { toNodeHandler } from "better-auth/node";
 import registerRoutes from "./routes.js";
 import { postHog } from "./utils/posthog.js";
 import { setupExpressErrorHandler } from "posthog-node";
-import { compat } from "./utils/expressCompat.js";
 import { auth } from "./auth/auth.js";
 import { attachRequestAuth } from "./auth/session.js";
 import { requireTrustedSessionOrigin } from "./auth/trustedOrigin.js";
@@ -16,7 +15,7 @@ export default () => {
   const app = express();
 
   app.set("port", process.env.API_PORT || 8083);
-  app.use(compat(compression()));
+  app.use(compression());
   app.use(
     [
       "/api/auth/passkey/generate-register-options",

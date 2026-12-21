@@ -6,7 +6,6 @@ import { fullPathOf } from "../utils/musicFileScan.js";
 type MusicFile = typeof MusicFiles.$inferSelect;
 import type { Request, RequestHandler, Response } from "express";
 import { requireNumericParams } from "../utils/numericParam.js";
-import { compat } from "../utils/expressCompat.js";
 import { Router } from "express";
 import { MUSIC_FILES_PATH } from "../utils/secret.js";
 import ffprobe from "ffprobe-client";
@@ -124,7 +123,7 @@ export class MusicFileController {
     this.router.patch(
       "/:id/cover",
       adminOnlyMiddleware,
-      compat(coverUpload.single("cover")),
+      coverUpload.single("cover"),
       this.uploadCoverArt,
     );
     this.router.get("/:id", this.getSong);
@@ -132,7 +131,7 @@ export class MusicFileController {
   }
 
   private parseMusicUpload: RequestHandler = (req, res, next) => {
-    const upload = compat(this.musicUpload.single("file"));
+    const upload = this.musicUpload.single("file");
     upload(req, res, (error?: unknown) => {
       if (!error) {
         next();

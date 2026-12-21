@@ -1,5 +1,4 @@
 import { writeFileSync } from "node:fs";
-import errorHandler from "errorhandler";
 import { printSchema } from "graphql";
 
 import App from "./app.js";
@@ -8,7 +7,7 @@ import { applyApollo } from "./graphql/index.js";
 import { buildPothosSchema } from "./graphql/pothos/schema.js";
 import { closeLogger } from "./utils/logger.js";
 import { postHog } from "./utils/posthog.js";
-import { compat } from "./utils/expressCompat.js";
+import { createRequestErrorHandler } from "./utils/requestErrorHandler.js";
 
 (async () => {
   const app = await App();
@@ -26,7 +25,7 @@ import { compat } from "./utils/expressCompat.js";
   }
   const { httpServer, stop } = await applyApollo(app, schema);
 
-  app.use(compat(errorHandler()));
+  app.use(await createRequestErrorHandler());
 
   let stopping = false;
   const gracefulShutdown = async (signal: string) => {
