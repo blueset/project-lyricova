@@ -92,8 +92,11 @@ it("uses the real C outline and stops the verse timer, drawing and physics on ex
   const stop = vi.spyOn(Matter.Runner, "stop");
   const { onNewVerse, runner, unmount, load, frame } = mountVerse("C", "en");
   await load();
-  // Glyph 10 is C, not a newline. At 64px it is shorter than Ç.
-  expect(rectangles.mock.calls.at(-1)?.[3]).toBeCloseTo(47.808, 3);
+  // The active C can be reused from the background rather than created last.
+  const active = rectangles.mock.results.findIndex(
+    (result) => result.type === "return" && result.value.isStatic,
+  );
+  expect(rectangles.mock.calls[active]?.[3]).toBeCloseTo(47.808, 3);
   expect(onNewVerse).toHaveBeenCalledOnce();
   expect(frame).toHaveBeenCalledOnce();
 
