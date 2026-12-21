@@ -58,7 +58,7 @@ export default function LyricsPanel({
         mutation: REMOVE_LYRICS_MUTATION,
         variables: { fileId },
       });
-      if (result) {
+      if (result.data?.removeLyrics === true) {
         toast.success(`Lyrics removed for ${title}.`);
         await refresh();
       } else {
@@ -168,7 +168,11 @@ export default function LyricsPanel({
                 <Button variant="outline" onClick={() => setWarnRemove(false)}>
                   Cancel
                 </Button>
-                <Button variant="destructive" onClick={handleRemoveLyrics}>
+                <Button
+                  variant="destructive"
+                  aria-label="Confirm removal"
+                  onClick={handleRemoveLyrics}
+                >
                   <Trash2 />
                 </Button>
               </>

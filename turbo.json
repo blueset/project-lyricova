@@ -55,6 +55,7 @@
       "outputs": []
     },
     "dev": {
+      "passThroughEnv": ["MUTAGEN_PYTHON"],
       "persistent": true,
       "cache": false
     }

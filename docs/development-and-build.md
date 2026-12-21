@@ -47,6 +47,13 @@ git-ignored), so some changes require a regeneration step before types line up.
 - `lyrics-kit` supports Node.js 22 or newer when consumed as a standalone
   package.
 - System `tar` for the API documentation viewer and the glyph build.
+- Embedded lyric edits use Mutagen from the same Python environment as
+  yt-dlp in Docker and the devcontainer. For a standalone API, install
+  `mutagen==1.48.1` in a Python 3 virtual environment and set `MUTAGEN_PYTHON`
+  to its Python executable. The fallback is `python3` on `PATH`, run in
+  isolated mode (not the user site). Use a writable music directory with
+  space for one temporary copy of the track. Edits reject symlinks and
+  refuse to replace multiply linked files.
 - [`rustup`](https://rustup.rs/), only for building `@lyricova/glyph-renderer`
   (consumed by `jukebox`'s "Glyph Canvas (PoC)" lyrics renderer) — see
   [§ 4.1](#41-glyph-renderer-wasm-artifacts) for exact requirements and

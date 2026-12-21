@@ -127,12 +127,15 @@ in VocaDB.net.</small>
     `NEXT_PUBLIC_CLARITY_PROJECT_ID` and `NEXT_PUBLIC_TELEMETRY_ENABLED` from
     your shell or `.env` into the build.
   - The image already fixes the values that are properties of the image rather
-    than of a deployment: `YTDLP_PATH`, `MUSIC_FILES_PATH`, `NODE_ENV`,
+    than of a deployment: `YTDLP_PATH`, `MUTAGEN_PYTHON`, `MUSIC_FILES_PATH`, `NODE_ENV`,
     `API_PORT`/`LYRICOVA_PORT`/`JUKEBOX_PORT` and `API_INTERNAL_URL` (all three
     processes share one network namespace). `FFMPEG_PATH` is left unset on
     purpose — the code falls back to `ffmpeg` on `PATH`, which the image
     provides. Both containers use `/usr/local/bin/yt-dlp`; remove any old
     `/usr/local/py-utils/bin/yt-dlp` override when rebuilding the devcontainer.
+  - Outside Docker, embedded lyric writes and removal require Python 3 with
+    Mutagen. Set `MUTAGEN_PYTHON` to the virtual environment's Python executable
+    if it isn't `python3` on `PATH`. See the [development prerequisites](docs/development-and-build.md#prerequisites).
   - For the production sibling domains, set `AUTH_ALLOWED_HOSTS` to both hosts
     and the internal API host (`localhost:8083` by default),
     `AUTH_TRUSTED_ORIGINS` and `WEBAUTHN_ORIGINS` to their exact HTTPS origins,

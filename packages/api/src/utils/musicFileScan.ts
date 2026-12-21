@@ -4,18 +4,18 @@ import { hashFile } from "hasha";
 import { eq } from "drizzle-orm";
 import { db } from "../drizzle/client.js";
 import { MusicFiles, FileInPlaylists } from "../drizzle/schema.js";
+import { ID3_LYRICS_LANGUAGE } from "../models/MusicFile.js";
 import { MUSIC_FILES_PATH } from "./secret.js";
 import { writeAsync as ffMetadataWrite } from "./ffmetadata.js";
 import { probeMediaFile } from "./mp3Normalization.js";
 
 /**
  * Drizzle port of the filesystem/audio-coupled `MusicFile` model methods
- * (getSongMetadata / buildSongEntry / updateSongEntry / writeToFile / updateMD5).
+ * (getSongMetadata / buildSongEntry / updateSongEntry / writeToFile).
  * Audio parsing (ffprobe), hashing (hasha) and ID3 writing (ffMetadataWrite) are
  * unchanged; all persistence goes through the Drizzle client.
  */
 
-export const ID3_LYRICS_LANGUAGE = "eng";
 const SONG_ID_TAG = "LyricovaSongID";
 const ALBUM_ID_TAG = "LyricovaAlbumID";
 const PLAYLIST_IDS_TAG = "LyricovaPlaylistIDs";
@@ -224,16 +224,4 @@ export async function writeMetadataToFile(
     },
     { preserveStreams: true, forceId3v2 },
   );
-}
-
-/** Recompute + persist the file's MD5 hash. */
-export async function updateMD5(
-  fileId: number,
-  relPath: string,
-): Promise<void> {
-  const md5 = await hashFile(fullPathOf(relPath), { algorithm: "md5" });
-  await db
-    .update(MusicFiles)
-    .set({ hash: md5, updatedOn: new Date() })
-    .where(eq(MusicFiles.id, fileId));
 }
