@@ -213,7 +213,7 @@ jobs:
           docker run --rm --network none -w /app/packages/api "$IMAGE_REF" node --check dist/admin/index.js
           docker run --rm "$IMAGE_REF" node -e '
             const { existsSync, globSync, readdirSync } = require("node:fs");
-            for (const name of ["drizzle-kit", "esbuild", "vite", "vitest", "eslint", "sass", "swagger-jsdoc", "hog", "@posthog/cli"]) {
+            for (const name of ["drizzle-kit", "esbuild", "vite", "vitest", "jsdom", "eslint", "sass", "swagger-jsdoc", "hog", "@posthog/cli"]) {
               if (existsSync(`node_modules/${name}`)) throw new Error(`Unexpected runtime dependency: ${name}`);
             }
             const maps = globSync("packages/*/.next/static/**/*.map");

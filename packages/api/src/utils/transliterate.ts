@@ -6,8 +6,7 @@ import { kanaToHira } from "./kanaUtils.js";
 import { and, eq } from "drizzle-orm";
 import { db } from "../drizzle/client.js";
 import { FuriganaMappings } from "../drizzle/schema.js";
-import { loadDefaultJapaneseParser, type HTMLProcessingParser } from "budoux";
-import { JSDOM } from "jsdom";
+import { loadDefaultJapaneseParser } from "budoux";
 
 interface FuriganaLabel {
   content: string;
@@ -47,57 +46,51 @@ mecab.parser = function (data): MecabParsedResult {
 const segment = new Segment();
 segment.useDefault();
 
-const dom = new JSDOM();
 const budouxJa = loadDefaultJapaneseParser();
+const graphemeSegmenter = new Intl.Segmenter("ja", { granularity: "grapheme" });
 
-function budouSegmenterWithRuby(
-  input: [string, string][],
-  budoux: HTMLProcessingParser,
-): [string, string][] {
-  // convert input into HTML via JSDOM
-  let container = dom.window.document.createElement("span");
-  input.forEach(([text, ruby]) => {
-    if (text.trim() === ruby.trim()) {
-      container.appendChild(dom.window.document.createTextNode(text));
-    } else {
-      const wrapper = dom.window.document.createElement("span");
-      wrapper.textContent = text;
-      wrapper.dataset.ruby = ruby;
-      container.appendChild(wrapper);
-    }
-  });
-  const segmentedHTML = budoux.translateHTMLString(container.innerHTML);
-  container.innerHTML = segmentedHTML;
-  container = container.firstElementChild as HTMLElement;
-  // convert back to text
+function groupTypingPhrases(words: [string, string][]): [string, string][] {
+  const line = words.map(([text]) => text).join("");
+  const graphemes = graphemeSegmenter.segment(line);
+  // Keep the HTML processor's whitespace rule. BudouX offsets are UTF-16
+  // indices, so also discard breaks inside a grapheme.
+  const breaks = new Set(
+    budouxJa
+      .parseBoundaries(line)
+      .filter(
+        (i) =>
+          !/\s/u.test(line.slice(i - 1, i + 1)) &&
+          graphemes.containing(i)?.index === i,
+      ),
+  );
+
   const result: [string, string][] = [];
-  for (const node of container.childNodes) {
-    if (node instanceof dom.window.Text) {
-      node.textContent?.split("\u200B").forEach((v, idx) => {
-        if (!v) return;
-        if (idx === 0 && result.length > 0) {
-          result[result.length - 1][0] += v;
-          result[result.length - 1][1] += v;
-        } else {
-          result.push([v, v]);
-        }
-      });
-    } else if (node instanceof dom.window.HTMLElement) {
-      if (!node.textContent?.startsWith("\u200B")) {
-        if (result.length === 0) {
-          result.push([
-            (node.textContent ?? "").replaceAll("\u200B", ""),
-            node.dataset.ruby ?? "",
-          ]);
-        } else {
-          result[result.length - 1][0] += node.textContent;
-          result[result.length - 1][1] += node.dataset.ruby ?? "";
-        }
+  let offset = 0;
+  function append(text: string, reading: string) {
+    const last = result.at(-1);
+    if (!last || breaks.has(offset)) {
+      result.push([text, reading]);
+    } else {
+      last[0] += text;
+      last[1] += reading;
+    }
+    offset += text.length;
+  }
+
+  for (const [text, reading] of words) {
+    // A reading belongs to its entire word, even if the model suggests
+    // a break inside it. Only plain text can be split further.
+    if (text.trim() !== reading.trim()) {
+      append(text, reading);
+      continue;
+    }
+    for (const char of text) {
+      if (char === "\u200B") {
+        // An authored zero-width space is a separator, not a keystroke.
+        offset++;
+        breaks.add(offset);
       } else {
-        result.push([
-          (node.textContent ?? "").replaceAll("\u200B", ""),
-          node.dataset.ruby ?? "",
-        ]);
+        append(char, char);
       }
     }
   }
@@ -616,7 +609,7 @@ export async function segmentedTransliteration(
             if (pending[0] !== "" || pending[1] !== "") {
               result.push(pending);
             }
-            return budouSegmenterWithRuby(result, budouxJa);
+            return groupTypingPhrases(result);
           case "karaoke":
             return (
               await Promise.all(
