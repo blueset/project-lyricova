@@ -6,6 +6,7 @@ import App from "./app.js";
 import { pool } from "./drizzle/client.js";
 import { applyApollo } from "./graphql/index.js";
 import { buildPothosSchema } from "./graphql/pothos/schema.js";
+import { closeLogger } from "./utils/logger.js";
 import { postHog } from "./utils/posthog.js";
 import { compat } from "./utils/expressCompat.js";
 
@@ -41,6 +42,7 @@ import { compat } from "./utils/expressCompat.js";
     try {
       await stop();
       await Promise.all([pool.end(), postHog?.shutdown()]);
+      await closeLogger(signal);
       console.log("Graceful shutdown complete.");
       process.exit();
     } catch (error) {
