@@ -3,7 +3,13 @@ import type {
   LyricsKitLyricsLine,
 } from "@lyricova/components/gql/schema";
 import { useAppContext } from "../AppContext";
-import { motion, useReducedMotion, type Transition } from "framer-motion";
+import {
+  domLayout,
+  LazyMotion,
+  useReducedMotion,
+  type Transition,
+} from "framer-motion";
+import * as m from "framer-motion/m";
 import { useActiveLyrcsRanges } from "../../../hooks/useActiveLyricsRanges";
 import { forwardRef, useCallback, useEffect, useMemo, useRef } from "react";
 import type { LyricsAnimationRef } from "./components/AnimationRef.type";
@@ -100,7 +106,7 @@ const PlainLineElement = forwardRef<LyricsAnimationRef, LyricsLineElementProps>(
     );
 
     return (
-      <motion.div
+      <m.div
         lang="ja"
         layout={animate}
         className={cn(
@@ -140,7 +146,7 @@ const PlainLineElement = forwardRef<LyricsAnimationRef, LyricsLineElementProps>(
             {translation}
           </div>
         )}
-      </motion.div>
+      </m.div>
     );
   },
 );
@@ -194,7 +200,7 @@ const GlowLineElementGenerator = (full: boolean) =>
         <>
           {/* Inject keyframes - consider moving to global CSS */}
           <style>{glowKeyframes}</style>
-          <motion.div
+          <m.div
             lang="ja"
             className={cn(
               "font-thin leading-tight text-white m-4 text-balance data-[role='1']:text-end data-[role='2']:text-center",
@@ -235,7 +241,7 @@ const GlowLineElementGenerator = (full: boolean) =>
               {content}
             </div>
             <div className="text relative">{content}</div>
-          </motion.div>
+          </m.div>
         </>
       );
     },
@@ -307,35 +313,37 @@ export function FocusedLyrics({
   );
 
   return (
-    <motion.div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "center",
-        position: "absolute",
-        inset: "20px",
-        gap: "20px",
-        containerType: "size",
-      }}
-      layout={!reducedMotion}
-    >
-      {currentFrame?.data?.activeSegments.map((segment) => {
-        const line = lines[segment];
-        const lyricsSegment = segmentsByLine.get(segment);
-        if (!line || !lyricsSegment) return null;
-        return (
-          <LineElement
-            line={line}
-            start={lyricsSegment.start}
-            end={lyricsSegment.end}
-            transLang={lang}
-            idx={segment}
-            key={segment}
-            animate={!reducedMotion}
-            ref={setRef(segment)}
-          />
-        );
-      })}
-    </motion.div>
+    <LazyMotion features={domLayout} strict>
+      <m.div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          position: "absolute",
+          inset: "20px",
+          gap: "20px",
+          containerType: "size",
+        }}
+        layout={!reducedMotion}
+      >
+        {currentFrame?.data?.activeSegments.map((segment) => {
+          const line = lines[segment];
+          const lyricsSegment = segmentsByLine.get(segment);
+          if (!line || !lyricsSegment) return null;
+          return (
+            <LineElement
+              line={line}
+              start={lyricsSegment.start}
+              end={lyricsSegment.end}
+              transLang={lang}
+              idx={segment}
+              key={segment}
+              animate={!reducedMotion}
+              ref={setRef(segment)}
+            />
+          );
+        })}
+      </m.div>
+    </LazyMotion>
   );
 }
