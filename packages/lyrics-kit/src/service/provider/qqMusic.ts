@@ -21,7 +21,7 @@ import {
   WordTimeTagLabel,
 } from "../../core/lyricsLineAttachment.js";
 import { URLSearchParams } from "url";
-import { load } from "cheerio";
+import { DomUtils, parseDocument } from "htmlparser2";
 import { decodeQrc } from "./helpers/qqMusic/decoder.js";
 import { LyricsLine } from "../../core/index.js";
 
@@ -182,6 +182,12 @@ function decodeLyrics(base64: string): string {
   return _.unescape(Buffer.from(base64, "base64").toString());
 }
 
+function qrcContent(xml: string) {
+  const document = parseDocument(xml, { xmlMode: true });
+  return DomUtils.findOne((node) => node.name === "Lyric_1", document)?.attribs
+    .LyricContent;
+}
+
 export class QQMusicProvider extends LyricsProvider<QQSongItem> {
   // static source = LyricsProviderSource.qq;
 
@@ -282,8 +288,7 @@ export class QQMusicProvider extends LyricsProvider<QQSongItem> {
   }
 
   private parseQqLyrics(content: string): Lyrics {
-    const $ = load(content, { xml: true });
-    const lyricContent = $("Lyric_1").attr("LyricContent") || content;
+    const lyricContent = qrcContent(content) || content;
     if (lyricContent.split("\n").some((line) => line.match(timeTagPattern))) {
       return new QQMusicQLyrics(lyricContent);
     }
@@ -521,36 +526,34 @@ export class QQMusicProvider extends LyricsProvider<QQSongItem> {
         .replace(/<miniversion.*\/>/, "")
         .trim();
 
-      const $ = load(xml, { xml: true });
-      const lyrics = $("lyric");
-      for (const lyricEntry of lyrics) {
-        // let content = getChildElementCDATA(lyricEntry, 'content');
-        const contentHex = $(lyricEntry).find("content")?.text();
-        const contentHexTs = $(lyricEntry).find("contentts")?.text();
+      const document = parseDocument(xml, { xmlMode: true });
+      const entry = DomUtils.findOne((node) => node.name === "lyric", document);
+      if (!entry) return undefined;
+      const readField = (name: string) =>
+        DomUtils.textContent(
+          DomUtils.findAll((node) => node.name === name, entry),
+        );
+      const content = qrcContent(decodeQrc(readField("content")));
+      const lrc = new QQMusicQLyrics(content ?? "");
+      this.applyTokenMetadata(lrc, token);
 
-        const $content = load(decodeQrc(contentHex), { xml: true });
-        const content = $content("Lyric_1").attr("LyricContent");
-        const lrc = new QQMusicQLyrics(content ?? "");
-        this.applyTokenMetadata(lrc, token);
-
-        if (contentHexTs) {
-          const transLrcContent = decodeQrc(contentHexTs);
-          const transLrc = new Lyrics(transLrcContent);
-          transLrc.lines.forEach((line) => {
-            if (line.content.trim() === "//") {
-              line.content = "";
-            }
-          });
-          lrc.mergeByProximity(transLrc, "zh");
-
-          if (transLrc.idTags.kana) {
-            this.applyFurigana(lrc, transLrc.idTags.kana);
+      const contentHexTs = readField("contentts");
+      if (contentHexTs) {
+        const transLrcContent = decodeQrc(contentHexTs);
+        const transLrc = new Lyrics(transLrcContent);
+        transLrc.lines.forEach((line) => {
+          if (line.content.trim() === "//") {
+            line.content = "";
           }
-        }
+        });
+        lrc.mergeByProximity(transLrc, "zh");
 
-        return lrc;
+        if (transLrc.idTags.kana) {
+          this.applyFurigana(lrc, transLrc.idTags.kana);
+        }
       }
-      return undefined;
+
+      return lrc;
     } catch (e) {
       console.error(e);
       return undefined;

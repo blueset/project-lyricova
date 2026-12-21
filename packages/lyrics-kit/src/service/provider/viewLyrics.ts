@@ -2,7 +2,6 @@ import { LyricsProvider } from "./index.js";
 import type { LyricsSearchRequest } from "../lyricsSearchRequest.js";
 import { Lyrics } from "../../core/lyrics.js";
 import axios from "axios";
-import { load } from "cheerio";
 
 import { LyricsProviderSourceId } from "../lyricsProviderSourceId.js";
 import stringMD5 from "../../utils/stringMD5.js";
@@ -58,10 +57,8 @@ export class ViewLyricsProvider extends LyricsProvider<ViewLyricsResponseSearchR
         console.error(response.data);
         return [];
       }
-      const data = response.data;
-
-      const $ = load(data);
-      const results = $("fileinfo").get();
+      const { parseHtml, findAll } = await import("./helpers/html.mjs");
+      const results = findAll("fileinfo", parseHtml(response.data));
       const lyrics: ViewLyricsResponseSearchResult[] = [];
 
       for (const elm of results) {

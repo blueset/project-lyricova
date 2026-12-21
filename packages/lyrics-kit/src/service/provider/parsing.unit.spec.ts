@@ -50,6 +50,45 @@ describe("provider document parsing", () => {
     ]);
   });
 
+  it("keeps concurrent Songle fallbacks tied to their own HTML format", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    get
+      .mockResolvedValueOnce({
+        data: { url: "https://atwiki.test/1", data: [] },
+      })
+      .mockResolvedValueOnce({
+        data: { url: "https://piapro.jp/t/2", data: [] },
+      })
+      .mockResolvedValueOnce({ data: { error: "No inline text" } })
+      .mockResolvedValueOnce({ data: { error: "No inline text" } })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: '<div id="wikibody"><h3>歌詞</h3><div>One &amp; two</div></div>',
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: '<div class="contents_text_txt"><p>First<br/><br />Second<br>!</p><p>Other</p></div>',
+      });
+
+    const provider = new SongleProvider();
+    const [atwiki, piapro] = await Promise.all(
+      [1, 2].map((id) =>
+        provider.fetchLyrics({
+          name: "Test",
+          artist: "Artist",
+          code: "test",
+          id,
+          durationSeconds: 2,
+        }),
+      ),
+    );
+    expect(atwiki?.lines.map((line) => line.content)).toEqual(["One & two"]);
+    expect(piapro?.lines.map((line) => line.content)).toEqual([
+      "First",
+      "Second!",
+    ]);
+  });
+
   it("decodes Syair search links and preserves line boundaries in the entry", async () => {
     get
       .mockResolvedValueOnce({

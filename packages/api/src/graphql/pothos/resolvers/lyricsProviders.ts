@@ -1,5 +1,5 @@
 import { getJson, getText, HttpError } from "../../../utils/httpFetch.js";
-import { load } from "cheerio";
+import { parseHmikuPage, parseHmikuSearch } from "../../../utils/hmiku.js";
 import { eq } from "drizzle-orm";
 import { db } from "../../../drizzle/client.js";
 import { Songs } from "../../../drizzle/schema.js";
@@ -201,31 +201,7 @@ builder.queryField("hmikuLyricsSearch", (t) =>
       if (response.status !== 200) {
         throw new GraphQLError(`${response.status}: ${response.data}`);
       }
-      const urlRegex = /(?<=pageid=)\d+/;
-      const $ = load(response.data);
-      const nodes = $("#wikibody ul li");
-      const data = nodes
-        .filter((_idx, elm) => {
-          const href = $("a", elm).attr("href");
-          return Boolean(href && href.match(urlRegex));
-        })
-        .map((_idx, elm) => {
-          const a = $("a", elm);
-          const text = $(elm)
-            .text()
-            .split("\n")
-            .map((x) => x.trim())
-            .filter((x) => !!x);
-          const desc = text[1],
-            name = a.text(),
-            href = a.attr("href"),
-            id = href?.match(urlRegex)?.[0];
-          if (!id) return null;
-          return { id, name, desc };
-        })
-        .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
-        .get();
-      return data;
+      return parseHmikuSearch(response.data);
     },
   }),
 );
@@ -245,37 +221,12 @@ builder.queryField("hmikuLyrics", (t) =>
       if (response.status !== 200) {
         throw new GraphQLError(`${response.status}: ${response.data}`);
       }
-      const $ = load(response.data);
-      const titleNode = $("h2");
-      if (!titleNode) {
-        return null;
-      }
-      const title = titleNode.text();
-      const furiganaMatch =
-        /(?:【検索用:)?([^:【\n]+?)[\u00a0\s]*【?登録タグ/g.exec(
-          $("#wikibody").text(),
-        );
-      console.log("wikibody", JSON.stringify($("#wikibody").text()));
-      console.log("wikibody match", furiganaMatch);
-      const furigana = furiganaMatch ? furiganaMatch[1] : title;
-      console.log("wikibody furigana", furigana);
-      const lyricsTitleNode = $("#wikibody h3:contains(歌詞)");
-      let lyrics = null;
-      if (lyricsTitleNode) {
-        const lyricsNodes = lyricsTitleNode.nextUntil("h3");
-        if (lyricsNodes) {
-          lyrics = lyricsNodes
-            .text()
-            .replace(/\n{3,}/g, "\n␊\n")
-            .replace(/\n\n/g, "\n")
-            .replace(/␊/g, "");
-        } else {
-          console.log("lyricsNodes not found");
-        }
-      } else {
-        console.log("lyricsTitleNode not found");
-      }
-      return { id, name: title, furigana, lyrics: lyrics ?? "" };
+      const { title, bodyText, lyrics } = parseHmikuPage(response.data);
+      const furigana =
+        /(?:【検索用:)?([^:【\n]+?)[\u00a0\s]*【?登録タグ/.exec(
+          bodyText,
+        )?.[1] ?? title;
+      return { id, name: title, furigana, lyrics };
     },
   }),
 );
