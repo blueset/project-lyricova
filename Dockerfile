@@ -81,7 +81,7 @@ RUN --mount=type=bind,source=docker/requirements.txt,target=/tmp/requirements.tx
 COPY mecabrc /etc/
 COPY packages/api/mecabUserDict/CustomDictWeightedCombined.dic ./packages/api/mecabUserDict/
 
-ENV YTDLP_PATH=/usr/local/bin/yt-dlp
+ENV YTDLP_PATH=/usr/local/bin/yt-dlp MUTAGEN_PYTHON=/opt/yt-dlp/bin/python
 ENV MUSIC_FILES_PATH=/var/music/
 
 
@@ -233,7 +233,7 @@ COPY --from=media-build /usr/local/share/mecab-ipadic-neologd /usr/local/share/m
 COPY --from=media-build /etc/mecabrc /etc/
 COPY --from=media-build /app/packages/api/mecabUserDict/ /app/packages/api/mecabUserDict/
 
-ENV NODE_ENV=production YTDLP_PATH=/usr/local/bin/yt-dlp MUSIC_FILES_PATH=/var/music/
+ENV NODE_ENV=production YTDLP_PATH=/usr/local/bin/yt-dlp MUTAGEN_PYTHON=/opt/yt-dlp/bin/python MUSIC_FILES_PATH=/var/music/
 ENTRYPOINT ["docker-entrypoint.sh"]
 
 # Defaults matching docker-compose; override via the environment.
@@ -308,6 +308,7 @@ COPY --from=builder /app/packages/glyph-renderer/tsconfig.json ./packages/glyph-
 COPY --from=builder /app/packages/api/dist ./packages/api/dist
 COPY --from=builder /app/packages/api/openapi.json /app/packages/api/schema.graphql ./packages/api/
 COPY --from=builder /app/packages/api/build/scalar ./packages/api/build/scalar
+COPY --from=builder /app/packages/api/scripts/write-lyrics-tag.py ./packages/api/scripts/
 COPY --from=builder /app/packages/api/src/fonts ./packages/api/src/fonts
 COPY --from=builder /app/packages/api/src/images ./packages/api/src/images
 COPY --from=builder /app/packages/api/drizzle ./packages/api/drizzle

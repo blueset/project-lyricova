@@ -1,5 +1,5 @@
 import { MUSIC_FILES_PATH } from "../../../utils/secret.js";
-import { writeAsync as ffMetadataWrite } from "../../../utils/ffmetadata.js";
+import { writeMusicFileLyrics } from "../../../utils/musicFileLyrics.js";
 import fs from "fs";
 import pLimit from "p-limit";
 import { hashFile } from "hasha";
@@ -12,17 +12,14 @@ import {
 } from "../../../drizzle/schema.js";
 import { updatePlaylistsOfFileAsTags } from "../../../utils/musicFileTags.js";
 import {
-  ID3_LYRICS_LANGUAGE,
   buildSongEntry,
   updateSongEntry,
   writeMetadataToFile,
-  updateMD5,
   replaceFilePlaylists,
   fullPathOf,
 } from "../../../utils/musicFileScan.js";
 import Path from "path";
 import { GraphQLError } from "graphql";
-import NodeID3 from "node-id3";
 import { swapExt } from "../../../utils/path.js";
 import { builder } from "../builder.js";
 import { MusicFileRef } from "../types/refs.js";
@@ -103,43 +100,34 @@ const MusicFilesQueryOptions = builder.inputType("MusicFilesQueryOptions", {
 
 async function writeLyricsToMusicFileImpl(
   fileId: number,
-  lyrics: string,
+  lyrics: string | null,
 ): Promise<boolean> {
   const file = await db.query.MusicFiles.findFirst({
     where: eq(MusicFiles.id, fileId),
   });
   if (!file) return false;
-  const filePath = musicFilePath(file.path);
-  const fullPath = fullPathOf(filePath);
+  const fullPath = fullPathOf(musicFilePath(file.path));
 
   try {
-    if (filePath.toLowerCase().endsWith(".flac")) {
-      const key = "LYRICS";
-      const forceId3v2 = false;
-      await ffMetadataWrite(
-        fullPath,
-        { [key]: lyrics },
-        { preserveStreams: true, forceId3v2 },
-      );
-    } else {
-      const tags: NodeID3.Tags = {
-        unsynchronisedLyrics: {
-          language: ID3_LYRICS_LANGUAGE,
-          text: lyrics,
-        },
-      };
-
-      const result = NodeID3.update(tags, fullPath);
-      if (result !== true) {
-        throw result;
-      }
-    }
+    await writeMusicFileLyrics(fullPath, lyrics);
   } catch (e) {
     console.error("Error while writing lyrics tag:", e);
     return false;
   }
 
-  await updateMD5(fileId, filePath);
+  const [hash, { size }] = await Promise.all([
+    hashFile(fullPath, { algorithm: "md5" }),
+    fs.promises.stat(fullPath),
+  ]);
+  await db
+    .update(MusicFiles)
+    .set({
+      hash,
+      fileSize: size,
+      ...(lyrics === null && { hasLyrics: false }),
+      updatedOn: new Date(),
+    })
+    .where(eq(MusicFiles.id, fileId));
   return true;
 }
 
@@ -486,33 +474,7 @@ builder.mutationField("removeLyrics", (t) =>
     authScopes: { admin: true },
     description: "Remove lyrics of a file",
     args: { fileId: t.arg.int({ description: "Music file ID" }) },
-    resolve: async (_root, { fileId }) => {
-      const file = await db.query.MusicFiles.findFirst({
-        where: eq(MusicFiles.id, fileId),
-      });
-      if (!file) return false;
-      const fullPath = fullPathOf(musicFilePath(file.path));
-      const lrcPath = swapExt(fullPath, "lrc");
-      const lrcxPath = swapExt(fullPath, "lrcx");
-
-      try {
-        fs.unlinkSync(lrcPath);
-        fs.unlinkSync(lrcxPath);
-
-        const outcome = await writeLyricsToMusicFileImpl(fileId, "");
-        if (!outcome) return false;
-
-        await db
-          .update(MusicFiles)
-          .set({ hasLyrics: false, updatedOn: new Date() })
-          .where(eq(MusicFiles.id, fileId));
-      } catch (e) {
-        console.error("Error while writing lyrics file:", e);
-        return false;
-      }
-
-      return true;
-    },
+    resolve: (_root, { fileId }) => writeLyricsToMusicFileImpl(fileId, null),
   }),
 );
 
