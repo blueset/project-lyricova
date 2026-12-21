@@ -48,7 +48,7 @@
     "@testing-library/user-event": "^14.6.15",
     "@vitejs/plugin-react": "^6.3.1",
     "@vitest/coverage-v8": "^5.1.2",
-    "eslint": "^9.39.2",
+    "eslint": "^10.17.0",
     "eslint-plugin-unused-imports": "^4.4.1",
     "jsdom": "^29.1.1",
     "knip": "^6.25.0",
