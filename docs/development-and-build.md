@@ -56,12 +56,12 @@ git-ignored), so some changes require a regeneration step before types line up.
 
 ## 2. Repository / build topology
 
-npm workspaces (`packages/*`) orchestrated by **Turborepo**. The root only
-exposes two scripts:
+npm workspaces (`packages/*`) orchestrated by **Turborepo**. The main root
+scripts are:
 
 ```jsonc
 // package.json (root)
-"build": "turbo run build",
+"build": "node scripts/build.mjs",
 "dev":   "turbo run dev"
 ```
 
@@ -100,13 +100,13 @@ lyrics-kit ─┐
 
 ### What each package's `build` / `dev` does
 
-| Package                                | `build`                                                                           | `dev`                                                                                                                             |
-| -------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `@lyricova/api`                        | `build:ts` (OpenAPI emit + tsc) → `lint`                                          | `nodemon` (OpenAPI emit + `dist/server.js`) + `tsc -w` + **`pothos:emit:watch`** (re-emits `schema.graphql`)                      |
-| `@lyricova/components`                 | **`codegen`** → `tsc` → `tsc-alias`                                               | **`codegen:watch`** (regenerates typed docs + schema types) + `tsc -w` + `tsc-alias -w`                                           |
-| `@lyricova/glyph-renderer`             | `build:wasm` (**`wasm-pack`** → `pkg/`) → `build:ts` (`tsc` → `build/`)           | _no `dev` task_ — its only consumer (`jukebox`) bootstraps it via a `predev` hook (see [§4.1](#41-glyph-renderer-wasm-artifacts)) |
-| `@lyricova/jukebox`                    | `next build` in PostHog CLI dry-run mode (`prebuild` bootstraps `glyph-renderer`) | `next dev` (PORT 8082; `predev` bootstraps `glyph-renderer`)                                                                      |
-| `@lyricova/blog` (`packages/lyricova`) | `next build` in PostHog CLI dry-run mode                                          | `next dev` (PORT 8081)                                                                                                            |
+| Package                                | `build`                                                                 | `dev`                                                                                                                             |
+| -------------------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `@lyricova/api`                        | `build:ts` (OpenAPI + non-incremental tsc emit) → `lint`                | `nodemon` (OpenAPI emit + `dist/server.js`) + `tsc -w` + **`pothos:emit:watch`** (re-emits `schema.graphql`)                      |
+| `@lyricova/components`                 | **`codegen`** → `tsc` → `tsc-alias`                                     | **`codegen:watch`** (regenerates typed docs + schema types) + `tsc -w` + `tsc-alias -w`                                           |
+| `@lyricova/glyph-renderer`             | `build:wasm` (**`wasm-pack`** → `pkg/`) → `build:ts` (`tsc` → `build/`) | _no `dev` task_ — its only consumer (`jukebox`) bootstraps it via a `predev` hook (see [§4.1](#41-glyph-renderer-wasm-artifacts)) |
+| `@lyricova/jukebox`                    | `next build` (`prebuild` bootstraps `glyph-renderer`)                   | `next dev` (PORT 8082; `predev` bootstraps `glyph-renderer`)                                                                      |
+| `@lyricova/blog` (`packages/lyricova`) | `next build`                                                            | `next dev` (PORT 8081)                                                                                                            |
 
 ---
 
@@ -114,12 +114,12 @@ lyrics-kit ─┐
 
 ### `npm run build`
 
-`turbo run build` respects the topology above, so a clean build "just works":
-codegen runs inside the `components` build before the apps compile. The root
-script then runs `scripts/posthog-sourcemaps.mjs`: when sourcemap processing is
-enabled, it injects/uploads the API and both Next outputs and deletes the maps.
-Keeping this release-specific side effect outside Turbo means a cache hit can
-restore the deterministic pre-upload artifacts without skipping the upload.
+`scripts/build.mjs` resolves whether to emit browser maps and runs `turbo run
+build` in the order above. The API always emits fresh JS/map pairs on a cache
+miss: TypeScript's incremental state cannot tell when a previous upload
+modified the JavaScript and removed its maps. Watch builds stay incremental.
+Only after Turbo succeeds does the root build process the release or remove
+public maps left by an earlier dry run.
 
 ### `npm run dev`
 
@@ -333,10 +333,26 @@ With `NEXT_PUBLIC_POSTHOG_HOST=/ingest`, both Next apps route `/ingest/array/`
 and `/ingest/static/` to the asset host before the general ingestion rewrite.
 The API sends events directly to PostHog and drains its queue at shutdown.
 
-Sourcemap uploads are separate and controlled by `POSTHOG_SOURCEMAPS`. When
-enabled, the Next package builds generate maps with `POSTHOG_CLI_DRY_RUN=true`;
-the root post-build script performs the real upload after Turbo has cached the
-complete output.
+Source maps are separate from analytics. `POSTHOG_SOURCEMAPS=1` enables them
+for the root build; `0` disables them. With neither override, only `CI=true`
+with both `POSTHOG_API_KEY` and `POSTHOG_ENV_ID` enables uploads. The root
+script also accepts `hog`'s `HOG_PERSONAL_API_KEY` and `HOG_PROJECT_ID`.
+Both Next workspaces use `productionBrowserSourceMaps` and never upload.
+
+To check all three outputs without a PostHog login or network upload:
+
+```bash
+POSTHOG_SOURCEMAPS=1 HOG_DRY_RUN=1 npm run build
+node --test scripts/posthog-sourcemaps.test.mjs
+```
+
+**Do not serve dry-run output:** the maps remain on disk, including browser
+source code. Run `POSTHOG_SOURCEMAPS=0 npm run build` to return to a normal
+local build. A real upload uses the current Git commit or `SOURCE_COMMIT`
+and removes processed maps. For selected targets after a map-enabled build,
+use `npm run posthog:sourcemaps -- api blog jukebox` with the same settings.
+See [container publishing](container-publishing.md#optional-analytics-and-error-tracking)
+for deployment settings.
 
 ---
 

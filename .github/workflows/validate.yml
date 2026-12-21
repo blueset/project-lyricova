@@ -80,6 +80,9 @@ jobs:
           test "npm@$(npm --version)" = "$(node -p 'require("./package.json").packageManager')"
           npm ci
 
+      - name: Check release processing with local source maps
+        run: node --test scripts/posthog-sourcemaps.test.mjs
+
       # Build the two zero-side-effect library packages first. @lyricova/components
       # runs GraphQL codegen in its build (producing src/gql/**), which the two
       # Next.js apps type-check against. lyrics-kit is a plain dual tsc build.

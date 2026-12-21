@@ -213,8 +213,9 @@ in VocaDB.net.</small>
     docker compose --profile build up -d --build lyricova-build
     ```
     This profile declares the `posthog_api_key` build secret, so export
-    `POSTHOG_API_KEY` (an empty value is fine — the build then skips sourcemap
-    upload) before invoking it.
+    `POSTHOG_API_KEY` before invoking it. An empty value skips sourcemap upload.
+    To upload, also set `POSTHOG_ENV_ID` and `SOURCE_COMMIT` (normally
+    `git rev-parse HEAD`); see [container publishing](docs/container-publishing.md#optional-analytics-and-error-tracking).
     The GitHub container workflow additionally uses Vercel Turborepo Remote
     Cache: BuildKit's GHCR cache reuses Docker layers, while Turbo restores
     unchanged package outputs after a source change invalidates `COPY . .`.

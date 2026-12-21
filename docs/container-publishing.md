@@ -122,30 +122,30 @@ Note carefully which tab each belongs to:
 | `NEXT_PUBLIC_POSTHOG_HOST`       | Variables   | Optional; defaults to `/ingest`. Leave unset unless you also change the rewrites in both `next.config.mjs`. |
 | `NEXT_PUBLIC_CLARITY_PROJECT_ID` | Variables   | Microsoft Clarity project id.                                                                               |
 
-`POSTHOG_API_KEY` is the only real credential, and it is passed as a **BuildKit
-secret**, never a build arg — build args are stored in the image config and can
-be read back with `docker history` by anyone who can pull the (public) image.
-Everything else is a `NEXT_PUBLIC_*`-style identifier that is shipped to the
-browser anyway, which is why those are repository _variables_ rather than
-secrets. Any of them left unset simply disables that integration; the build
-still succeeds.
+`POSTHOG_API_KEY` is passed as a **BuildKit secret**, never a build argument.
+Use a project-scoped key with `error_tracking:write`. Without the key the
+image skips uploads. With it, the builder requires both `POSTHOG_ENV_ID` and
+`SOURCE_COMMIT` because `.git` is excluded from the build context. The workflow
+already supplies the full commit SHA. Browser analytics settings are independent.
 
-The workflow also passes `SOURCE_COMMIT=${{ github.sha }}`. PostHog normally
-infers the release version from git, but `.git` is excluded from the Docker
-build context, so without this the upload silently succeeds with no release
-attached and stack traces stay unmapped.
+The locked `hog` CLI and its worker are builder-only dependencies. The root
+build passes a map-generation switch, not the upload key, to Turbo. Next and
+TypeScript emit ordinary maps. After Turbo saves or restores those outputs,
+`scripts/posthog-sourcemaps.mjs` runs `hog error-tracking process` for
+`lyricova-api`, `lyricova-blog` and `lyricova-jukebox`. It binds the symbol sets
+to that commit, injects the chunk IDs into the **deployed** JavaScript and
+removes public maps. A cache hit still performs the release step. Failed
+uploads stop publication.
 
-PostHog processing is deliberately outside Turbo's cacheable package tasks.
-The two Next builds generate source maps with the PostHog CLI in dry-run mode,
-and the API compiler emits its normal maps. Turbo caches those complete,
-pre-upload artifacts. The root post-build script then injects/uploads all three
-releases using `SOURCE_COMMIT` and deletes the maps before the runtime stage is
-assembled. A Remote Cache hit therefore skips compilation without skipping a
-per-commit release upload.
+The uploader uses the PostHog app host (`https://us.posthog.com` by default),
+not the browser's `/ingest` proxy. To check a release, compare its commit and
+chunk IDs with [PostHog symbol sets](https://us.posthog.com/error_tracking/configuration#selectedSetting=error-tracking-symbol-sets).
+The served bundles contain `//# chunkId=…` comments, not downloadable maps.
 
 To build locally with the same wiring:
 
 ```bash
-POSTHOG_API_KEY=phx_... SOURCE_COMMIT=$(git rev-parse HEAD) \
+# Export POSTHOG_API_KEY and POSTHOG_ENV_ID in the build environment first.
+SOURCE_COMMIT=$(git rev-parse HEAD) \
   docker compose --profile build build lyricova-build
 ```

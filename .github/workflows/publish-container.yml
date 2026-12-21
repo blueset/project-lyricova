@@ -31,6 +31,10 @@ on:
       - package-lock.json
       - "packages/*/package.json"
       - turbo.json
+      - scripts/build.mjs
+      - scripts/posthog-sourcemaps.mjs
+      - packages/jukebox/next.config.mjs
+      - packages/lyricova/next.config.mjs
       - packages/api/scripts/emit-openapi.mjs
       - packages/api/src/controller/DocsController.ts
       - packages/api/src/graphql/index.ts
@@ -206,11 +210,14 @@ jobs:
             node scripts/ensure-glyph-renderer.mjs --check
 
           echo '--- compiled entrypoints and runtime assets ---'
+          docker run --rm --network none -w /app/packages/api "$IMAGE_REF" node --check dist/admin/index.js
           docker run --rm "$IMAGE_REF" node -e '
-            const { existsSync, readdirSync } = require("node:fs");
-            for (const name of ["drizzle-kit", "esbuild", "vite", "vitest", "eslint", "sass", "swagger-jsdoc"]) {
+            const { existsSync, globSync, readdirSync } = require("node:fs");
+            for (const name of ["drizzle-kit", "esbuild", "vite", "vitest", "eslint", "sass", "swagger-jsdoc", "hog", "@posthog/cli"]) {
               if (existsSync(`node_modules/${name}`)) throw new Error(`Unexpected runtime dependency: ${name}`);
             }
+            const maps = globSync("packages/*/.next/static/**/*.map");
+            if (maps.length) throw new Error(`Public source maps in image: ${maps.length}`);
             const required = [
               "/app/packages/api/dist/server.js",
               "/app/packages/api/openapi.json",
