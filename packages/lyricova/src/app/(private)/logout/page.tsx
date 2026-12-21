@@ -2,7 +2,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { ApolloProvider, useApolloClient } from "@apollo/client/react";
-import { authClient, apolloClient } from "@lyricova/components";
+import { signOut, apolloClient } from "@lyricova/components";
 
 function Logout() {
   const router = useRouter();
@@ -10,7 +10,7 @@ function Logout() {
 
   useEffect(() => {
     void (async () => {
-      await authClient.signOut();
+      await signOut();
       await apolloClient.clearStore();
       router.push("/login");
     })();

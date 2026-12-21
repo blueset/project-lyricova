@@ -22,7 +22,10 @@ vi.mock("../auth/config.js", () => ({
   authConfig: { trustedOrigins: ["http://localhost:8081"] },
 }));
 vi.mock("../auth/session.js", () => ({ resolveRequestAuth: async () => null }));
-vi.mock("../utils/posthog.js", () => ({ postHog: undefined }));
+const captureException = vi.hoisted(() => vi.fn());
+vi.mock("../utils/posthog.js", () => ({
+  postHog: { capture: vi.fn(), captureException },
+}));
 
 const schema = buildPothosSchema();
 afterAll(() => pool.end());
@@ -85,6 +88,36 @@ it("rejects invalid timestamp variables before dispatching a mutation", async ()
       ],
     });
   }
+});
+
+it("reports unexpected GraphQL errors without the document or variables", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => {
+    log.mockRestore();
+  });
+  const { host } = await start();
+  const failure = new Error("Schema lookup failed");
+  const lookup = vi.spyOn(schema, "getType").mockImplementationOnce(() => {
+    throw failure;
+  });
+  onTestFinished(() => {
+    lookup.mockRestore();
+  });
+
+  const response = await fetch(`http://${host}/graphql`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      operationName: "Lookup",
+      query: "query Lookup($name: String!) { __type(name: $name) { name } }",
+      variables: { name: "private input" },
+    }),
+  });
+  expect(response.status).toBe(500);
+  expect(captureException).toHaveBeenCalledExactlyOnceWith(failure, {
+    distinctId: "unknown",
+    properties: { operationName: "Lookup" },
+  });
 });
 
 it("drains connected subscription clients as well as the HTTP listener", async () => {

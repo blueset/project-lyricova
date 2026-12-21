@@ -323,6 +323,16 @@ initialises PostHog/Clarity nor sends events. Overrides:
   `NEXT_PUBLIC_` variant).
 - `…=0` — force telemetry off even in production.
 
+Both apps use the shared `withPostHog` helper for browser events. It loads
+`posthog-js` only when telemetry is enabled and a project key is configured.
+The SDK tracks path and query changes, not URL fragments. Do not add a second
+pageview listener. Use the shared `signOut()` helper so successful logout
+resets the analytics identity without clearing a visitor's opt-out.
+
+With `NEXT_PUBLIC_POSTHOG_HOST=/ingest`, both Next apps route `/ingest/array/`
+and `/ingest/static/` to the asset host before the general ingestion rewrite.
+The API sends events directly to PostHog and drains its queue at shutdown.
+
 Sourcemap uploads are separate and controlled by `POSTHOG_SOURCEMAPS`. When
 enabled, the Next package builds generate maps with `POSTHOG_CLI_DRY_RUN=true`;
 the root post-build script performs the real upload after Turbo has cached the

@@ -100,17 +100,12 @@ export async function applyApollo(
         },
         async unexpectedErrorProcessingRequest({ requestContext, error }) {
           console.error("Unexpected error in GraphQL request:", error);
-          postHog?.captureException(
-            error,
-            requestContext.contextValue?.user?.id.toString() ?? "unknown",
-            {
-              properties: {
-                operationName: requestContext.request?.operationName,
-                query: requestContext.request?.query,
-                variables: requestContext.request?.variables,
-              },
-            },
-          );
+          postHog?.captureException(error, {
+            distinctId:
+              requestContext.contextValue?.user?.id.toString() ?? "unknown",
+            // Documents and variables can contain private input.
+            properties: { operationName: requestContext.request.operationName },
+          });
         },
       },
     ],

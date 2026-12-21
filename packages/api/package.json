@@ -96,7 +96,7 @@
     "novel-segment": "^2.7.53",
     "p-limit": "^7.3.0",
     "pinyin": "^4.0.0",
-    "posthog-node": "^5.39.4",
+    "posthog-node": "^6.13.1",
     "rss": "^1.2.2",
     "satori": "^0.67.1",
     "tempy": "^3.2.0",
