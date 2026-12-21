@@ -41,7 +41,7 @@
     "lodash": "^4.18.1",
     "lucide-react": "^1.23.0",
     "next-themes": "^0.4.6",
-    "posthog-js": "^1.249.3",
+    "posthog-js": "^1.467.2",
     "radix-ui": "^1.4.2",
     "react-hook-form": "^7.94.0",
     "react-merge-refs": "^2.1.1",

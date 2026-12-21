@@ -1,21 +1,35 @@
 import { MockedProvider } from "@apollo/client/testing/react";
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CurrentUserDocument } from "../gql/graphql";
+import { signOut } from "../utils/auth";
 import { AuthContext, useAuthContext } from "./AuthContext";
 
-const { useSession, router, postHog } = vi.hoisted(() => ({
+const { useSession, requestSignOut, router, postHog } = vi.hoisted(() => ({
   useSession: vi.fn(),
+  requestSignOut: vi.fn(),
   router: { push: vi.fn() },
-  postHog: { identify: vi.fn() },
+  postHog: {
+    init: vi.fn(),
+    has_opted_out_capturing: vi.fn(() => false),
+    identify: vi.fn(),
+    reset: vi.fn(),
+  },
 }));
-vi.mock("../utils/auth", () => ({ authClient: { useSession } }));
+vi.mock("better-auth/react", () => ({
+  createAuthClient: () => ({ useSession, signOut: requestSignOut }),
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
-vi.mock("posthog-js/react", () => ({ usePostHog: () => postHog }));
+vi.mock("posthog-js", () => ({ default: postHog }));
+
+beforeEach(() => {
+  vi.stubEnv("NEXT_PUBLIC_TELEMETRY_ENABLED", "1");
+  vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "phc_fixture");
+});
 
 afterEach(() => {
   cleanup();
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   vi.unstubAllEnvs();
 });
 
@@ -60,18 +74,43 @@ function renderAccount({ noRedirect = false, pending = false } = {}) {
 }
 
 it("drops the skipped user and waits for the next session's own profile", async () => {
-  vi.stubEnv("NEXT_PUBLIC_TELEMETRY_ENABLED", "1");
   const setSession = renderAccount({ noRedirect: true });
   expect(await screen.findByText("User 1")).toBeVisible();
+  await waitFor(() => expect(postHog.identify).toHaveBeenCalledOnce());
 
   setSession(null);
   expect(screen.getByText("Guest")).toBeVisible();
+  await waitFor(() => expect(postHog.reset).toHaveBeenCalledOnce());
 
   setSession(2);
   expect(screen.getByText("Guest")).toBeVisible();
   expect(await screen.findByText("User 2")).toBeVisible();
-  expect(postHog.identify.mock.calls.map(([id]) => id)).toEqual(["1", "2"]);
+  await waitFor(() =>
+    expect(postHog.identify.mock.calls.map(([id]) => id)).toEqual(["1", "2"]),
+  );
   expect(router.push).not.toHaveBeenCalled();
+});
+
+it("only clears the identity on successful sign-out outside an account layout", async () => {
+  requestSignOut.mockResolvedValueOnce({ error: { message: "Failed" } });
+  await signOut();
+  await vi.dynamicImportSettled();
+  expect(postHog.reset).not.toHaveBeenCalled();
+
+  requestSignOut.mockResolvedValueOnce({ error: null });
+  await signOut();
+  await waitFor(() => expect(postHog.reset).toHaveBeenCalledOnce());
+});
+
+it("does not identify an opted-out visitor or erase their choice on logout", async () => {
+  postHog.has_opted_out_capturing.mockReturnValue(true);
+  const setSession = renderAccount({ noRedirect: true });
+  expect(await screen.findByText("User 1")).toBeVisible();
+  await vi.dynamicImportSettled();
+  setSession(null);
+  await vi.dynamicImportSettled();
+  expect(postHog.identify).not.toHaveBeenCalled();
+  expect(postHog.reset).not.toHaveBeenCalled();
 });
 
 it("does not reuse an in-flight profile after the session ends", async () => {
@@ -91,6 +130,7 @@ it.each([false, true])(
     setSession(2);
     expect(screen.getByText("Guest")).toBeVisible();
     expect(await screen.findByText("User 2")).toBeVisible();
+    await waitFor(() => expect(postHog.reset).toHaveBeenCalledOnce());
     expect(router.push).not.toHaveBeenCalled();
   },
 );

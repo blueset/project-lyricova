@@ -6,9 +6,8 @@ import { graphql } from "../gql";
 import type { CurrentUserQuery } from "../gql/graphql";
 import { useRouter } from "next/navigation";
 import React from "react";
-import { usePostHog } from "posthog-js/react";
 import { authClient } from "../utils/auth";
-import { isTelemetryEnabled } from "../utils/telemetry";
+import { resetPostHog, withPostHog } from "../utils/telemetry";
 
 interface AuthContextProps {
   /**
@@ -65,11 +64,11 @@ export function AuthContext({
       : undefined;
 
   const router = useRouter();
-  const postHog = usePostHog();
 
   useEffect(() => {
     const previous = previousUserId.current;
     previousUserId.current = session?.user.id;
+    if (previous && previous !== session?.user.id) resetPostHog();
     if (previous && session && previous !== session.user.id) {
       // A direct account switch never toggles skip. Unlike refetch,
       // reobserve replaces any outstanding lookup for the previous user.
@@ -105,7 +104,10 @@ export function AuthContext({
   ]);
 
   useEffect(() => {
-    if (isTelemetryEnabled() && postHog && user) {
+    if (!user) return;
+    let active = true;
+    withPostHog((postHog) => {
+      if (!active) return;
       postHog.identify(`${user.id}`, {
         username: user.username,
         displayName: user.displayName,
@@ -113,8 +115,11 @@ export function AuthContext({
         creationDate: user.creationDate,
         emailMD5: user.emailMD5,
       });
-    }
-  }, [postHog, user]);
+    });
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   const value = {
     user,

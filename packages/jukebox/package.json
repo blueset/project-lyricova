@@ -76,7 +76,6 @@
     "lucide-react": "^1.23.0",
     "lyrics-kit": "file:../lyrics-kit",
     "next": "^16.5.3",
-    "posthog-js": "^1.249.3",
     "react-dropzone": "^20.2.3",
     "react-hook-form": "^7.94.0",
     "react-redux": "^9.3.1",

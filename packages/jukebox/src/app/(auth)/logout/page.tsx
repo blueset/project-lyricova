@@ -1,6 +1,6 @@
 "use client";
 import { useEffect } from "react";
-import { authClient } from "@lyricova/components";
+import { signOut } from "@lyricova/components";
 import { useRouter } from "next/navigation";
 import { useApolloClient } from "@apollo/client/react";
 
@@ -10,7 +10,7 @@ export default function Logout() {
 
   useEffect(() => {
     void (async () => {
-      await authClient.signOut();
+      await signOut();
       await apolloClient.clearStore();
       router.push("/login");
     })();
