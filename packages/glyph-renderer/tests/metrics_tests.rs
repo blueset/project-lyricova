@@ -85,6 +85,17 @@ fn line_gap_and_typo_line_gap_are_readable() {
 }
 
 #[test]
+fn a_zero_hhea_descender_falls_back_without_normalizing_the_signed_typo_box() {
+    let m = metrics_of(include_bytes!(
+        "../../api/src/fonts/TsimSans-J-ExtraLight-Palt-hhea.otf"
+    ));
+    // The adjusted subset keeps its hhea ascender but puts its lower edge
+    // above the baseline. A normalized line box loses that distinction.
+    assert_eq!((m.ascender, m.descender), (1160, 200));
+    assert_eq!((m.typo_ascender, m.typo_descender), (Some(880), Some(200)));
+}
+
+#[test]
 fn unknown_font_id_reports_unknown_font() {
     let registry = FontRegistry::new();
     let err = registry.font_metrics(42).unwrap_err();

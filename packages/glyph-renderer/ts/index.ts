@@ -132,7 +132,7 @@ export class GlyphShaper {
 
   /**
    * Extracts a single registered font glyph's scalable vector outline (path
-   * commands + tight ink bounds), scaled to `request.fontSize`, with `y`
+   * commands + control bounds), scaled to `request.fontSize`, with `y`
    * pointing up (font convention - a canvas renderer flips the axis). Pass the
    * same `variations` you shaped with so the outline lines up with shaped
    * positions. The path commands mirror the Canvas2D `Path2D` API (see

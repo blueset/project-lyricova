@@ -2,9 +2,9 @@
 
 A WASM text shaping/layout **proof of concept** for Project Lyricova. Registers
 font byte buffers and offers three levels of API, all backed by
-[`rustybuzz`](https://github.com/harfbuzz/rustybuzz) (a pure-Rust port of
-[HarfBuzz](https://harfbuzz.github.io/)) and its re-exported
-[`ttf-parser`](https://github.com/harfbuzz/ttf-parser):
+[HarfRust](https://github.com/harfbuzz/harfrust) (a pure-Rust port of
+[HarfBuzz](https://harfbuzz.github.io/)) and the shared
+[Fontations `read-fonts` model](https://docs.rs/read-fonts/latest/read_fonts/model/):
 
 - **Single-run shaping** (`shape`) - shapes one contextual run with an explicit
   direction/script/language and returns positioned glyphs in true visual order
@@ -20,9 +20,9 @@ font byte buffers and offers three levels of API, all backed by
   constraint - ready to be handed to a canvas/WebGL/WebGPU renderer.
 - **Scalable glyph outline extraction** (`glyphOutline`) - returns a single
   registered font glyph's filled vector contour as `Path2D`-style path commands
-  plus a tight ink bounding box, scaled to a requested font size (with optional
-  variable-font settings matching shaping), so a renderer can rasterize the
-  glyphs it shaped/laid out.
+  plus bounds enclosing the path and its control points, scaled to a requested
+  font size (with optional variable-font settings matching shaping), so a
+  renderer can rasterize the glyphs it shaped/laid out.
 
 Ruby annotations, glyph _rasterization_, and color/bitmap glyphs are
 intentionally out of scope for this PoC; `glyphOutline` extracts **monochrome
@@ -34,51 +34,27 @@ vector outlines only** (see "Known limitations").
 > [`docs/glyph-canvas-poc.md`](../../docs/glyph-canvas-poc.md) at the repo
 > root.
 
-## Why `rustybuzz`, not `cosmic-text`
+## Why HarfRust and Fontations
 
-The brief asked us to evaluate [`cosmic-text`](https://github.com/pop-os/cosmic-text)
-first and only fall back to a smaller stack if it couldn't deliver the
-required contract. Both were empirically checked against a `wasm32-unknown-unknown`
-target before deciding (not just read about):
+The original `cosmic-text` 0.12 trial compiled for `wasm32-unknown-unknown`
+and exposed cluster positions, but its public `Attrs` API couldn't express
+all our direction, script, language, feature and variation overrides. We use
+the HarfBuzz shaping algorithm directly, with `unicode-bidi`, `uniworld`,
+`unicode-segmentation` and `unicode-script` for paragraph layout.
 
-- **`cosmic-text` does compile cleanly for `wasm32-unknown-unknown`** (verified
-  with `cargo check --target wasm32-unknown-unknown` against `cosmic-text
-0.12`), and its low-level `ShapeLine`/`ShapeGlyph` API (`src/shape.rs` in the
-  crate) _does_ expose exactly the cluster metadata we need: `start`/`end`
-  byte ranges, `glyph_id`, `x_advance`/`y_advance`, `x_offset`/`y_offset`. Font
-  bytes can be loaded in-memory via `FontSystem::new_with_locale_and_db` +
-  `fontdb::Database::load_font_data`, with no filesystem/system-font-catalog
-  access required.
-- **However, `cosmic-text`'s public `Attrs` type (`src/attrs.rs`) has no way
-  to express OpenType feature settings, variable-font axis values, an explicit
-  BCP-47 language override, or an explicit paragraph direction override** -
-  only `family`/`stretch`/`style`/`weight`/`color`/`metadata`/`metrics`.
-  Direction is bidi-only (inferred, not settable) and script/language are not
-  request-level inputs at all. That's a hard blocker for this package's
-  required contract ("accept direction/language/feature/variation inputs...
-  in the public contract"), not a hypothetical one - we would have had to
-  patch or fork `cosmic-text` to add them.
-- **`rustybuzz`** (which `cosmic-text` itself uses internally as its shaping
-  backend) exposes all of these directly and idiomatically: `UnicodeBuffer::set_direction/set_script/set_language`,
-  `rustybuzz::shape(face, features, buffer)` where `features: &[Feature]`
-  parses HarfBuzz-style strings (`"liga=1"`, `"-kern"`, `"salt[3:5]=2"`), and
-  `Face::set_variations(&[Variation])` for variable-font axes
-  (`"wght=650"`). It also compiles cleanly for `wasm32-unknown-unknown` with a
-  much smaller dependency tree than `cosmic-text` (no `fontdb`, `rayon`,
-  `swash`, or `skrifa`/COLR raster stack - none of which this package needs).
-  This matches the brief's explicit fallback option: "a smaller
-  HarfBuzz-based implementation" - `rustybuzz` _is_ that implementation
-  (a complete, from-scratch Rust port of HarfBuzz's shaping algorithm, not a
-  wrapper/binding).
+HarfRust replaces the unmaintained [rustybuzz](https://rustsec.org/advisories/RUSTSEC-2026-0206.html)
+and [ttf-parser](https://rustsec.org/advisories/RUSTSEC-2026-0192.html) stack.
+Keep `read-fonts` aligned with HarfRust so they share one parsed `Font` per
+registration. Its instance builder applies variable axes without mutating the
+registered default. Shaping, cluster bounds and unhinted paths use the same
+coordinates. The shared model already provides the unhinted outliner used by
+Skrifa, so the browser doesn't need a separate scaler or hinting engine.
 
-In short: `cosmic-text` bundles a whole rich-text editor/layout stack but
-can't express this package's required per-run shaping inputs
-(direction/script/language/feature/variation overrides). We instead take
-`rustybuzz` for shaping and add a _thin, purpose-built_ paragraph layer on top
-of it (bidi via `unicode-bidi`, line breaks via `unicode-linebreak`, grapheme
-segmentation via `unicode-segmentation`, script itemization via
-`unicode-script`) - giving full control over shaping inputs and deterministic
-behavior without the extra layout-engine weight.
+Feature ranges such as `ss01[4:5]` are **half-open UTF-8 byte ranges in the
+original text**. We pass those byte offsets to HarfRust as cluster IDs, even
+when a run starts after a font or script change. Returned glyphs also carry
+UTF-16 indices for JS. Font metrics retain the signed `OS/2.sTypo*` fields
+separately from the line metrics used to position the baseline.
 
 ## Package layout
 
@@ -237,7 +213,7 @@ const breaks = lineBreakOpportunities("some text\n"); // [{ utf8Index, utf16Inde
   bidi format controls keep their source range and drive line breaking, but
   emit **no glyph and no advance** and are never reported as missing coverage.
 - **Line breaking**: legal break opportunities come from
-  [`unicode-linebreak`](https://crates.io/crates/unicode-linebreak) (UAX #14);
+  [`uniworld`](https://crates.io/crates/uniworld) (UAX #14);
   both strategies break only at cluster boundaries (words at spaces, CJK
   between ideographs). `"greedy"` is first-fit and remains the API default.
   `"balanced"` preserves greedy's line count, then uses dynamic programming to
@@ -366,12 +342,11 @@ to know which fonts to register and in what order.
   interpolated result), scaled to a font size, `y`-up. It does **not**
   rasterize, and it ignores color (`COLR`/`CPAL`), bitmap (`CBDT`/`sbix`) and
   `SVG ` glyphs - those return `null` like a blank glyph. A renderer wanting
-  color glyphs must read those tables itself from `rustybuzz`'s re-exported
-  `ttf_parser::Face`.
+  color glyphs must read those tables separately.
 - **Balanced wrapping is not full typesetting.** It balances UAX #14
   breakpoints while preserving the greedy line count; there is no
   Knuth-Plass paragraph shaping, hyphenation dictionary, or line-break
-  tailoring beyond the `unicode-linebreak` defaults. Very large candidate
+  tailoring beyond the `uniworld` defaults. Very large candidate
   searches deliberately fall back to greedy wrapping to protect the browser
   main thread. Alignment/justification is left to the caller (each line
   reports `width`, `trailingWhitespace`, and base `direction`).

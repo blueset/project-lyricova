@@ -42,9 +42,8 @@ export interface FontManifestEntry {
     | "simplified-chinese"
     | "traditional-chinese";
   /**
-   * True for formats every consumer (including WASM parsers that cannot
-   * inflate WOFF2, e.g. some `ttf-parser`/`rustybuzz` based pipelines) can
-   * read directly. OTF/TTF are `true`; WOFF2 is `false`.
+   * True for formats every consumer, including the WASM glyph renderer,
+   * can read directly. OTF/TTF are `true`; WOFF2 is `false`.
    */
   rawSfnt: boolean;
   /**
@@ -105,7 +104,7 @@ export const FONT_MANIFEST = [
   },
   {
     // Full Source Han Sans variable OTF, decompressed from the repository's
-    // WOFF2 copy so rustybuzz/ttf-parser can consume the raw SFNT bytes.
+    // WOFF2 copy so the glyph renderer can consume the raw SFNT bytes.
     // Licensed under the SIL Open Font License 1.1; see SourceHanSans-OFL.txt.
     id: "source-han-sans-vf-otf",
     fileName: "SourceHanSans-VF.otf",

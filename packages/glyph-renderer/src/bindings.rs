@@ -149,7 +149,7 @@ impl GlyphShaper {
     }
 
     /// Extracts a single registered font glyph's scalable vector outline
-    /// (path commands + tight bounds), scaled to `request.fontSize`, with `y`
+    /// (path commands + control bounds), scaled to `request.fontSize`, with `y`
     /// pointing up (font convention). `request` must match the TypeScript
     /// `GlyphOutlineRequest` type in `ts/types.ts`; the returned value matches
     /// `GlyphOutline`, or `null` when the glyph has no monochrome outline

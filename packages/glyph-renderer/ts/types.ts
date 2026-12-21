@@ -33,7 +33,7 @@ export interface ShapeRequest {
   language?: string | null;
   /**
    * HarfBuzz-style feature strings, e.g. `"liga=1"`, `"smcp"`, `"-kern"`,
-   * `"salt[3:5]=2"` (byte-offset range within `text`).
+   * `"salt[3:5]=2"` (half-open UTF-8 byte range within the original `text`).
    */
   features?: string[];
   /** Variable-font axis settings, e.g. `"wght=650"`, `"opsz=18"`. */
@@ -88,8 +88,8 @@ export interface ShapeResult {
  * Fonts carry *two* independent sets of vertical metrics, and on multi-script
  * faces they disagree sharply - which set you pick matters:
  *
- * - `ascender`/`descender`/`lineGap` come from `hhea` (with the OS/2
- *   `usWin`/`usTypo` fallback ttf-parser applies). These are **line-box**
+ * - `ascender`/`descender`/`lineGap` come from `hhea` (with OS/2
+ *   `sTypo`/`usWin` overrides and fallbacks). These are **line-box**
  *   metrics, sized to reserve vertical room, and are often loose - especially
  *   on pan-CJK fonts that must clear tall/deep glyphs across every script.
  * - `typoAscender`/`typoDescender`/`typoLineGap` come from OS/2 `sTypo*`. For a
@@ -429,8 +429,8 @@ export type PathCommand =
   | { type: "close" };
 
 /**
- * Axis-aligned tight ink bounding box of a glyph outline, in `fontSize` units
- * with `y` pointing up (font convention). Matches {@link ClusterBounds}.
+ * Axis-aligned bounds of a glyph's endpoints and control points, in `fontSize`
+ * units with `y` pointing up (font convention). Matches {@link ClusterBounds}.
  */
 export interface GlyphBounds {
   xMin: number;
