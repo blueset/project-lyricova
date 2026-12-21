@@ -4,6 +4,41 @@ import { segmentedTransliteration } from "./transliterate.js";
 
 vi.mock("../drizzle/client.js", () => ({ db: {} }));
 
+it("keeps Chinese words together for typing and aligns karaoke readings per character", async () => {
+  const text = "荷蘭\n音乐";
+  await expect(
+    segmentedTransliteration(text, { language: "zh", type: "typing" }),
+  ).resolves.toEqual([[["荷蘭", "he'lan"]], [["音乐", "yin'yue"]]]);
+  await expect(
+    segmentedTransliteration(text, { language: "zh", type: "karaoke" }),
+  ).resolves.toEqual([
+    [
+      ["荷", "hé"],
+      ["蘭", "lán"],
+    ],
+    [
+      ["音", "yīn"],
+      ["乐", "yuè"],
+    ],
+  ]);
+});
+
+it("preserves Chinese verse boundaries and whitespace next to line breaks", async () => {
+  const lines = await segmentedTransliteration(
+    "\n你好\r\n\t\n世界\u00a0\n\n再见\r",
+    { type: "typing" },
+  );
+  expect(lines.map((line) => line.map(([text]) => text).join(""))).toEqual([
+    "",
+    "你好",
+    "\t",
+    "世界\u00a0",
+    "",
+    "再见",
+    "",
+  ]);
+});
+
 const typing = { language: "ja", type: "typing" } as const;
 
 function mockWords(...words: [string, string][]) {

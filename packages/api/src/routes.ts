@@ -60,13 +60,17 @@ export default (app: express.Express) => {
   const docsController = new DocsController();
   apiRouter.use("/", docsController.router);
 
-  apiRouter.get("/transliterate/:text", (req: Request, res: Response) => {
-    res.send(transliterate(req.params.text as string));
+  apiRouter.get("/transliterate/:text", async (req, res) => {
+    res.type("text/plain").send(await transliterate(req.params.text));
   });
 
   apiRouter.get("/segTransliterate", async (req: Request, res: Response) => {
+    const text = req.query.text;
+    if (typeof text !== "string") {
+      return res.status(400).json({ error: "Expected one text parameter." });
+    }
     try {
-      const result = await segmentedTransliteration(req.query.text as string, {
+      const result = await segmentedTransliteration(text, {
         language: req.query.lang as SegmentedTransliterationOptions["language"],
         type: req.query.type as SegmentedTransliterationOptions["type"],
         convertMonoruby,
@@ -74,7 +78,7 @@ export default (app: express.Express) => {
       res.json(result);
     } catch (e) {
       console.error(e);
-      res.status(502);
+      res.sendStatus(502);
     }
   });
 

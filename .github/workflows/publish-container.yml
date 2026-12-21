@@ -218,6 +218,9 @@ jobs:
             for (const name of ["drizzle-kit", "esbuild", "vite", "vitest", "jsdom", "eslint", "sass", "swagger-jsdoc", "hog", "@posthog/cli"]) {
               if (existsSync(`node_modules/${name}`)) throw new Error(`Unexpected runtime dependency: ${name}`);
             }
+            for (const name of ["jieba-js", "nodejieba", "opencc", "segment/jieba"]) {
+              if (existsSync(`node_modules/segment-dict/dict/${name}`)) throw new Error(`Unused dictionary in image: ${name}`);
+            }
             const maps = globSync("packages/*/.next/static/**/*.map");
             if (maps.length) throw new Error(`Public source maps in image: ${maps.length}`);
             const scalar = require("./packages/api/dist/scalar-browser.json");
@@ -252,9 +255,13 @@ jobs:
           import assert from "node:assert/strict";
           import "better-auth";
           import "drizzle-orm";
+          import Segment from "novel-segment";
           import { hash, verify } from "@node-rs/argon2";
           import { Resvg } from "@resvg/resvg-js";
           import sharp from "sharp";
+          const segment = new Segment();
+          segment.useDefault();
+          assert.deepEqual(segment.doSegment("荷蘭", { simple: true }), ["荷蘭"]);
           const digest = await hash("fixture");
           assert.equal(await verify(digest, "fixture"), true);
           const png = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2" fill="red"/></svg>').render().asPng();
@@ -379,6 +386,17 @@ jobs:
             assert.equal(script.status, 200);
             assert.match(script.headers.get("content-type"), /javascript/);
             assert.match(script.headers.get("cache-control"), /immutable/);
+            const api = "http://127.0.0.1:59742/api";
+            const reading = await fetch(`${api}/transliterate/${encodeURIComponent("音乐")}`, {
+              signal: AbortSignal.timeout(5000),
+            });
+            assert.equal(reading.status, 200);
+            assert.match(reading.headers.get("content-type"), /^text\/plain/);
+            assert.equal(await reading.text(), "yīnyuè");
+            const missing = await fetch(`${api}/segTransliterate?lang=zh`, {
+              signal: AbortSignal.timeout(5000),
+            });
+            assert.equal(missing.status, 400);
           '
           curl -fsS --retry 15 --retry-all-errors --retry-delay 2 --max-time 10 \
             http://127.0.0.1:58532/api/glyph-renderer/wasm -o glyph.wasm
