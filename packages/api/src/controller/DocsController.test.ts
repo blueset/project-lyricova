@@ -45,7 +45,20 @@ it("serves the generated REST contract with the upload's cookie authentication",
     });
     const docs = await fetch(`${url}/docs`);
     expect(docs.status).toBe(200);
-    expect(await docs.text()).toContain('"/files/upload"');
+    const html = await docs.text();
+    expect(html).toContain('"/files/upload"');
+    const scripts = Array.from(
+      html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g),
+      (match) => match[1],
+    );
+    expect(scripts).toEqual([
+      expect.stringMatching(
+        /^\/api\/docs\/scalar\/\d+\.\d+\.\d+\/standalone\.js$/,
+      ),
+    ]);
+    // A missing asset must not fall through to a successful HTML response.
+    const map = await fetch(new URL(`${scripts[0]}.map`, url));
+    expect(map.status).toBe(404);
   } finally {
     server.close();
   }

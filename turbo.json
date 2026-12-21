@@ -13,7 +13,7 @@
     },
     "@lyricova/api#build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "openapi.json"]
+      "outputs": ["dist/**", "openapi.json", "build/scalar/**"]
     },
     "@lyricova/components#build": {
       "dependsOn": ["^build"],
