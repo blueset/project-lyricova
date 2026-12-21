@@ -41,6 +41,7 @@ on:
       - packages/api/src/utils/musicFileLyrics.ts
       - packages/api/src/scalar-browser.json
       - packages/api/src/controller/DocsController.ts
+      - packages/api/src/utils/requestErrorHandler.ts
       - packages/api/src/graphql/index.ts
       - packages/api/src/server.ts
       - packages/api/src/drizzle/mysqlPool.ts
@@ -257,7 +258,7 @@ jobs:
           docker run --rm --network none -w /app/packages/api "$IMAGE_REF" node --check dist/admin/index.js
           docker run --rm "$IMAGE_REF" node -e '
             const { existsSync, globSync, readdirSync } = require("node:fs");
-            for (const name of ["drizzle-kit", "esbuild", "vite", "vitest", "jsdom", "eslint", "sass", "swagger-jsdoc", "hog", "@posthog/cli"]) {
+            for (const name of ["drizzle-kit", "esbuild", "vite", "vitest", "jsdom", "eslint", "sass", "swagger-jsdoc", "errorhandler", "hog", "@posthog/cli"]) {
               if (existsSync(`node_modules/${name}`)) throw new Error(`Unexpected runtime dependency: ${name}`);
             }
             for (const name of ["jieba-js", "nodejieba", "opencc", "segment/jieba"]) {

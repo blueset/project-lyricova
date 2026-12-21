@@ -116,7 +116,7 @@ export async function applyApollo(
 
   app.use(
     "/graphql",
-    cors<cors.CorsRequest>({
+    cors({
       origin: [...authConfig.trustedOrigins],
       credentials: true,
     }),

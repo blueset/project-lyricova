@@ -5,7 +5,6 @@ import { Router, static as serveStatic } from "express";
 import { Scalar } from "@scalar/express-api-reference";
 import scalar from "../scalar-browser.json" with { type: "json" };
 import { ENVIRONMENT } from "../utils/secret.js";
-import { compat } from "../utils/expressCompat.js";
 
 function loadSpec(): object {
   const spec: unknown = JSON.parse(
@@ -51,15 +50,13 @@ export class DocsController {
     );
     this.router.get(
       "/docs",
-      compat(
-        Scalar({
-          cdn: `/api${assets}/standalone.js`,
-          content: this.swaggerSpec,
-          pageTitle: "Lyricova API Documentation",
-          title: "Lyricova API Documentation",
-          telemetry: false,
-        }),
-      ),
+      Scalar({
+        cdn: `/api${assets}/standalone.js`,
+        content: this.swaggerSpec,
+        pageTitle: "Lyricova API Documentation",
+        title: "Lyricova API Documentation",
+        telemetry: false,
+      }),
     );
   }
 
