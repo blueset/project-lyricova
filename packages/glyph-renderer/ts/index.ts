@@ -100,7 +100,7 @@ export class GlyphShaper {
    * {@link FontMetrics}). The three `typo*` fields are `null` when the font has
    * no OS/2 table.
    *
-   * @throws {Error} if `fontId` is not registered or its bytes fail to re-parse.
+   * @throws {Error} if `fontId` is not registered or its line metrics are invalid.
    */
   fontMetrics(fontId: FontId): FontMetrics {
     return this.inner.fontMetrics(fontId) as FontMetrics;

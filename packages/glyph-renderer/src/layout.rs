@@ -64,10 +64,10 @@ impl SourceRange {
     }
 }
 
-/// Axis-aligned bounding box of a cluster's glyphs, in the same units as the
-/// glyph advances, relative to the cluster's pen origin. `y` follows the
-/// HarfBuzz/font convention (positive up from the baseline). Useful for
-/// animation and hit-testing / paint mapping without rasterizing outlines.
+/// Bounds of the positioned outlines, including control points, relative to
+/// the cluster's pen origin. Units match the glyph advances and `y` is positive
+/// up from the baseline. A cluster without outlines spans its advance at zero
+/// height. These bounds can extend beyond the painted ink.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClusterBounds {
@@ -101,7 +101,7 @@ pub struct ShapedCluster {
     pub x: f32,
     /// Total horizontal advance of the cluster.
     pub advance: f32,
-    /// Ink bounding box of the cluster's glyphs relative to the cluster origin.
+    /// Control bounds relative to the cluster origin.
     pub bounds: ClusterBounds,
     /// Whether every source character of this cluster is whitespace.
     pub is_whitespace: bool,
@@ -626,7 +626,7 @@ fn resolve_script(uscript: UScript, run: &str) -> Script {
 }
 
 /// Groups a run's glyphs (buffer order) into clusters by shared cluster start,
-/// computing per-cluster advance, ink bounds, and whitespace flag. Clusters
+/// computing per-cluster advance, control bounds, and whitespace flag. Clusters
 /// whose source is entirely non-drawable controls (LF/CR/LS/PS, bidi format
 /// controls) keep their source range but emit no glyph and no advance.
 #[allow(clippy::too_many_arguments)]
@@ -708,7 +708,7 @@ fn group_clusters(
     Ok(clusters)
 }
 
-/// Adds a glyph's advance to `cluster` and unions its ink bounding box into
+/// Adds a glyph's advance to `cluster` and unions its control bounds into
 /// the cluster bounds (at the cluster-local pen position).
 fn accumulate_glyph(
     cluster: &mut RawCluster,

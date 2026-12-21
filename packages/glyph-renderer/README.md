@@ -223,7 +223,9 @@ const breaks = lineBreakOpportunities("some text\n"); // [{ utf8Index, utf16Inde
   the built-in work budget fall back to greedy wrapping. Trailing whitespace
   is excluded from `line.width`.
 - **Clusters**: ligatures and base+mark/ZWJ combining sequences are grouped
-  into a single `ShapedCluster` with `advance` and ink `bounds` metadata.
+  into a single `ShapedCluster`. Its `bounds` include the positioned outlines'
+  control points, so they can extend beyond the painted ink. For a cluster
+  without outlines, the box spans its `advance` at zero height.
 - **Validation**: `fontSize` and a supplied `lineHeight` must be finite and
   positive; `maxWidth` must be finite (a non-positive `maxWidth` means "no
   wrapping"). NaN/Infinity/negative inputs throw.
@@ -333,7 +335,7 @@ to know which fonts to register and in what order.
   direction) are rejected. (`shape()` still accepts `ttb`/`btt` for a single
   run.)
 - **No ruby / interlinear annotation layout.** Only glyph IDs, positions,
-  advances, and (metrics-derived) cluster bounding boxes come out of
+  advances, and cluster control bounds come out of
   `layoutParagraph`. Vector outlines are available separately via
   `glyphOutline` (see above); a renderer can request them for the glyph IDs it
   shaped.

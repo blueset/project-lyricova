@@ -168,10 +168,10 @@ export interface SourceRange {
 }
 
 /**
- * Axis-aligned ink bounding box of a cluster's glyphs, in the same units as
- * the glyph advances, relative to the cluster's pen origin. `y` follows the
- * font convention (positive up from the baseline). For animation / paint
- * mapping / hit-testing without rasterizing outlines.
+ * Bounds of the positioned outlines, including control points, relative to
+ * the cluster's pen origin. Units match the glyph advances and `y` is positive
+ * up from the baseline. A cluster without outlines spans its advance at zero
+ * height. These bounds can extend beyond the painted ink.
  */
 export interface ClusterBounds {
   xMin: number;
@@ -205,7 +205,7 @@ export interface ShapedCluster {
   x: number;
   /** Total horizontal advance of the cluster. */
   advance: number;
-  /** Ink bounding box of the cluster's glyphs, relative to the cluster origin. */
+  /** Control bounds relative to the cluster origin. */
   bounds: ClusterBounds;
   /** Whether every source character of this cluster is whitespace. */
   isWhitespace: boolean;
@@ -313,7 +313,7 @@ export interface ParagraphRequest {
   script?: string | null;
   /** Explicit BCP-47 language tag, or omitted/`null` to guess per run. */
   language?: string | null;
-  /** HarfBuzz-style feature strings, e.g. `"liga=1"`, `"-kern"`. */
+  /** HarfBuzz features with ranges in the original text (see {@link ShapeRequest.features}). */
   features?: string[];
   /** Variable-font axis settings, e.g. `"wght=650"`. */
   variations?: string[];
@@ -465,7 +465,7 @@ export interface GlyphOutlineRequest {
 export interface GlyphOutline {
   /** Drawing commands in order, already scaled to `fontSize` (y-up). */
   commands: PathCommand[];
-  /** Tight ink bounding box of the outline, in the same units as `commands`. */
+  /** Bounds enclosing the path and its control points, in the same units as `commands`. */
   bounds: GlyphBounds;
   /** The font's units-per-em (design grid), for reference / re-scaling. */
   unitsPerEm: number;

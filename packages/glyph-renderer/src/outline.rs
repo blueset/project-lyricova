@@ -1,7 +1,7 @@
 //! Scalable glyph *outline* extraction from the same Fontations font used for shaping.
 //!
 //! Where [`crate::shaping`] and [`crate::layout`] answer "*which* glyph goes
-//! *where*" (glyph ids, advances, cluster ranges, metrics-derived bounds),
+//! *where*" (glyph ids, advances, cluster ranges, control bounds),
 //! this module answers "*what does a glyph look like*": it returns the glyph's
 //! filled contour as a list of [`PathCommand`]s (move/line/quadratic/cubic/
 //! close) plus the control-point bounds, both already scaled to the requested
