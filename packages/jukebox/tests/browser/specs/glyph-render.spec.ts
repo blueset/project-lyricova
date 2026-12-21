@@ -156,10 +156,8 @@ test("renders stable white-on-black glyphs (per-browser screenshot)", async ({
 test("draws every Latin letter of the production chain, including high-gvar glyphs", async ({
   page,
 }) => {
-  // Regression: `ttf-parser` keeps a glyph's `gvar` tuples in a fixed 32-slot
-  // stack buffer unless its `gvar-alloc` feature is on, and silently outlines
-  // nothing past that. Mona Sans VF needs 35 tuples for `e` and `f`, so both
-  // used to vanish from rendered text while every other letter drew normally.
+  // Mona Sans VF needs 35 gvar tuples for `e` and `f`. Both used to vanish
+  // when the old parser ran out of space for variation data.
   const letters = "abcdefghijklmnopqrstuvwxyz";
   const blank: string[] = [];
 

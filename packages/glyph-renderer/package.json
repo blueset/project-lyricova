@@ -2,7 +2,7 @@
   "name": "@lyricova/glyph-renderer",
   "version": "0.1.0",
   "private": true,
-  "description": "WASM text shaping/layout proof of concept for Project Lyricova (rustybuzz-backed).",
+  "description": "WASM text shaping/layout proof of concept for Project Lyricova (HarfRust and Fontations).",
   "type": "module",
   "main": "build/index.js",
   "module": "build/index.js",

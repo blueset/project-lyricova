@@ -115,7 +115,7 @@ impl GlyphShaper {
     ///
     /// The three `typo*` fields are `null` in JS when the font has no `OS/2`
     /// table to read them from. Throws a `ShapeError` (see `ts/types.ts`) if
-    /// `font_id` is not registered or its bytes fail to re-parse.
+    /// `font_id` is not registered or the font's line metrics are invalid.
     #[wasm_bindgen(js_name = fontMetrics)]
     pub fn font_metrics(&self, font_id: FontId) -> Result<JsValue, JsValue> {
         let metrics = self.registry.font_metrics(font_id).map_err(to_js_error)?;
@@ -149,7 +149,7 @@ impl GlyphShaper {
     }
 
     /// Extracts a single registered font glyph's scalable vector outline
-    /// (path commands + tight bounds), scaled to `request.fontSize`, with `y`
+    /// (path commands + control bounds), scaled to `request.fontSize`, with `y`
     /// pointing up (font convention). `request` must match the TypeScript
     /// `GlyphOutlineRequest` type in `ts/types.ts`; the returned value matches
     /// `GlyphOutline`, or `null` when the glyph has no monochrome outline

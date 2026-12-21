@@ -12,11 +12,10 @@ links out rather than repeating the detail already written elsewhere.
 
 ## Select it
 
-Open the jukebox player, use the lyrics-module dropdown (top of the lyrics
-view, rendered by `LyricsSwitchButton`), and pick **"Glyph Canvas (PoC)"** from
-the list (`MODULE_LIST` in `src/app/(public)/page.tsx`). The module is loaded
-via `next/dynamic({ ssr: false })` so neither the WASM shaper nor its fonts are
-fetched until it's actually selected.
+Open the jukebox player and choose **Alpha → Glyph (PoC)** in the lyrics
+module dropdown. [Ringoll Canvas](./ringoll-canvas.md) uses the same glyph
+engine. Both are loaded via `next/dynamic({ ssr: false })` so the WASM shaper
+and its fonts aren't fetched until a canvas mode needs them.
 
 ## Platform conclusion (July 2026)
 
@@ -43,24 +42,20 @@ cross-checks its cluster geometry against the WASM shaper's own output,
 reporting `"unavailable"` (not an error) on any browser that lacks it — see the
 doc comments on both files. Production rendering never touches this API.
 
-## Selected architecture: rustybuzz + WASM
+## Selected architecture: HarfRust + Fontations + WASM
 
 Given no native option, the PoC ships its own shaping/layout via a Rust/
 wasm-bindgen crate, `@lyricova/glyph-renderer`, built on
-[`rustybuzz`](https://github.com/harfbuzz/rustybuzz). The full rationale —
-including why the evaluation-brief's first candidate,
-[`cosmic-text`](https://github.com/pop-os/cosmic-text), couldn't meet the
-required contract (no way to express explicit direction/script/language/
-feature/variation overrides in its public `Attrs` API) — is written up in
-[`packages/glyph-renderer/README.md` § "Why `rustybuzz`, not
-`cosmic-text`"](../packages/glyph-renderer/README.md#why-rustybuzz-not-cosmic-text).
+[HarfRust](https://github.com/harfbuzz/harfrust). The shaper, font fallback,
+metrics and vector paths share the same parsed Fontations font. See
+[the engine rationale and original `cosmic-text` trial](../packages/glyph-renderer/README.md#why-harfrust-and-fontations).
 Two other options were considered and rejected without a full build-out:
 
 - **CanvasKit** (Skia's WASM build) ships a full alternate rendering pipeline
   (its own canvas/GPU backend), not a shaping library — adopting it would mean
   replacing the Canvas2D/DOM stack every other lyrics module in this repo
   already uses, for a multi-megabyte WASM binary several times the size of
-  the ~830 KB `rustybuzz`-based module (see measured sizes below). It didn't
+  the original WASM module. It didn't
   fit the brief's "thin, embeddable shaping library" contract.
 - **Native platform text APIs** were ruled out for the reason above: nothing
   cross-browser exposes shaped-cluster geometry to animate against.
@@ -70,7 +65,7 @@ Two other options were considered and rejected without a full build-out:
 ```mermaid
 flowchart TD
   subgraph Build["Build and artifact lifecycle"]
-    Rust["Rust crate<br/>rustybuzz + bidi + line breaking + outlines"]
+    Rust["Rust crate<br/>HarfRust + Fontations + bidi + line breaking"]
     WasmPack["wasm-pack"]
     Bindings["Generated WASM binary<br/>and wasm-bindgen JS"]
     Wrapper["Typed TypeScript wrapper"]
@@ -356,7 +351,7 @@ Shaping/layout (in `@lyricova/glyph-renderer`; see its README for full detail):
   and Greek shape correctly under one font).
 - **Ligatures & combining sequences**: grouped into single `ShapedCluster`s
   (never split for animation or fallback).
-- **Line breaking**: UAX #14 (`unicode-linebreak`) with greedy and balanced
+- **Line breaking**: UAX #14 (`uniworld`) with greedy and balanced
   strategies. Glyph Canvas uses balanced wrapping, which preserves the greedy
   line count while redistributing legal breakpoints to reduce width variance.
   `noBreakRanges` still keeps a ruby-annotated base run unsplit.
@@ -370,11 +365,10 @@ Shaping/layout (in `@lyricova/glyph-renderer`; see its README for full detail):
   this MVP. Thai is selected unambiguously by script.
 - **Font fallback**: explicit, deterministic, per-grapheme-cluster (see
   above).
-- **Variable-font outlines**: `ttf-parser`'s `gvar-alloc` feature is enabled
-  (see `packages/glyph-renderer/Cargo.toml`). Without it, a glyph needing more
-  than 32 `gvar` variation tuples silently outlines nothing — Mona Sans VF needs
-  35 for `e` and `f`, which made both letters vanish from rendered Latin text
-  while every other glyph drew normally.
+- **Variable-font outlines**: the renderer uses unhinted outlines at the same
+  axis settings as the shaper. The Mona Sans VF regression still exercises
+  `e` and `f`: their 35 `gvar` tuples exceeded the former parser's default
+  buffer and made those letters disappear.
 
 Jukebox integration layer (`src/components/public/lyrics/glyph/`):
 
@@ -404,14 +398,13 @@ Jukebox integration layer (`src/components/public/lyrics/glyph/`):
 | Jukebox browser/E2E tests          | `npm run test:browser -w @lyricova/jukebox` (Playwright: `chromium`, `firefox`, emulated `mobile-chromium`)                                                               |
 | Real Android device acceptance     | see [`packages/jukebox/tests/browser/DEVICE-TESTING.md`](../packages/jukebox/tests/browser/DEVICE-TESTING.md)                                                             |
 
-### Measured numbers (this environment)
+### Measured numbers (December 2026, Linux)
 
-- `cargo test`: 87/87 passing (55 layout + 6 metrics + 10 outline + 16 shaping).
-- API Vitest suite: 147 passing across 14 files.
-- Jukebox Vitest suite: 438 passing and 1 skipped across 35 files.
-- Playwright suite: 83 passing across Chromium, Firefox, and emulated mobile
-  Chromium.
-- Served WASM binary: 871,236 bytes (~851 KiB).
+- `cargo test`: 90 passing (56 layout + 7 metrics + 10 outline + 17 shaping).
+- Playwright: 83 glyph cases across Chromium, Firefox and emulated mobile Chromium.
+- Served WASM binary: 1,150,771 bytes (477,748 gzip), up from 901,659 bytes
+  (367,979 gzip). The separate Skrifa scaler trial took 569,268 bytes gzip,
+  with identical paths to the shared unhinted outliner in the comparison.
 - Font payloads (all Source Han and PlanGothic members are `eagerFetch: false`
   and fetched lazily, per line, only when a line's coverage needs them):
   `inter-variable-ttf` 879,708 bytes,
@@ -426,8 +419,8 @@ Jukebox integration layer (`src/components/public/lyrics/glyph/`):
   `plangothic-p1-regular-ttf` 20,410,664 bytes (~19.5 MiB), and
   `plangothic-p2-regular-ttf` 12,459,248 bytes (~11.9 MiB).
 - Playwright `@smoke` perf budget (`glyph-smoke.spec.ts`, desktop Chromium):
-  150 frames, one shaping pass (`shapeCalls === 1`), avg **~0.125 ms/frame**
-  (max ~2.9 ms), against a generous 8 ms/frame budget — outline-cache misses
+  150 frames, one shaping pass (`shapeCalls === 1`), avg **~0.12 ms/frame**
+  (max ~3.3 ms), against a generous 8 ms/frame budget — outline-cache misses
   stop after the first frame, hits climb every frame after.
 
 ### Real Android device testing is not available here

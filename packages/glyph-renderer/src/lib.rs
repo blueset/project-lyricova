@@ -1,12 +1,12 @@
 //! `glyph-renderer`: a WASM text shaping/layout proof of concept for
-//! Project Lyricova, backed by [`rustybuzz`] (a pure-Rust HarfBuzz port).
+//! Project Lyricova, backed by [`harfrust`] and [`read_fonts`].
 //!
 //! See the crate-level docs on [`shaping`] for the single-run shaping engine
 //! and [`layout`] for the deterministic horizontal paragraph layout (bidi,
 //! UAX #14 line breaking, width wrapping, and safe cluster grouping) built on
 //! top of it, [`outline`] for scalable per-glyph vector outline extraction,
 //! and the package `README.md` for build instructions and the rationale behind
-//! choosing rustybuzz over `cosmic-text`.
+//! choosing HarfRust over `cosmic-text`.
 
 pub mod bindings;
 pub mod layout;

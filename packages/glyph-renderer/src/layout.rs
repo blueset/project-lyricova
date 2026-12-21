@@ -9,8 +9,8 @@
 //!    run is shaped with the correct direction. Lines are reordered into
 //!    visual order (rule L2) while every cluster keeps its logical source
 //!    range.
-//! 2. **Grapheme-cluster-aware font fallback** - inherited from
-//!    [`crate::shaping::segment_by_fallback`]: a base character and its
+//! 2. **Grapheme-cluster-aware font fallback** - shared with
+//!    [`crate::shaping`]: a base character and its
 //!    combining marks / ZWJ sequence are never split across two fonts.
 //! 3. **UAX #14 line breaking** - legal break opportunities come from the
 //!    [`uniworld`] crate; [`line_break_opportunities`] exposes them
@@ -27,8 +27,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::str::FromStr;
 
-use rustybuzz::ttf_parser::GlyphId;
-use rustybuzz::{BufferClusterLevel, Direction as HbDirection, Face, Language, Script};
+use harfrust::{Buffer, ClusterLevel, Direction as HbDirection, Language, Script};
+use read_fonts::model::{glyph::outline::ControlBoundsSink, Font};
 use serde::{Deserialize, Serialize};
 use unicode_bidi::{BidiInfo, Level, ParagraphInfo};
 use unicode_script::{Script as UScript, UnicodeScript};
@@ -64,10 +64,10 @@ impl SourceRange {
     }
 }
 
-/// Axis-aligned bounding box of a cluster's glyphs, in the same units as the
-/// glyph advances, relative to the cluster's pen origin. `y` follows the
-/// HarfBuzz/font convention (positive up from the baseline). Useful for
-/// animation and hit-testing / paint mapping without rasterizing outlines.
+/// Bounds of the positioned outlines, including control points, relative to
+/// the cluster's pen origin. Units match the glyph advances and `y` is positive
+/// up from the baseline. A cluster without outlines spans its advance at zero
+/// height. These bounds can extend beyond the painted ink.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClusterBounds {
@@ -101,7 +101,7 @@ pub struct ShapedCluster {
     pub x: f32,
     /// Total horizontal advance of the cluster.
     pub advance: f32,
-    /// Ink bounding box of the cluster's glyphs relative to the cluster origin.
+    /// Control bounds relative to the cluster origin.
     pub bounds: ClusterBounds,
     /// Whether every source character of this cluster is whitespace.
     pub is_whitespace: bool,
@@ -382,13 +382,11 @@ pub fn layout_paragraph(
     let base_direction = direction_of(resolved_base);
 
     // Optional explicit script/language shared by every run.
-    let explicit_script = match &request.script {
-        Some(s) => Some(
-            <Script as std::str::FromStr>::from_str(s)
-                .map_err(|_| ShapeError::InvalidInput(format!("invalid script tag: {s}")))?,
-        ),
-        None => None,
-    };
+    let explicit_script = request
+        .script
+        .as_deref()
+        .map(shaping::parse_script)
+        .transpose()?;
     let explicit_language = match &request.language {
         Some(l) => Some(
             <Language as std::str::FromStr>::from_str(l)
@@ -415,11 +413,8 @@ pub fn layout_paragraph(
         };
 
         for segment in shaping::segment_by_fallback(text, run_start..run_end, &faces) {
-            let (font_id, face) = &faces[segment.font_index];
-            let mut metrics_face = face.clone();
-            if !variations.is_empty() {
-                metrics_face.set_variations(&variations);
-            }
+            let (font_id, face) = faces[segment.font_index];
+            let instance = shaping::font_instance(face, &variations);
 
             // Report absent/degraded coverage (including significant marks a
             // base-only fallback font cannot render) at scalar granularity.
@@ -427,8 +422,7 @@ pub fn layout_paragraph(
                 missing_font_ranges.push(SourceRange::new(start, end, &utf16));
             }
 
-            let scale = request.font_size / (face.units_per_em().max(1) as f32);
-            let language = explicit_language.clone();
+            let scale = request.font_size / f32::from(face.units_per_em());
 
             // Split the font segment further by script so mixed same-font,
             // same-direction scripts (e.g. Latin + Greek) shape correctly.
@@ -443,28 +437,27 @@ pub fn layout_paragraph(
                 let glyphs = shaping::shape_segment(
                     text,
                     &sub,
-                    face,
-                    *font_id,
-                    &variations,
+                    &instance,
+                    font_id,
                     hb_direction,
                     script,
-                    language.as_ref(),
+                    explicit_language.as_ref(),
                     &features,
                     request.font_size,
-                    BufferClusterLevel::MonotoneGraphemes,
+                    ClusterLevel::MonotoneGraphemes,
                     &utf16,
-                );
+                )?;
 
                 let script_tag = script.tag().to_string();
                 let mut run_clusters = group_clusters(
                     glyphs,
                     text,
                     level.number(),
-                    *font_id,
+                    font_id,
                     &script_tag,
-                    &metrics_face,
+                    &instance,
                     scale,
-                );
+                )?;
                 // Buffer order is reversed for RTL; sort ascending by source so
                 // the global cluster list is always in logical order.
                 run_clusters.sort_by_key(|c| c.utf8_start);
@@ -479,11 +472,11 @@ pub fn layout_paragraph(
     apply_range_advances(&mut clusters, &range_advances);
 
     // --- Vertical metrics from the primary font. ---
-    let primary = &faces[0].1;
-    let scale = request.font_size / (primary.units_per_em().max(1) as f32);
-    let ascent = primary.ascender() as f32 * scale;
-    let descent = -(primary.descender() as f32) * scale;
-    let line_gap = primary.line_gap() as f32 * scale;
+    let primary = registry.font_metrics(faces[0].0)?;
+    let scale = request.font_size / f32::from(primary.units_per_em);
+    let ascent = f32::from(primary.ascender) * scale;
+    let descent = -f32::from(primary.descender) * scale;
+    let line_gap = f32::from(primary.line_gap) * scale;
     let line_height = request.line_height.unwrap_or(ascent + descent + line_gap);
 
     // --- Break into lines (logical order) then reorder each visually. ---
@@ -563,12 +556,12 @@ fn next_char_boundary(text: &str, byte: usize) -> usize {
         .unwrap_or(text.len())
 }
 
-/// Guesses a script for a run substring using rustybuzz's Unicode heuristic.
+/// Guesses a script for a run substring using HarfRust's Unicode heuristic.
 fn guess_script(run: &str) -> Script {
-    let mut buffer = rustybuzz::UnicodeBuffer::new();
+    let mut buffer = Buffer::new();
     buffer.push_str(run);
     buffer.guess_segment_properties();
-    buffer.script()
+    buffer.script().unwrap_or(Script::UNKNOWN)
 }
 
 /// Maps a Unicode bidi embedding level to a horizontal text direction.
@@ -622,9 +615,9 @@ fn script_runs(text: &str, range: Range<usize>) -> Vec<(usize, usize, UScript)> 
     runs
 }
 
-/// Converts a resolved Unicode script into a rustybuzz script for shaping.
+/// Converts a resolved Unicode script into a HarfRust script for shaping.
 /// A run that resolved to `Common`/`Inherited` (no strong character) defers
-/// to rustybuzz's own heuristic on the substring.
+/// to HarfRust's own heuristic on the substring.
 fn resolve_script(uscript: UScript, run: &str) -> Script {
     if uscript == UScript::Common || uscript == UScript::Inherited {
         return guess_script(run);
@@ -633,7 +626,7 @@ fn resolve_script(uscript: UScript, run: &str) -> Script {
 }
 
 /// Groups a run's glyphs (buffer order) into clusters by shared cluster start,
-/// computing per-cluster advance, ink bounds, and whitespace flag. Clusters
+/// computing per-cluster advance, control bounds, and whitespace flag. Clusters
 /// whose source is entirely non-drawable controls (LF/CR/LS/PS, bidi format
 /// controls) keep their source range but emit no glyph and no advance.
 #[allow(clippy::too_many_arguments)]
@@ -643,15 +636,15 @@ fn group_clusters(
     level: u8,
     font_id: FontId,
     script_tag: &str,
-    face: &Face<'_>,
+    face: &Font,
     scale: f32,
-) -> Vec<RawCluster> {
+) -> Result<Vec<RawCluster>, ShapeError> {
     let mut clusters: Vec<RawCluster> = Vec::new();
 
     for glyph in glyphs {
         match clusters.last_mut() {
             Some(cluster) if cluster.utf8_start == glyph.cluster => {
-                accumulate_glyph(cluster, &glyph, face, scale);
+                accumulate_glyph(cluster, &glyph, face, scale)?;
                 cluster.glyphs.push(glyph);
             }
             _ => {
@@ -683,7 +676,7 @@ fn group_clusters(
                     leading_space: 0.0,
                     trailing_space: 0.0,
                 };
-                accumulate_glyph(&mut cluster, &glyph, face, scale);
+                accumulate_glyph(&mut cluster, &glyph, face, scale)?;
                 cluster.glyphs.push(glyph);
                 clusters.push(cluster);
             }
@@ -712,29 +705,32 @@ fn group_clusters(
         }
     }
 
-    clusters
+    Ok(clusters)
 }
 
-/// Adds a glyph's advance to `cluster` and unions its ink bounding box into
+/// Adds a glyph's advance to `cluster` and unions its control bounds into
 /// the cluster bounds (at the cluster-local pen position).
 fn accumulate_glyph(
     cluster: &mut RawCluster,
     glyph: &PositionedGlyph,
-    face: &Face<'_>,
+    face: &Font,
     scale: f32,
-) {
+) -> Result<(), ShapeError> {
     let pen = cluster.advance;
-    if let Some(bbox) = face.glyph_bounding_box(GlyphId(glyph.glyph_id as u16)) {
-        let x0 = pen + glyph.x_offset + bbox.x_min as f32 * scale;
-        let x1 = pen + glyph.x_offset + bbox.x_max as f32 * scale;
-        let y0 = glyph.y_offset + bbox.y_min as f32 * scale;
-        let y1 = glyph.y_offset + bbox.y_max as f32 * scale;
+    let mut bounds = ControlBoundsSink::new();
+    crate::outline::draw_glyph(face, glyph.glyph_id, &mut bounds)?;
+    if let Some(bbox) = bounds.bounding_box() {
+        let x0 = pen + glyph.x_offset + bbox.x_min * scale;
+        let x1 = pen + glyph.x_offset + bbox.x_max * scale;
+        let y0 = glyph.y_offset + bbox.y_min * scale;
+        let y1 = glyph.y_offset + bbox.y_max * scale;
         cluster.bounds.x_min = cluster.bounds.x_min.min(x0);
         cluster.bounds.x_max = cluster.bounds.x_max.max(x1);
         cluster.bounds.y_min = cluster.bounds.y_min.min(y0);
         cluster.bounds.y_max = cluster.bounds.y_max.max(y1);
     }
     cluster.advance += glyph.x_advance;
+    Ok(())
 }
 
 /// Builds a byte-index -> mandatory map of UAX #14 break opportunities.

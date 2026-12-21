@@ -1,4 +1,4 @@
-//! Core, WASM-independent text shaping engine backed by [`rustybuzz`].
+//! Core, WASM-independent text shaping engine backed by [`harfrust`].
 //!
 //! Nothing in this module depends on `wasm-bindgen`, so it can be built and
 //! exercised with a plain `cargo test` on the host target. [`crate::bindings`]
@@ -23,9 +23,14 @@ use std::fmt;
 use std::ops::Range;
 use std::str::FromStr;
 
-use rustybuzz::{
-    BufferClusterLevel, Direction as HbDirection, Face, Feature, Language, Script, UnicodeBuffer,
-    Variation,
+use harfrust::{
+    Buffer, ClusterLevel, Direction as HbDirection, Feature, Language, ParseSetting, Script,
+    ShapeOptions, ShaperFont,
+};
+use read_fonts::{
+    model::{Font, Variation},
+    tables::os2::SelectionFlags,
+    TableProvider,
 };
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
@@ -37,7 +42,7 @@ pub type FontId = u32;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "detail", rename_all = "camelCase")]
 pub enum ShapeError {
-    /// The provided bytes could not be parsed as a font by `ttf-parser`.
+    /// The provided bytes could not be parsed as a font.
     InvalidFont,
     /// A font id referenced by a [`ShapeRequest`] was never registered.
     UnknownFont(FontId),
@@ -73,7 +78,7 @@ pub enum TextDirection {
     Ttb,
     Btt,
     /// Resolve the direction heuristically from the dominant script of the
-    /// input text (delegates to `rustybuzz`'s `guess_segment_properties`).
+    /// input text (delegates to `harfrust`'s `guess_segment_properties`).
     #[default]
     Auto,
 }
@@ -190,7 +195,7 @@ pub struct ShapeResult {
 #[serde(rename_all = "camelCase")]
 pub struct FontMetrics {
     pub units_per_em: u16,
-    /// `hhea.ascender` (or the OS/2 usWin/typo fallback ttf-parser applies).
+    /// `hhea.ascender` (or the OS/2 usWin/typo fallback).
     pub ascender: i16,
     /// `hhea.descender`, negative below the baseline.
     pub descender: i16,
@@ -203,19 +208,14 @@ pub struct FontMetrics {
     pub typo_line_gap: Option<i16>,
 }
 
-struct FontEntry {
-    bytes: Vec<u8>,
-    face_index: u32,
-}
-
-/// Holds registered font byte buffers, keyed by an opaque [`FontId`].
+/// Holds parsed fonts, keyed by an opaque [`FontId`].
 ///
 /// Fonts are supplied entirely as in-memory byte buffers (e.g. `fetch()`ed
 /// by the host page) - there is no filesystem or system font catalog access,
 /// which keeps this deterministic and portable to `wasm32-unknown-unknown`.
 #[derive(Default)]
 pub struct FontRegistry {
-    fonts: HashMap<FontId, FontEntry>,
+    fonts: HashMap<FontId, Font>,
     next_id: FontId,
 }
 
@@ -230,12 +230,20 @@ impl FontRegistry {
     ///
     /// Fails with [`ShapeError::InvalidFont`] if the bytes cannot be parsed.
     pub fn register(&mut self, bytes: Vec<u8>, face_index: u32) -> Result<FontId, ShapeError> {
-        if Face::from_slice(&bytes, face_index).is_none() {
+        let font = Font::new(bytes, face_index).ok_or(ShapeError::InvalidFont)?;
+        // Fontations can synthesize missing SFNT metrics. Reject incomplete
+        // fonts instead of accepting a fabricated em grid or glyph range.
+        let head = font.tables().head().map_err(|_| ShapeError::InvalidFont)?;
+        if head.units_per_em() != font.units_per_em()
+            || !matches!(head.index_to_loc_format(), 0 | 1)
+            || font.num_glyphs() == 0
+            || font.tables().hhea().is_err()
+        {
             return Err(ShapeError::InvalidFont);
         }
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
-        self.fonts.insert(id, FontEntry { bytes, face_index });
+        self.fonts.insert(id, font);
         Ok(id)
     }
 
@@ -256,31 +264,67 @@ impl FontRegistry {
         self.fonts.is_empty()
     }
 
-    pub(crate) fn face(&self, id: FontId) -> Result<Face<'_>, ShapeError> {
-        let entry = self.fonts.get(&id).ok_or(ShapeError::UnknownFont(id))?;
-        Face::from_slice(&entry.bytes, entry.face_index).ok_or(ShapeError::InvalidFont)
+    pub(crate) fn face(&self, id: FontId) -> Result<&Font, ShapeError> {
+        self.fonts.get(&id).ok_or(ShapeError::UnknownFont(id))
     }
 
     /// Reads the vertical [`FontMetrics`] of a registered font, in that font's
     /// own design units (see [`FontMetrics`] for turning them em-relative).
     ///
-    /// Fails with [`ShapeError::UnknownFont`] for an unregistered `id` and
-    /// [`ShapeError::InvalidFont`] if the stored bytes fail to re-parse (the
-    /// same errors font resolution reports elsewhere in the crate).
+    /// Fails with [`ShapeError::UnknownFont`] for an unregistered `id`.
     pub fn font_metrics(&self, id: FontId) -> Result<FontMetrics, ShapeError> {
-        // Read metrics off the underlying `ttf_parser` face: its
-        // `units_per_em()` returns the `u16` design grid, whereas the
-        // `rustybuzz` wrapper shadows that accessor with an `i32`.
-        let face = self.face(id)?;
-        let face: &rustybuzz::ttf_parser::Face<'_> = face.as_ref();
+        let font = self.face(id)?;
+        let tables = font.tables();
+        let hhea = tables.hhea().map_err(|_| ShapeError::InvalidFont)?;
+        let os2 = tables.os2().ok();
+        let mut ascender = hhea.ascender().to_i16();
+        let mut descender = hhea.descender().to_i16();
+        let mut line_gap = hhea.line_gap().to_i16();
+
+        // The normalized line box loses signed sTypo values and only falls
+        // back when *both* extents are zero. Some bundled subsets zero just one.
+        if let Some(table) = &os2 {
+            let typo_ascent = table.s_typo_ascender();
+            let typo_descent = table.s_typo_descender();
+            if table.version() >= 4
+                && table
+                    .fs_selection()
+                    .contains(SelectionFlags::USE_TYPO_METRICS)
+            {
+                ascender = typo_ascent;
+                descender = typo_descent;
+                line_gap = table.s_typo_line_gap();
+            } else if ascender == 0 || descender == 0 {
+                line_gap = if typo_ascent != 0 || typo_descent != 0 {
+                    table.s_typo_line_gap()
+                } else {
+                    0
+                };
+                if ascender == 0 {
+                    ascender = if typo_ascent != 0 {
+                        typo_ascent
+                    } else {
+                        i16::try_from(table.us_win_ascent()).map_err(|_| ShapeError::InvalidFont)?
+                    };
+                }
+                if descender == 0 {
+                    descender = if typo_descent != 0 {
+                        typo_descent
+                    } else {
+                        i16::try_from(-i32::from(table.us_win_descent()))
+                            .map_err(|_| ShapeError::InvalidFont)?
+                    };
+                }
+            }
+        }
         Ok(FontMetrics {
-            units_per_em: face.units_per_em(),
-            ascender: face.ascender(),
-            descender: face.descender(),
-            line_gap: face.line_gap(),
-            typo_ascender: face.typographic_ascender(),
-            typo_descender: face.typographic_descender(),
-            typo_line_gap: face.typographic_line_gap(),
+            units_per_em: font.units_per_em(),
+            ascender,
+            descender,
+            line_gap,
+            typo_ascender: os2.as_ref().map(|m| m.s_typo_ascender()),
+            typo_descender: os2.as_ref().map(|m| m.s_typo_descender()),
+            typo_line_gap: os2.as_ref().map(|m| m.s_typo_line_gap()),
         })
     }
 
@@ -291,15 +335,24 @@ impl FontRegistry {
     pub(crate) fn resolve_faces(
         &self,
         font_ids: &[FontId],
-    ) -> Result<Vec<(FontId, Face<'_>)>, ShapeError> {
+    ) -> Result<Vec<(FontId, &Font)>, ShapeError> {
         if font_ids.is_empty() {
             return Err(ShapeError::EmptyFontChain);
         }
+
         let mut faces = Vec::with_capacity(font_ids.len());
         for &id in font_ids {
             faces.push((id, self.face(id)?));
         }
         Ok(faces)
+    }
+}
+
+pub(crate) fn font_instance(font: &Font, variations: &[Variation]) -> Font {
+    if variations.is_empty() {
+        font.clone()
+    } else {
+        font.instance_builder().variations(variations).build()
     }
 }
 
@@ -344,28 +397,28 @@ pub fn shape(registry: &FontRegistry, request: &ShapeRequest) -> Result<ShapeRes
     };
 
     for segment in ordered {
-        let (font_id, face) = &faces[segment.font_index];
+        let (font_id, face) = faces[segment.font_index];
+        let instance = font_instance(face, &variations);
         let run = shape_segment(
             &request.text,
             segment,
-            face,
-            *font_id,
-            &variations,
+            &instance,
+            font_id,
             direction,
             script,
             language.as_ref(),
             &features,
             request.font_size,
-            BufferClusterLevel::MonotoneCharacters,
+            ClusterLevel::MonotoneCharacters,
             &utf16,
-        );
+        )?;
         glyphs.extend(run);
     }
 
     // Report ranges whose significant scalars the assigned font cannot render
     // (absent or degraded coverage), in logical order.
     for segment in &segments {
-        let (_, face) = &faces[segment.font_index];
+        let (_, face) = faces[segment.font_index];
         for (start, end) in uncovered_ranges(&request.text, segment.start..segment.end, face) {
             missing_font_ranges.push((start, end));
         }
@@ -464,7 +517,7 @@ pub(crate) struct FallbackSegment {
 pub(crate) fn segment_by_fallback(
     text: &str,
     range: Range<usize>,
-    faces: &[(FontId, Face<'_>)],
+    faces: &[(FontId, &Font)],
 ) -> Vec<FallbackSegment> {
     let mut segments: Vec<FallbackSegment> = Vec::new();
 
@@ -490,7 +543,7 @@ pub(crate) fn segment_by_fallback(
 
 /// Picks the fallback font for a single extended grapheme cluster. See
 /// [`segment_by_fallback`] for the resolution order.
-fn resolve_font_index(faces: &[(FontId, Face<'_>)], grapheme: &str) -> usize {
+fn resolve_font_index(faces: &[(FontId, &Font)], grapheme: &str) -> usize {
     // "Significant" scalars drive coverage decisions; default-ignorable and
     // non-drawable format controls (ZWJ, variation selectors, bidi controls,
     // line/paragraph separators, ...) are routinely absent from fonts and
@@ -506,17 +559,18 @@ fn resolve_font_index(faces: &[(FontId, Face<'_>)], grapheme: &str) -> usize {
         return 0;
     }
 
-    if let Some(index) = faces
-        .iter()
-        .position(|(_, face)| significant.iter().all(|&c| face.glyph_index(c).is_some()))
-    {
+    if let Some(index) = faces.iter().position(|(_, face)| {
+        significant
+            .iter()
+            .all(|&c| face.charmap().map_unicode(c).is_some())
+    }) {
         return index;
     }
 
     let base = significant[0];
     if let Some(index) = faces
         .iter()
-        .position(|(_, face)| face.glyph_index(base).is_some())
+        .position(|(_, face)| face.charmap().map_unicode(base).is_some())
     {
         return index;
     }
@@ -529,11 +583,7 @@ fn resolve_font_index(faces: &[(FontId, Face<'_>)], grapheme: &str) -> usize {
 /// degraded coverage, including significant combining marks a base-only
 /// fallback font cannot render. Adjacent uncovered scalars are merged.
 /// Default-ignorable and non-drawable control scalars are never reported.
-pub(crate) fn uncovered_ranges(
-    text: &str,
-    range: Range<usize>,
-    face: &Face<'_>,
-) -> Vec<(u32, u32)> {
+pub(crate) fn uncovered_ranges(text: &str, range: Range<usize>, face: &Font) -> Vec<(u32, u32)> {
     let mut out: Vec<(u32, u32)> = Vec::new();
     for (offset, ch) in text[range.clone()].char_indices() {
         let start = (range.start + offset) as u32;
@@ -541,7 +591,7 @@ pub(crate) fn uncovered_ranges(
         if is_ignorable_for_coverage(ch) {
             continue;
         }
-        if face.glyph_index(ch).is_none() {
+        if face.charmap().map_unicode(ch).is_none() {
             match out.last_mut() {
                 Some(last) if last.1 == start => last.1 = end,
                 _ => out.push((start, end)),
@@ -610,22 +660,21 @@ pub(crate) fn is_default_ignorable(ch: char) -> bool {
 
 /// Resolves direction/script/language for the whole request: explicit values
 /// win; anything left unset is filled in once (for the whole run) using
-/// `rustybuzz`'s Unicode-based guess so every fallback segment shapes with
+/// HarfRust's Unicode-based guess so every fallback segment shapes with
 /// consistent properties.
 fn resolve_segment_properties(
     text: &str,
     request: &ShapeRequest,
 ) -> Result<(HbDirection, Script, Option<Language>), ShapeError> {
-    let mut probe = UnicodeBuffer::new();
+    let mut probe = Buffer::new();
     probe.push_str(text);
     probe.guess_segment_properties();
 
     let direction = request.direction.to_hb(probe.direction());
 
     let script = match &request.script {
-        Some(s) => Script::from_str(s)
-            .map_err(|_| ShapeError::InvalidInput(format!("invalid script tag: {s}")))?,
-        None => probe.script(),
+        Some(s) => parse_script(s)?,
+        None => probe.script().unwrap_or(Script::UNKNOWN),
     };
 
     let language = match &request.language {
@@ -633,10 +682,20 @@ fn resolve_segment_properties(
             Language::from_str(l)
                 .map_err(|_| ShapeError::InvalidInput(format!("invalid language tag: {l}")))?,
         ),
-        None => probe.language(),
+        None => probe.language().cloned(),
     };
 
     Ok((direction, script, language))
+}
+
+pub(crate) fn parse_script(tag: &str) -> Result<Script, ShapeError> {
+    // HarfRust maps an empty string to Zzzz. Only an omitted tag requests inference.
+    match Script::from_str(tag) {
+        Ok(script) if !tag.is_empty() => Ok(script),
+        _ => Err(ShapeError::InvalidInput(format!(
+            "invalid script tag: {tag}"
+        ))),
+    }
 }
 
 pub(crate) fn parse_features(features: &[String]) -> Result<Vec<Feature>, ShapeError> {
@@ -653,46 +712,14 @@ pub(crate) fn parse_variations(variations: &[String]) -> Result<Vec<Variation>, 
     variations
         .iter()
         .map(|v| {
-            Variation::from_str(v)
+            Variation::parse_setting(v)
                 .map_err(|_| ShapeError::InvalidInput(format!("invalid variation: {v}")))
         })
         .collect()
 }
 
-/// Remaps feature byte ranges (expressed against the original full text)
-/// into a segment's local coordinate space, dropping features that don't
-/// overlap the segment at all. Global features (the default full-text
-/// range) are passed through unchanged.
-fn remap_features(features: &[Feature], seg_start: u32, seg_end: u32) -> Vec<Feature> {
-    features
-        .iter()
-        .filter_map(|f| {
-            let is_global = f.start == 0 && f.end == u32::MAX;
-            if is_global {
-                return Some(*f);
-            }
-            let f_end_exclusive = if f.end == u32::MAX {
-                u32::MAX
-            } else {
-                f.end + 1
-            };
-            let overlap_start = f.start.max(seg_start);
-            let overlap_end = f_end_exclusive.min(seg_end);
-            if overlap_start >= overlap_end {
-                return None;
-            }
-            Some(Feature {
-                tag: f.tag,
-                value: f.value,
-                start: overlap_start - seg_start,
-                end: overlap_end - seg_start - 1,
-            })
-        })
-        .collect()
-}
-
 /// Shapes one fallback segment (`text[segment.start..segment.end]`) against
-/// `face`, applying `variations`, and returns its positioned glyphs in buffer
+/// a font instance, and returns its positioned glyphs in buffer
 /// order with global source cluster ranges filled in both UTF-8 and UTF-16
 /// coordinates. Shared by the single-run [`shape`] entry point and the
 /// paragraph layout engine in [`crate::layout`].
@@ -700,77 +727,53 @@ fn remap_features(features: &[Feature], seg_start: u32, seg_end: u32) -> Vec<Fea
 pub(crate) fn shape_segment(
     text: &str,
     segment: &FallbackSegment,
-    face: &Face<'_>,
+    face: &Font,
     font_id: FontId,
-    variations: &[Variation],
     direction: HbDirection,
     script: Script,
     language: Option<&Language>,
     features: &[Feature],
     font_size: f32,
-    cluster_level: BufferClusterLevel,
+    cluster_level: ClusterLevel,
     utf16: &Utf16Map,
-) -> Vec<PositionedGlyph> {
-    let mut face = face.clone();
-    if !variations.is_empty() {
-        face.set_variations(variations);
+) -> Result<Vec<PositionedGlyph>, ShapeError> {
+    let mut buffer = Buffer::new();
+    // HarfBuzz features use half-open byte ranges. Preserve original offsets
+    // so ranges still cover the last character of a fallback or script run.
+    for (offset, ch) in text[segment.start..segment.end].char_indices() {
+        buffer.push(u32::from(ch), (segment.start + offset) as u32);
     }
-
-    let mut buffer = UnicodeBuffer::new();
-    buffer.push_str(&text[segment.start..segment.end]);
     buffer.set_direction(direction);
-    buffer.set_script(script);
-    if let Some(lang) = language {
-        buffer.set_language(lang.clone());
-    }
+    buffer.set_script(Some(script));
+    buffer.set_language(language.cloned());
     buffer.set_cluster_level(cluster_level);
 
-    let segment_features = remap_features(features, segment.start as u32, segment.end as u32);
-    let output = rustybuzz::shape(&face, &segment_features, buffer);
+    harfrust::shape(
+        &ShaperFont::new(face),
+        &mut buffer,
+        ShapeOptions::new().features(features),
+    )
+    .map_err(|err| ShapeError::InvalidInput(err.to_string()))?;
+    if !buffer.allocation_successful() {
+        return Err(ShapeError::InvalidInput("shaping buffer exhausted".into()));
+    }
 
-    let mut glyphs = Vec::new();
-    append_positioned_glyphs(
-        &output,
-        &face,
-        font_size,
-        segment.start as u32,
-        (segment.end - segment.start) as u32,
-        font_id,
-        utf16,
-        &mut glyphs,
-    );
-    glyphs
-}
-
-#[allow(clippy::too_many_arguments)]
-fn append_positioned_glyphs(
-    output: &rustybuzz::GlyphBuffer,
-    face: &Face<'_>,
-    font_size: f32,
-    run_start: u32,
-    run_len: u32,
-    font_id: FontId,
-    utf16: &Utf16Map,
-    out: &mut Vec<PositionedGlyph>,
-) {
-    let upem = (face.units_per_em().max(1)) as f32;
-    let scale = font_size / upem;
-
-    let infos = output.glyph_infos();
-    let positions = output.glyph_positions();
-
+    let scale = font_size / f32::from(face.units_per_em());
+    let infos = buffer.glyph_infos();
+    let mut glyphs = Vec::with_capacity(infos.len());
     let mut cluster_starts: Vec<u32> = infos.iter().map(|info| info.cluster).collect();
     cluster_starts.sort_unstable();
     cluster_starts.dedup();
 
-    for (info, pos) in infos.iter().zip(positions.iter()) {
-        let idx = cluster_starts.partition_point(|&c| c <= info.cluster);
-        let cluster_end_local = cluster_starts.get(idx).copied().unwrap_or(run_len);
+    for (info, pos) in infos.iter().zip(buffer.glyph_positions()) {
+        let cluster = info.cluster;
+        let idx = cluster_starts.partition_point(|&c| c <= cluster);
+        let cluster_end = cluster_starts
+            .get(idx)
+            .copied()
+            .unwrap_or(segment.end as u32);
 
-        let cluster = run_start + info.cluster;
-        let cluster_end = run_start + cluster_end_local;
-
-        out.push(PositionedGlyph {
+        glyphs.push(PositionedGlyph {
             glyph_id: info.glyph_id,
             font_id,
             cluster,
@@ -783,4 +786,5 @@ fn append_positioned_glyphs(
             y_offset: pos.y_offset as f32 * scale,
         });
     }
+    Ok(glyphs)
 }

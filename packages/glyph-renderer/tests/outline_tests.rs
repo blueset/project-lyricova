@@ -240,12 +240,8 @@ fn accepts_variation_strings_on_a_non_variable_font() {
     );
 }
 
-/// Regression: `ttf-parser` keeps a glyph's `gvar` variation tuples in a fixed
-/// 32-slot stack buffer unless its `gvar-alloc` feature is enabled, and
-/// *silently* outlines nothing for any glyph that needs more. Mona Sans VF has
-/// 27 such glyphs at 35 tuples each - including `e` and `f` - so without the
-/// feature every `e` and `f` vanished from rendered Latin text while the rest
-/// of the string drew normally. See the `ttf-parser` entry in `Cargo.toml`.
+/// The old parser silently dropped contours above 32 `gvar` tuples without
+/// an allocation feature. Mona Sans VF needs 35 for both `e` and `f`.
 #[test]
 fn outlines_glyphs_with_more_gvar_tuples_than_fit_on_the_stack() {
     let mut registry = FontRegistry::new();
@@ -269,9 +265,13 @@ fn outlines_glyphs_with_more_gvar_tuples_than_fit_on_the_stack() {
     // which is when the tuple buffer is really exercised.
     let glyph = glyph_id_for(&registry, latin, "e");
     let mut request = outline_request(latin, glyph, 64.0);
+    let default = glyph_outline(&registry, &request).unwrap().unwrap();
     request.variations = vec!["wght=600".to_string()];
     let varied = glyph_outline(&registry, &request)
         .unwrap()
         .expect("varied e has no outline");
     assert!(varied.commands.len() > 10);
+    assert_ne!(varied.commands, default.commands);
+    request.variations.clear();
+    assert_eq!(glyph_outline(&registry, &request).unwrap(), Some(default));
 }

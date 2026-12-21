@@ -33,7 +33,7 @@ export interface ShapeRequest {
   language?: string | null;
   /**
    * HarfBuzz-style feature strings, e.g. `"liga=1"`, `"smcp"`, `"-kern"`,
-   * `"salt[3:5]=2"` (byte-offset range within `text`).
+   * `"salt[3:5]=2"` (half-open UTF-8 byte range within the original `text`).
    */
   features?: string[];
   /** Variable-font axis settings, e.g. `"wght=650"`, `"opsz=18"`. */
@@ -88,8 +88,8 @@ export interface ShapeResult {
  * Fonts carry *two* independent sets of vertical metrics, and on multi-script
  * faces they disagree sharply - which set you pick matters:
  *
- * - `ascender`/`descender`/`lineGap` come from `hhea` (with the OS/2
- *   `usWin`/`usTypo` fallback ttf-parser applies). These are **line-box**
+ * - `ascender`/`descender`/`lineGap` come from `hhea` (with OS/2
+ *   `sTypo`/`usWin` overrides and fallbacks). These are **line-box**
  *   metrics, sized to reserve vertical room, and are often loose - especially
  *   on pan-CJK fonts that must clear tall/deep glyphs across every script.
  * - `typoAscender`/`typoDescender`/`typoLineGap` come from OS/2 `sTypo*`. For a
@@ -168,10 +168,10 @@ export interface SourceRange {
 }
 
 /**
- * Axis-aligned ink bounding box of a cluster's glyphs, in the same units as
- * the glyph advances, relative to the cluster's pen origin. `y` follows the
- * font convention (positive up from the baseline). For animation / paint
- * mapping / hit-testing without rasterizing outlines.
+ * Bounds of the positioned outlines, including control points, relative to
+ * the cluster's pen origin. Units match the glyph advances and `y` is positive
+ * up from the baseline. A cluster without outlines spans its advance at zero
+ * height. These bounds can extend beyond the painted ink.
  */
 export interface ClusterBounds {
   xMin: number;
@@ -205,7 +205,7 @@ export interface ShapedCluster {
   x: number;
   /** Total horizontal advance of the cluster. */
   advance: number;
-  /** Ink bounding box of the cluster's glyphs, relative to the cluster origin. */
+  /** Control bounds relative to the cluster origin. */
   bounds: ClusterBounds;
   /** Whether every source character of this cluster is whitespace. */
   isWhitespace: boolean;
@@ -313,7 +313,7 @@ export interface ParagraphRequest {
   script?: string | null;
   /** Explicit BCP-47 language tag, or omitted/`null` to guess per run. */
   language?: string | null;
-  /** HarfBuzz-style feature strings, e.g. `"liga=1"`, `"-kern"`. */
+  /** HarfBuzz features with ranges in the original text (see {@link ShapeRequest.features}). */
   features?: string[];
   /** Variable-font axis settings, e.g. `"wght=650"`. */
   variations?: string[];
@@ -429,8 +429,8 @@ export type PathCommand =
   | { type: "close" };
 
 /**
- * Axis-aligned tight ink bounding box of a glyph outline, in `fontSize` units
- * with `y` pointing up (font convention). Matches {@link ClusterBounds}.
+ * Axis-aligned bounds of a glyph's endpoints and control points, in `fontSize`
+ * units with `y` pointing up (font convention). Matches {@link ClusterBounds}.
  */
 export interface GlyphBounds {
   xMin: number;
@@ -465,7 +465,7 @@ export interface GlyphOutlineRequest {
 export interface GlyphOutline {
   /** Drawing commands in order, already scaled to `fontSize` (y-up). */
   commands: PathCommand[];
-  /** Tight ink bounding box of the outline, in the same units as `commands`. */
+  /** Bounds enclosing the path and its control points, in the same units as `commands`. */
   bounds: GlyphBounds;
   /** The font's units-per-em (design grid), for reference / re-scaling. */
   unitsPerEm: number;

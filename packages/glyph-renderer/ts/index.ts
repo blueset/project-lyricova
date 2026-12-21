@@ -100,7 +100,7 @@ export class GlyphShaper {
    * {@link FontMetrics}). The three `typo*` fields are `null` when the font has
    * no OS/2 table.
    *
-   * @throws {Error} if `fontId` is not registered or its bytes fail to re-parse.
+   * @throws {Error} if `fontId` is not registered or its line metrics are invalid.
    */
   fontMetrics(fontId: FontId): FontMetrics {
     return this.inner.fontMetrics(fontId) as FontMetrics;
@@ -132,7 +132,7 @@ export class GlyphShaper {
 
   /**
    * Extracts a single registered font glyph's scalable vector outline (path
-   * commands + tight ink bounds), scaled to `request.fontSize`, with `y`
+   * commands + control bounds), scaled to `request.fontSize`, with `y`
    * pointing up (font convention - a canvas renderer flips the axis). Pass the
    * same `variations` you shaped with so the outline lines up with shaped
    * positions. The path commands mirror the Canvas2D `Path2D` API (see

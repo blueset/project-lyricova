@@ -172,6 +172,25 @@ fn kern_feature_toggle_changes_total_advance() {
 }
 
 #[test]
+fn ranged_features_reach_the_last_character_after_multibyte_fallback() {
+    let mut registry = FontRegistry::new();
+    let latin = registry.register(LATIN_FONT.to_vec(), 0).unwrap();
+    let kana = registry.register(KANA_FONT.to_vec(), 0).unwrap();
+    let mut req = request("a\u{3042}a", vec![latin, kana]);
+    req.features = vec!["ss01[4:5]".into()];
+    let result = glyph_renderer::shape(&registry, &req).unwrap();
+    let glyphs = &result.glyphs;
+    assert_eq!(glyphs.len(), 3);
+    assert_eq!(glyphs[1].font_id, kana);
+    assert_eq!((glyphs[2].cluster, glyphs[2].cluster_utf16), (4, 2));
+    assert_ne!(glyphs[0].glyph_id, glyphs[2].glyph_id);
+
+    req.features = vec!["ss01".into()];
+    let alternate = glyph_renderer::shape(&registry, &req).unwrap();
+    assert_eq!(glyphs[2].glyph_id, alternate.glyphs[0].glyph_id);
+}
+
+#[test]
 fn fallback_keeps_a_base_and_mark_grapheme_on_a_single_font() {
     let mut registry = FontRegistry::new();
     let latin = registry.register(LATIN_FONT.to_vec(), 0).unwrap();
