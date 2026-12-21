@@ -1,63 +1,54 @@
-import { render } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { act, render } from "@testing-library/react";
 import Matter from "matter-js";
 import { afterEach, expect, it, vi } from "vitest";
 import Marcacos from "./Marcacos";
 
-const { remove, textBounds, measureText } = vi.hoisted(() => ({
-  remove: vi.fn(),
-  textBounds: vi.fn((char: string) =>
-    char === "😀"
-      ? { x: Infinity, y: Infinity, w: 0, h: -Infinity }
-      : { x: 1, y: -8, w: 6, h: 9 },
-  ),
-  measureText: vi.fn(() => ({
-    actualBoundingBoxLeft: 2,
-    actualBoundingBoxRight: 9,
-    actualBoundingBoxAscent: 8,
-    actualBoundingBoxDescent: 2,
-  })),
-}));
-
-vi.mock("p5", () => ({
-  default: class Sketch {
-    width = 1280;
-    height = 720;
-    TWO_PI = 2 * Math.PI;
-    min = Math.min;
-    max = Math.max;
-    floor = Math.floor;
-    sin = Math.sin;
-    cos = Math.cos;
-    random = () => 0;
-    loadFont = () => ({ textBounds });
-    drawingContext = { measureText };
-    push() {}
-    pop() {}
-    createCanvas() {}
-    color() {}
-    textFont() {}
-    textSize() {}
-    remove = remove;
-    preload!: () => void;
-    setup!: () => void;
-
-    constructor(configure: (sketch: Sketch) => void) {
-      configure(this);
-      this.preload();
-      this.setup();
-    }
-  },
-}));
+const fontBytes = readFileSync(
+  resolve(import.meta.dirname, "../../../public/fonts/marcacosSans.ttf"),
+);
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-  vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function mountVerse(text: string, language: string) {
+  const response = Promise.withResolvers<Response>();
+  const fetchFont = vi.fn<typeof fetch>().mockReturnValue(response.promise);
+  vi.stubGlobal("fetch", fetchFont);
+  const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(17);
+  const measureText = vi.fn(() => ({
+    actualBoundingBoxLeft: 2,
+    actualBoundingBoxRight: 9,
+    actualBoundingBoxAscent: 8,
+    actualBoundingBoxDescent: 2,
+    alphabeticBaseline: 0,
+    emHeightAscent: 8,
+    emHeightDescent: 2,
+    fontBoundingBoxAscent: 8,
+    fontBoundingBoxDescent: 2,
+    hangingBaseline: 8,
+    ideographicBaseline: -2,
+    width: 11,
+  }));
+  const canvas = document.createElement("canvas");
+  Object.defineProperties(canvas, {
+    clientWidth: { value: 1280 },
+    clientHeight: { value: 720 },
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext");
+  vi.mocked(HTMLCanvasElement.prototype.getContext, {
+    partial: true,
+  }).mockReturnValue({
+    canvas,
+    measureText,
+    setTransform: vi.fn(),
+  });
   const runner = Matter.Runner.create();
-  vi.spyOn(Matter.Runner, "run").mockReturnValue(runner);
+  const run = vi.spyOn(Matter.Runner, "run").mockReturnValue(runner);
   const measured: string[] = [];
   const range = document.createRange();
   range.getBoundingClientRect = () => {
@@ -74,34 +65,97 @@ function mountVerse(text: string, language: string) {
     isMain: true,
   };
   const onNewVerse = vi.fn();
-  const { unmount } = render(
+  const view = render(
     <Marcacos entries={[]} verses={[verse]} onNewVerse={onNewVerse} />,
   );
-  return { measured, onNewVerse, runner, unmount };
+  const load = (result = new Response(fontBytes)) =>
+    act(async () => {
+      response.resolve(result);
+    });
+  return {
+    ...view,
+    load,
+    measured,
+    measureText,
+    onNewVerse,
+    runner,
+    run,
+    frame,
+    fetchFont,
+  };
 }
 
-it("measures C directly and stops both the verse timer and physics on exit", () => {
+it("uses the real C outline and stops the verse timer, drawing and physics on exit", async () => {
   vi.useFakeTimers();
+  const rectangles = vi.spyOn(Matter.Bodies, "rectangle");
+  const cancel = vi.spyOn(window, "cancelAnimationFrame");
   const stop = vi.spyOn(Matter.Runner, "stop");
-  const { onNewVerse, runner, unmount } = mountVerse("C", "en");
-  expect(textBounds).toHaveBeenCalledWith("C", 0, 0, 64);
+  const { onNewVerse, runner, unmount, load, frame } = mountVerse("C", "en");
+  await load();
+  // Glyph 10 is C, not a newline. At 64px it is shorter than Ç.
+  expect(rectangles.mock.calls.at(-1)?.[3]).toBeCloseTo(47.808, 3);
   expect(onNewVerse).toHaveBeenCalledOnce();
+  expect(frame).toHaveBeenCalledOnce();
 
   unmount();
   vi.advanceTimersByTime(8000);
   expect(onNewVerse).toHaveBeenCalledOnce();
   expect(stop).toHaveBeenCalledWith(runner);
-  expect(remove).toHaveBeenCalledOnce();
+  expect(cancel).toHaveBeenCalledWith(17);
 });
 
-it("keeps glyphs aligned and physics finite without a language-specific alphabet", () => {
+it("keeps supported supplementary glyphs and falls back only for missing ones", async () => {
   const rectangles = vi.spyOn(Matter.Bodies, "rectangle");
-  const { measured } = mountVerse("😀 C", "fr");
-  expect(measured).toEqual(["😀", "C"]);
+  const { measured, measureText, load } = mountVerse("😀 𠮷C", "fr");
+  await load();
+  expect(measured).toEqual(["😀", "𠮷", "C"]);
   expect(measureText).toHaveBeenCalledExactlyOnceWith("😀");
-  expect(textBounds.mock.calls.map(([char]) => char)).not.toContain(undefined);
   const invalid = rectangles.mock.calls.filter(
     ([x, y, w, h]) => ![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0,
   );
   expect(invalid).toEqual([]);
+});
+
+it("does not start a late sketch after navigating away during the font load", async () => {
+  const { unmount, load, run, frame, fetchFont, onNewVerse } = mountVerse(
+    "雨",
+    "ja",
+  );
+  unmount();
+  expect(fetchFont.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  await load();
+  expect(run).not.toHaveBeenCalled();
+  expect(frame).not.toHaveBeenCalled();
+  expect(onNewVerse).not.toHaveBeenCalled();
+});
+
+it("remeasures the active line on resize without replacing bodies or resetting its timer", async () => {
+  vi.useFakeTimers();
+  const rectangles = vi.spyOn(Matter.Bodies, "rectangle");
+  const { load, onNewVerse, measured, unmount } = mountVerse(
+    "風と空\n雨",
+    "ja",
+  );
+  await load();
+  const count = rectangles.mock.calls.length;
+  vi.advanceTimersByTime(3000);
+  window.dispatchEvent(new Event("resize"));
+  expect(measured.join("")).toBe("風と空風と空");
+  expect(rectangles).toHaveBeenCalledTimes(count);
+  expect(onNewVerse).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(4000);
+  expect(measured.join("")).toBe("風と空風と空雨");
+  unmount();
+});
+
+it("reports font failures without starting the physics loop", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const { getByRole, load, run } = mountVerse("空", "ja");
+  await load(new Response(null, { status: 503 }));
+  expect(getByRole("alert").textContent).toContain("Marcacos");
+  expect(log).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({ message: expect.stringContaining("503") }),
+  );
+  expect(run).not.toHaveBeenCalled();
 });
