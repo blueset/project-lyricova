@@ -1,3 +1,4 @@
+import "@testing-library/jest-dom/vitest";
 import { Profiler, type ProfilerProps } from "react";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -171,9 +172,7 @@ describe("InterludeDots positioning", () => {
     const container = screen.getByTestId("interlude-dots");
     expect(container.dataset.anchorMode).toBe("before-line");
     expect(container.style.height).toBe("");
-    expect(container.style.transform).toBe(
-      "translateY(calc(-100% - 16px))",
-    );
+    expect(container.style.transform).toBe("translateY(calc(-100% - 16px))");
   });
 
   it("centers dots in the blank-row band when the gap spans an empty line", () => {
@@ -202,14 +201,16 @@ describe("InterludeDots choreography", () => {
       const state = expectedState(currentTime, GAP);
 
       const group = screen.getByTestId("interlude-dots-group");
-      expect(group.style.transform).toBe(`scale(${state.scale})`);
-      expect(group.style.opacity).toBe(`${state.opacity}`);
+      expect(group).toHaveStyle({
+        transform: `scale(${state.scale})`,
+        opacity: `${state.opacity}`,
+      });
 
       // The group carries the shared alpha; each dot carries its relative fill.
       screen.getAllByTestId("interlude-dot").forEach((dot, index) => {
         const relative =
           state.opacity > 0 ? state.dotOpacities[index] / state.opacity : 0;
-        expect(dot.style.opacity).toBe(`${relative}`);
+        expect(dot).toHaveStyle({ opacity: `${relative}` });
       });
 
       // The sampled times are non-trivial (partial/near-full opacity).
@@ -270,7 +271,9 @@ describe("InterludeDots is driven off the DOM, not React", () => {
     const group = screen.getByTestId("interlude-dots-group");
     const frozenTransform = group.style.transform;
     const frozenOpacity = group.style.opacity;
-    expect(frozenTransform).toBe(`scale(${expectedState(17.75, GAP).scale})`);
+    expect(group).toHaveStyle({
+      transform: `scale(${expectedState(17.75, GAP).scale})`,
+    });
     expect(frozenOpacity).not.toBe("0");
 
     // Pausing at the same position must not reset or jump the indicator, and it
