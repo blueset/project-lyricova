@@ -36,6 +36,8 @@ on:
       - packages/jukebox/next.config.mjs
       - packages/lyricova/next.config.mjs
       - packages/api/scripts/emit-openapi.mjs
+      - packages/api/scripts/prepare-scalar.mjs
+      - packages/api/src/scalar-browser.json
       - packages/api/src/controller/DocsController.ts
       - packages/api/src/graphql/index.ts
       - packages/api/src/server.ts
@@ -218,9 +220,11 @@ jobs:
             }
             const maps = globSync("packages/*/.next/static/**/*.map");
             if (maps.length) throw new Error(`Public source maps in image: ${maps.length}`);
+            const scalar = require("./packages/api/dist/scalar-browser.json");
             const required = [
               "/app/packages/api/dist/server.js",
               "/app/packages/api/openapi.json",
+              `/app/packages/api/build/scalar/${scalar.version}/standalone.js`,
               "/app/packages/api/src/images/og-cover-bg.png",
               "/app/packages/lyricova/.next",
               "/app/packages/jukebox/.next",
@@ -364,6 +368,17 @@ jobs:
             const spec = require("./openapi.json");
             assert.equal(spec.components.securitySchemes.sessionCookie.in, "cookie");
             assert.ok(spec.paths["/files/upload"].post);
+          '
+          node --input-type=module -e '
+            import assert from "node:assert/strict";
+            const docs = await fetch("http://127.0.0.1:59742/api/docs");
+            assert.equal(docs.status, 200);
+            const src = (await docs.text()).match(/<script src="([^"]+)"/)?.[1];
+            assert.ok(src?.startsWith("/api/docs/scalar/"));
+            const script = await fetch(new URL(src, docs.url), { method: "HEAD" });
+            assert.equal(script.status, 200);
+            assert.match(script.headers.get("content-type"), /javascript/);
+            assert.match(script.headers.get("cache-control"), /immutable/);
           '
           curl -fsS --retry 15 --retry-all-errors --retry-delay 2 --max-time 10 \
             http://127.0.0.1:58532/api/glyph-renderer/wasm -o glyph.wasm

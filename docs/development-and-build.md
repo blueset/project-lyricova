@@ -46,7 +46,8 @@ git-ignored), so some changes require a regeneration step before types line up.
 
 - `lyrics-kit` supports Node.js 22 or newer when consumed as a standalone
   package.
-- [`rustup`](https://rustup.rs/) and system `tar`, only for building `@lyricova/glyph-renderer`
+- System `tar` for the API documentation viewer and the glyph build.
+- [`rustup`](https://rustup.rs/), only for building `@lyricova/glyph-renderer`
   (consumed by `jukebox`'s "Glyph Canvas (PoC)" lyrics renderer) — see
   [§ 4.1](#41-glyph-renderer-wasm-artifacts) for exact requirements and
   [`docs/glyph-canvas-poc.md`](./glyph-canvas-poc.md) for the feature this
@@ -102,7 +103,7 @@ lyrics-kit ─┐
 
 | Package                                | `build`                                                                 | `dev`                                                                                                                             |
 | -------------------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `@lyricova/api`                        | `build:ts` (OpenAPI + non-incremental tsc emit) → `lint`                | `nodemon` (OpenAPI emit + `dist/server.js`) + `tsc -w` + **`pothos:emit:watch`** (re-emits `schema.graphql`)                      |
+| `@lyricova/api`                        | `build:ts` (Scalar + OpenAPI + non-incremental tsc emit) → `lint`       | Prepare Scalar, then `nodemon` (OpenAPI emit + `dist/server.js`) + `tsc -w` + **`pothos:emit:watch`**                             |
 | `@lyricova/components`                 | **`codegen`** → `tsc` → `tsc-alias`                                     | **`codegen:watch`** (regenerates typed docs + schema types) + `tsc -w` + `tsc-alias -w`                                           |
 | `@lyricova/glyph-renderer`             | `build:wasm` (**`wasm-pack`** → `pkg/`) → `build:ts` (`tsc` → `build/`) | _no `dev` task_ — its only consumer (`jukebox`) bootstraps it via a `predev` hook (see [§4.1](#41-glyph-renderer-wasm-artifacts)) |
 | `@lyricova/jukebox`                    | `next build` (`prebuild` bootstraps `glyph-renderer`)                   | `next dev` (PORT 8082; `predev` bootstraps `glyph-renderer`)                                                                      |
@@ -212,6 +213,7 @@ Know these so you don't hunt for "missing" files or commit generated output:
 | `packages/components/src/gql/**`     | `npm run codegen -w @lyricova/components` | **No** (git-ignored)              |
 | `packages/api/schema.pothos.graphql` | `npm run pothos:emit`                     | **No** (transient emit)           |
 | `packages/api/openapi.json`          | `npm run openapi:emit -w @lyricova/api`   | **No** (cached API build output)  |
+| `packages/api/build/scalar/**`       | `npm run scalar:prepare -w @lyricova/api` | **No** (cached API build output)  |
 | `packages/api/src/openapi/schema.ts` | `npm run openapi -w @lyricova/api`        | **Yes** — REST types              |
 | `packages/api/dist/**`               | `tsc`                                     | **No**                            |
 | `packages/api/schema.graphql`        | _hand-updated_ from the Pothos emit       | **Yes** — codegen source of truth |
@@ -226,6 +228,19 @@ starting the server or fetching external references. Package it alongside
 refreshes it before each server start. After changing the REST contract, run
 `npm run openapi -w @lyricova/api` separately and review the generated types.
 That step resolves external VocaDB references and can require network access.
+
+`/api/docs` serves Scalar's standalone script from the API, not a floating CDN
+URL. The API build and dev server run `scalar:prepare` to fetch the exact npm
+archive with scripts disabled, verify its integrity, and extract only the
+viewer and license notices. The first run needs registry access; after that
+`npm --offline run scalar:prepare -w @lyricova/api` works with a warm npm cache.
+Package `build/scalar/` alongside `openapi.json`, outside the `dist/` tree
+processed by PostHog. The viewer can still fetch VocaDB's external schema.
+
+The browser release is independent of `@scalar/express-api-reference`. Update
+`packages/api/src/scalar-browser.json` with the reviewed version and its
+`npm view @scalar/api-reference@<version> dist.integrity` value together.
+Rebuild and check **Music Files** in `/api/docs` on both apps.
 
 `swagger-jsdoc` 6.3.0 pins an obsolete `glob` 11.1.0. Its scoped override shares
 the patched `glob` 15 used by rimraf. Recheck the override when the generator

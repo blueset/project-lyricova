@@ -301,6 +301,7 @@ COPY --from=builder /app/packages/glyph-renderer/tsconfig.json ./packages/glyph-
 # Fonts and the OG background are still read directly from src/.
 COPY --from=builder /app/packages/api/dist ./packages/api/dist
 COPY --from=builder /app/packages/api/openapi.json /app/packages/api/schema.graphql ./packages/api/
+COPY --from=builder /app/packages/api/build/scalar ./packages/api/build/scalar
 COPY --from=builder /app/packages/api/src/fonts ./packages/api/src/fonts
 COPY --from=builder /app/packages/api/src/images ./packages/api/src/images
 COPY --from=builder /app/packages/api/drizzle ./packages/api/drizzle
