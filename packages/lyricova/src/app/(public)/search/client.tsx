@@ -8,7 +8,13 @@ import { Search, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Entry } from "@/frontendUtils/restTypes";
 import { SingleEntry } from "@/components/public/listing/SingleEntry";
-import { motion, useReducedMotion, type Variants } from "framer-motion";
+import {
+  domMin,
+  LazyMotion,
+  useReducedMotion,
+  type Variants,
+} from "framer-motion";
+import * as m from "framer-motion/m";
 import { useSearchParams } from "next/navigation";
 
 const variants: Variants = {
@@ -97,31 +103,33 @@ export default function SearchClient() {
         </div>
       </div>
       <Divider />
-      <motion.div
-        initial={reducedMotion ? false : "hidden"}
-        animate="visible"
-        aria-busy={status === "loading"}
-      >
-        {results?.map((entry, idx) => (
-          <motion.div key={entry.id} variants={variants} custom={idx}>
-            <SingleEntry entry={entry} />
-            <Divider />
-          </motion.div>
-        ))}
-        {(results?.length === 0 || status === "error") && (
-          <motion.div variants={variants} custom={0}>
-            <div
-              className={`lyricova-container verticalPadding ${classes.noResult}`}
-              role={status === "error" ? "alert" : undefined}
-            >
-              {status === "error"
-                ? "Search failed. Please try again."
-                : "No result found."}
-            </div>
-            <Divider />
-          </motion.div>
-        )}
-      </motion.div>
+      <LazyMotion features={domMin} strict>
+        <m.div
+          initial={reducedMotion ? false : "hidden"}
+          animate="visible"
+          aria-busy={status === "loading"}
+        >
+          {results?.map((entry, idx) => (
+            <m.div key={entry.id} variants={variants} custom={idx}>
+              <SingleEntry entry={entry} />
+              <Divider />
+            </m.div>
+          ))}
+          {(results?.length === 0 || status === "error") && (
+            <m.div variants={variants} custom={0}>
+              <div
+                className={`lyricova-container verticalPadding ${classes.noResult}`}
+                role={status === "error" ? "alert" : undefined}
+              >
+                {status === "error"
+                  ? "Search failed. Please try again."
+                  : "No result found."}
+              </div>
+              <Divider />
+            </m.div>
+          )}
+        </m.div>
+      </LazyMotion>
       <Footer />
     </>
   );
