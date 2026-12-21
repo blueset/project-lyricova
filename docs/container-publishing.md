@@ -73,14 +73,37 @@ For a dictionary update, verify both source archives, update the SHA-256
 pins and keep the dictionary build offline. For Rust and WASM see the
 [glyph tool update procedure](../packages/glyph-renderer/README.md#updating-the-build-tools).
 
-The image smoke test logs the local image ID, size and runtime versions, exercises
-Japanese segmentation and a synthetic MP3 round trip without network access,
-and verifies jukebox prestart. The PR job starts the actual supervisor against
-disposable MySQL and checks both web apps, the API and the admin CLI.
-It also reports known package advisories
-with Grype. Findings are for review, not an automatic release blocker; an
-incomplete scan fails the job. The registry digest is recorded by `docker push`
-only on publication.
+## Running the container smoke tests locally
+
+From the repository root, use a locally loaded Linux/amd64 `runtime` image.
+Neither command builds or publishes an image:
+
+```bash
+export IMAGE_REF=project-lyricova:local  # or another already loaded tag
+bash .github/scripts/smoke/runtime.sh
+bash .github/scripts/smoke/compose.sh
+```
+
+Both the PR and publish jobs run [runtime.sh](../.github/scripts/smoke/runtime.sh)
+before a possible push. It checks versions, media and lyric edits, jukebox
+prestart, packaged assets and production dependencies offline. The runner
+feeds the probes to the image over stdin from the appropriate workspace.
+Imports therefore resolve against the packaged application, not the host
+checkout. `.github/` stays outside the Docker build context.
+
+Only the PR job runs [compose.sh](../.github/scripts/smoke/compose.sh). It
+requires Docker Compose 2.24.4 or newer (`!override`), Node.js, OpenSSL,
+curl with `--retry-all-errors`, and free loopback ports 59742 and 58532.
+It may pull the pinned MySQL image. It runs migrations, checks cold MySQL
+connections and starts the default supervisor to exercise both apps, the API
+and the admin CLI. It uses a temporary project, `.env`, database and music
+volume, not the deployment's settings or music directory. It removes the
+project and volumes on exit.
+
+Changes under `.github/scripts/smoke/` trigger the no-publish PR job. The job
+also reports known package advisories with Grype. Findings are for review, not
+an automatic release blocker; an incomplete scan fails the job. The registry
+digest is recorded by `docker push` only on publication.
 
 ## Required Remote Cache setup
 

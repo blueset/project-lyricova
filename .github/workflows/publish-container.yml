@@ -52,6 +52,7 @@ on:
       - "packages/glyph-renderer/Cargo.*"
       - packages/glyph-renderer/rust-toolchain.toml
       - "packages/glyph-renderer/scripts/**"
+      - ".github/scripts/smoke/**"
       - .github/workflows/publish-container.yml
 
 concurrency:
@@ -169,171 +170,10 @@ jobs:
           # attestations produce in the GHCR package UI.
           provenance: false
 
-      # Guards the artifact layout that is easy to get wrong in a multi-stage
-      # copy: jukebox refuses to boot unless glyph-renderer's prebuilt
-      # `pkg/`+`build/` are present AND match a fingerprint re-derived from the
-      # crate sources, and the API reads fonts from `src/`, not `dist/`.
       - name: Smoke-test the image
         env:
           IMAGE_REF: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
-        run: &smoke-runtime |
-          set -euo pipefail
-          echo "Testing $IMAGE_REF"
-
-          echo '--- runtime inventory and offline media round trip ---'
-          docker image inspect --format '{{.Id}} size={{.Size}}' "$IMAGE_REF"
-          docker run --rm --network none -e EXPECTED_NODE="v$(cat .nvmrc)" "$IMAGE_REF" sh -eu -c '
-            node --version
-            test "$(node --version)" = "$EXPECTED_NODE"
-            ./node_modules/.bin/concurrently --version
-            deno --version
-            "$YTDLP_PATH" --version
-            dpkg-query -W ffmpeg mecab mecab-ipadic-utf8 python3 libc6
-            for tool in npm npx corepack yarn rustc cargo wasm-pack gcc make; do
-              if command -v "$tool"; then
-                echo "Unexpected build tool in runtime: $tool" >&2
-                exit 1
-              fi
-            done
-            echo "猫が走る" | mecab -Owakati | grep -F "猫 が 走る"
-            ffmpeg -nostdin -loglevel error -f lavfi -i anullsrc=r=44100:cl=mono -t 1 /tmp/source.mp3
-            "$YTDLP_PATH" --ignore-config --quiet --enable-file-urls -o /tmp/copy.mp3 file:///tmp/source.mp3
-            cmp /tmp/source.mp3 /tmp/copy.mp3
-            ffprobe -loglevel error -show_entries stream=codec_name -of csv=p=0 /tmp/copy.mp3 | grep -x mp3
-          '
-          docker run --rm -i --network none -w /app/packages/api "$IMAGE_REF" node --input-type=module <<'NODE'
-          import assert from "node:assert/strict";
-          import { execFileSync } from "node:child_process";
-          import { existsSync, writeFileSync } from "node:fs";
-          import { isMp3ConstantBitrate, normalizeMp3ConstantBitrate, probeMediaFile } from "./dist/utils/mp3Normalization.js";
-          import { writeMusicFileLyrics } from "./dist/utils/musicFileLyrics.js";
-          execFileSync("ffmpeg", ["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=1", "-metadata", "title=fixture", "/tmp/in.mp3"]);
-          await normalizeMp3ConstantBitrate("/tmp/in.mp3", "/tmp/out.mp3", 128);
-          assert.equal(await isMp3ConstantBitrate("/tmp/out.mp3", 128), true);
-          assert.equal((await probeMediaFile("/tmp/out.mp3")).format.tags.title, "fixture");
-
-          const lyrics = "[00:00.00]星 🎶\n[00:00.50]Second";
-          for (const ext of ["mp3", "aiff", "flac"]) {
-            const path = `/tmp/track.${ext}`;
-            const key = ext === "flac" ? "LYRICS" : "lyrics-eng";
-            execFileSync("ffmpeg", [
-              "-nostdin", "-loglevel", "error", "-i", "/tmp/out.mp3",
-              "-metadata", `${key}=old`, ...(ext === "aiff" ? ["-write_id3v2", "1"] : []), path
-            ]);
-            if (ext === "mp3") {
-              const addTranslation = [
-                "import sys",
-                "from mutagen.id3 import ID3, USLT",
-                "tags = ID3(sys.argv[1])",
-                'tags.add(USLT(lang="jpn", desc="", text="別の歌詞"))',
-                "tags.save()",
-              ].join("\n");
-              execFileSync(process.env.MUTAGEN_PYTHON, ["-I", "-c", addTranslation, path]);
-            }
-            const audio = () => execFileSync("ffmpeg", ["-nostdin", "-loglevel", "error", "-i", path, "-map", "0:a:0", "-c", "copy", "-f", "data", "-"]);
-            const before = audio();
-            await writeMusicFileLyrics(path, lyrics);
-            const tagged = await probeMediaFile(path);
-            assert.equal(tagged.format.format_name, ext);
-            assert.equal(tagged.format.tags[key], lyrics);
-            assert.deepEqual(audio(), before);
-            writeFileSync("/tmp/track.lrc", lyrics);
-            await writeMusicFileLyrics(path, null);
-            assert.equal(existsSync("/tmp/track.lrc"), false);
-            const cleared = await probeMediaFile(path);
-            assert.equal(cleared.format.tags?.[key], undefined);
-            if (ext === "mp3") assert.equal(cleared.format.tags["lyrics-jpn"], "別の歌詞");
-            assert.deepEqual(audio(), before);
-          }
-          writeFileSync("/tmp/invalid.mp3", "not audio");
-          writeFileSync("/tmp/invalid.lrc", lyrics);
-          await assert.rejects(writeMusicFileLyrics("/tmp/invalid.mp3", null));
-          assert.ok(existsSync("/tmp/invalid.lrc"));
-          NODE
-
-          echo '--- glyph-renderer artifacts (jukebox prestart hook) ---'
-          docker run --rm -w /app/packages/jukebox "$IMAGE_REF" \
-            node scripts/ensure-glyph-renderer.mjs --check
-
-          echo '--- compiled entrypoints and runtime assets ---'
-          docker run --rm --network none -w /app/packages/api "$IMAGE_REF" node --check dist/admin/index.js
-          docker run --rm "$IMAGE_REF" node -e '
-            const { existsSync, globSync, readdirSync } = require("node:fs");
-            for (const name of ["drizzle-kit", "esbuild", "vite", "vitest", "jsdom", "eslint", "sass", "swagger-jsdoc", "errorhandler", "hog", "@posthog/cli"]) {
-              if (existsSync(`node_modules/${name}`)) throw new Error(`Unexpected runtime dependency: ${name}`);
-            }
-            for (const name of ["jieba-js", "nodejieba", "opencc", "segment/jieba"]) {
-              if (existsSync(`node_modules/segment-dict/dict/${name}`)) throw new Error(`Unused dictionary in image: ${name}`);
-            }
-            const maps = globSync("packages/*/.next/static/**/*.map");
-            if (maps.length) throw new Error(`Public source maps in image: ${maps.length}`);
-            const scalar = require("./packages/api/dist/scalar-browser.json");
-            const required = [
-              "/app/packages/api/dist/server.js",
-              "/app/packages/api/openapi.json",
-              `/app/packages/api/build/scalar/${scalar.version}/standalone.js`,
-              "/app/packages/api/src/images/og-cover-bg.png",
-              "/app/packages/lyricova/.next",
-              "/app/packages/jukebox/.next",
-              "/app/packages/glyph-renderer/pkg/glyph_renderer_bg.wasm",
-              "/app/packages/components/build/index.js",
-              "/app/packages/lyrics-kit/build/main/index.js",
-            ];
-            const missing = required.filter((p) => !existsSync(p));
-            if (missing.length) {
-              console.error("Missing from image:\n  " + missing.join("\n  "));
-              process.exit(1);
-            }
-            // The API serves fonts from src/, which tsc never copies to dist/.
-            const fonts = readdirSync("/app/packages/api/src/fonts")
-              .filter((f) => /\.(otf|ttf|woff2)$/.test(f));
-            if (fonts.length === 0) {
-              console.error("No font assets in /app/packages/api/src/fonts");
-              process.exit(1);
-            }
-            console.log(`OK - all artifacts present (${fonts.length} font files)`);
-          '
-
-          echo '--- production dependency resolution ---'
-          docker run --rm -i --network none -w /app/packages/api "$IMAGE_REF" node --input-type=module <<'NODE'
-          import assert from "node:assert/strict";
-          import { createRequire } from "node:module";
-          import "better-auth";
-          import "drizzle-orm";
-          import Segment from "novel-segment";
-          import { hash } from "@node-rs/argon2";
-          import { hashPassword, verifyPassword } from "./dist/auth/password.js";
-          import { Resvg } from "@resvg/resvg-js";
-          import sharp from "sharp";
-          const segment = new Segment();
-          segment.useDefault();
-          assert.deepEqual(segment.doSegment("荷蘭", { simple: true }), ["荷蘭"]);
-          const fromArgon2 = createRequire(import.meta.resolve("@node-rs/argon2"));
-          const binding = "@node-rs/argon2-linux-x64-gnu";
-          assert.equal(fromArgon2(`${binding}/package.json`).version, fromArgon2("./package.json").version);
-          assert.equal(hash, fromArgon2(binding).hash);
-          const digest = await hashPassword("fixture");
-          assert.equal(await verifyPassword({ hash: digest, password: "fixture" }), true);
-          const png = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2" fill="red"/></svg>').render().asPng();
-          const pixels = await sharp(png).removeAlpha().raw().toBuffer();
-          assert.equal(pixels.toString("hex"), "ff0000".repeat(6));
-          NODE
-          docker run --rm -w /app/packages/lyricova "$IMAGE_REF" \
-            node -e 'require.resolve("next"); console.log("OK - next resolves")'
-
-          echo '--- migration tooling (docker compose --profile migrate) ---'
-          docker run --rm -w /app/packages/api "$IMAGE_REF" \
-            node --input-type=module -e 'await import("drizzle-orm/mysql2/migrator"); await import("mysql2/promise"); console.log("OK - migration deps resolve")'
-          docker run --rm -w /app/packages/api "$IMAGE_REF" node -e '
-            const { existsSync, readdirSync } = require("node:fs");
-            for (const p of ["scripts/adopt-drizzle-baseline.mjs", "scripts/migrate.mjs", "src/drizzle/mysqlPool.ts",
-                             "drizzle/migrations/meta/_journal.json"]) {
-              if (!existsSync(p)) { console.error("Missing: " + p); process.exit(1); }
-            }
-            const sql = readdirSync("drizzle/migrations").filter((f) => f.endsWith(".sql"));
-            if (sql.length === 0) { console.error("No migration SQL in image"); process.exit(1); }
-            console.log(`OK - migration tooling present (${sql.length} migrations)`);
-          '
+        run: bash .github/scripts/smoke/runtime.sh
 
       - name: Push image
         run: |
@@ -361,6 +201,8 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      IMAGE_REF: lyricova:pr
     permissions:
       contents: read
     steps:
@@ -374,100 +216,19 @@ jobs:
         with:
           context: .
           target: runtime
-          tags: lyricova:pr
+          tags: ${{ env.IMAGE_REF }}
           load: true
           push: false
           cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
           provenance: false
       - name: Smoke-test the image
-        env:
-          IMAGE_REF: lyricova:pr
-        run: *smoke-runtime
+        run: bash .github/scripts/smoke/runtime.sh
       - name: Check cold MySQL authentication, migrations and the default app command
-        env:
-          COMPOSE_FILE: docker-compose.yml:docker-compose.mysql-key.yml
-          COMPOSE_PROJECT_NAME: mysql-check-${{ github.run_id }}-${{ github.run_attempt }}
-          COMPOSE_PROFILES: migrate
-          LYRICOVA_IMAGE: lyricova:pr
-          LYRICOVA_PULL_POLICY: never
-        run: |
-          set -euo pipefail
-          tmp=$(mktemp -d)
-          cp docker-compose.yml docker-compose.mysql-key.yml "$tmp/"
-          cd "$tmp"
-          {
-            printf 'BETTER_AUTH_SECRET=%s\n' "$(openssl rand -hex 32)"
-            echo 'AUTH_ALLOWED_HOSTS=localhost:8083,127.0.0.1:59742,127.0.0.1:58532'
-            echo 'TELEMETRY_ENABLED=false'
-            echo 'NEXT_TELEMETRY_DISABLED=1'
-          } > .env
-          trap 'docker compose down --volumes' EXIT
-          docker compose up -d --wait --wait-timeout 180 mysql
-          docker compose cp mysql:/var/lib/mysql/public_key.pem ./mysql-public-key.pem
-          docker compose run --rm --no-deps --pull never migrate
-
-          # The baseline guard can warm the account cache for the migrator.
-          # Require full TCP authentication independently in both and the API.
-          docker compose stop mysql
-          docker compose up -d --wait --wait-timeout 180 mysql
-          docker compose run --rm --no-deps --pull never migrate node scripts/migrate.mjs
-          docker compose stop mysql
-          docker compose up -d --wait --wait-timeout 180 mysql
-          docker compose up -d --no-deps --pull never lyricova
-          # The blog feed requires a real API query; the WASM route also
-          # requires the jukebox prestart check to have succeeded.
-          curl -fsS --retry 15 --retry-all-errors --retry-delay 2 --max-time 10 \
-            http://127.0.0.1:59742/feed -o feed.xml
-          grep -q '<rss' feed.xml
-          curl -fsS --max-time 10 http://127.0.0.1:59742/api/swagger.json -o openapi.json
-          node -e '
-            const assert = require("node:assert/strict");
-            const spec = require("./openapi.json");
-            assert.equal(spec.components.securitySchemes.sessionCookie.in, "cookie");
-            assert.ok(spec.paths["/files/upload"].post);
-          '
-          node --input-type=module -e '
-            import assert from "node:assert/strict";
-            const docs = await fetch("http://127.0.0.1:59742/api/docs");
-            assert.equal(docs.status, 200);
-            const src = (await docs.text()).match(/<script src="([^"]+)"/)?.[1];
-            assert.ok(src?.startsWith("/api/docs/scalar/"));
-            const script = await fetch(new URL(src, docs.url), { method: "HEAD" });
-            assert.equal(script.status, 200);
-            assert.match(script.headers.get("content-type"), /javascript/);
-            assert.match(script.headers.get("cache-control"), /immutable/);
-            const api = "http://127.0.0.1:59742/api";
-            const reading = await fetch(`${api}/transliterate/${encodeURIComponent("音乐")}`, {
-              signal: AbortSignal.timeout(5000),
-            });
-            assert.equal(reading.status, 200);
-            assert.match(reading.headers.get("content-type"), /^text\/plain/);
-            assert.equal(await reading.text(), "yīnyuè");
-            const missing = await fetch(`${api}/segTransliterate?lang=zh`, {
-              signal: AbortSignal.timeout(5000),
-            });
-            assert.equal(missing.status, 400);
-          '
-          curl -fsS --retry 15 --retry-all-errors --retry-delay 2 --max-time 10 \
-            http://127.0.0.1:58532/api/glyph-renderer/wasm -o glyph.wasm
-          node -e 'if (!WebAssembly.validate(require("node:fs").readFileSync("glyph.wasm"))) process.exit(1)'
-          curl -fsS --max-time 10 http://127.0.0.1:58532/graphql \
-            --json '{"query":"query Smoke { currentUser { id } musicFiles { totalCount pageInfo { hasNextPage } } }"}' \
-            -o graphql.json
-          node -e '
-            const assert = require("node:assert/strict");
-            assert.deepEqual(require("./graphql.json"), {
-              data: {
-                currentUser: null,
-                musicFiles: { totalCount: 0, pageInfo: { hasNextPage: false } },
-              },
-            });
-          '
-          docker compose exec -T -w /app/packages/api lyricova node dist/admin/index.js user list --json
+        run: bash .github/scripts/smoke/compose.sh
       - name: Report runtime packages with published advisories
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
-          image: lyricova:pr
+          image: ${{ env.IMAGE_REF }}
           grype-version: v0.124.0
           output-format: table
           fail-build: false

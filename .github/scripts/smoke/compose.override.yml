@@ -1,0 +1,8 @@
+# Keep the disposable stack off the LAN and away from the host music library.
+services:
+  lyricova:
+    ports: !override
+      - "127.0.0.1:59742:8001"
+      - "127.0.0.1:58532:8002"
+    volumes:
+      - /var/music/
