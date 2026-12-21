@@ -93,7 +93,7 @@
     "multer": "^2.5.0",
     "mysql2": "^3.27.0",
     "node-id3": "^0.2.1",
-    "novel-segment": "^2.7.53",
+    "novel-segment": "^2.7.128",
     "p-limit": "^7.3.0",
     "parse5": "^8.1.1",
     "parse5-htmlparser2-tree-adapter": "^8.0.2",

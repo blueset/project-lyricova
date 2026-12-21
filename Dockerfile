@@ -277,8 +277,14 @@ VOLUME ["/app", "/var/music"]
 ##############################################################################
 FROM serve-base AS runtime
 
-# Production dependency tree + every workspace package.json.
-COPY --from=prod-deps /app ./
+# Segment.useDefault() uses the standard dictionaries, not the optional
+# Jieba and OpenCC corpora bundled in segment-dict (~30 MB).
+COPY --from=prod-deps \
+    --exclude=node_modules/segment-dict/dict/jieba-js \
+    --exclude=node_modules/segment-dict/dict/nodejieba \
+    --exclude=node_modules/segment-dict/dict/opencc \
+    --exclude=node_modules/segment-dict/dict/segment/jieba \
+    /app ./
 
 COPY --from=builder /app/packages/lyrics-kit/build ./packages/lyrics-kit/build
 COPY --from=builder /app/packages/components/build ./packages/components/build

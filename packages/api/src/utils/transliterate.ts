@@ -746,21 +746,10 @@ export async function segmentedTransliteration(
     options?.language === "zh" ||
     (options?.language == null && isHan.test(text))
   ) {
-    // transliterate as zh
-    const words: string[] = segment.doSegment(text, { simple: true });
-    const lines = words.reduce<string[][]>(
-      (prev, curr) => {
-        if (/\n+/.test(curr)) {
-          for (let i = 0; i < curr.length; i++) prev.push([]);
-        } else {
-          prev[prev.length - 1].push(curr);
-        }
-        return prev;
-      },
-      [[]],
-    );
-
-    return lines.map((words) => {
+    // The tokenizer can group a tab or nonbreaking space with a newline.
+    // Keep verse boundaries independent of how it groups whitespace.
+    return text.split(/\r\n?|\n/).map((line) => {
+      const words = segment.doSegment(line, { simple: true });
       switch (type) {
         case "karaoke":
           return words
