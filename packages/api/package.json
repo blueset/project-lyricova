@@ -121,7 +121,7 @@
     "errorhandler": "^1.5.2",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
-    "nodemon": "^3.1.7",
+    "nodemon": "^3.1.14",
     "openapi-typescript": "^7.13.0",
     "swagger-jsdoc": "^6.3.0",
     "typescript": "^6.0.3"

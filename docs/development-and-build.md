@@ -188,11 +188,11 @@ edit a Pothos resolver/type (packages/api/src/graphql/**)
 
 How it's wired (and why):
 
-- **`components` `codegen:watch`** is a `nodemon` that watches
-  `../api/schema.graphql` and runs
-  `graphql-codegen --config codegen.schema.ts && graphql-codegen --config codegen.ts --watch`.
-  The inner `--watch` handles **document** edits incrementally (fast, and it
-  works across packages). Wrapping it in `nodemon` is deliberate:
+- **`components` `codegen:watch`** uses `nodemon` to watch
+  `../api/schema.graphql`. It runs [one Node process](../packages/components/scripts/watch-codegen.mjs)
+  for both the schema types and the client document watcher, so interrupting
+  the initial scan doesn't leave a watcher behind. Codegen handles **document**
+  edits across packages. Wrapping it in `nodemon` is deliberate:
   graphql-codegen caches the schema for the life of a `--watch` process and does
   **not** reload it when the schema _file_ changes, so a schema change restarts
   the whole codegen — reloading the fresh schema and re-emitting
@@ -201,6 +201,14 @@ How it's wired (and why):
 - **`api` `pothos:emit:watch`** is a `nodemon --watch dist/graphql` that runs the
   emit into `schema.graphql` (the committed codegen source) whenever the compiled
   resolvers change.
+
+The root override for `nodemon@3.1.14` selects `minimatch` 11 because its
+declared 10.x range has no release fixing both [glob preprocessing](https://github.com/advisories/GHSA-g3hv-75wg-m249)
+and [escaping](https://github.com/advisories/GHSA-c859-jr93-m5j4). Recheck it
+when [remy/nodemon#2293](https://github.com/remy/nodemon/pull/2293) ships.
+After changing either watcher, check document edits in **both** apps and
+`components`, then change a Pothos field and confirm that `schema.graphql`,
+`src/gql/schema.ts` and the typed operations refresh without a manual restart.
 
 Practical notes:
 
