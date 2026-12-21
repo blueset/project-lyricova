@@ -16,7 +16,7 @@
     "lint": "eslint src",
     "dev": "concurrently \"npm:codegen:watch\" \"node ../../node_modules/typescript/bin/tsc -w\" \"tsc-alias -w\"",
     "codegen": "graphql-codegen --config codegen.ts && graphql-codegen --config codegen.schema.ts",
-    "codegen:watch": "nodemon --watch ../api/schema.graphql --ext graphql --exec \"graphql-codegen --config codegen.schema.ts && graphql-codegen --config codegen.ts --watch\"",
+    "codegen:watch": "nodemon --watch ../api/schema.graphql --ext graphql scripts/watch-codegen.mjs",
     "clean": "rimraf build",
     "test": "vitest run"
   },
@@ -65,7 +65,7 @@
     "concurrently": "^10.0.7",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
-    "nodemon": "^3.1.7",
+    "nodemon": "^3.1.14",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "rimraf": "^6.1.5",
