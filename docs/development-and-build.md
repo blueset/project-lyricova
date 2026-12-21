@@ -44,6 +44,12 @@ git-ignored), so some changes require a regeneration step before types line up.
   Repeat `npm ci` after switching Node versions to refresh native modules.
   Rebuild existing devcontainers to pick up the new toolchain.
 
+- The API requires a native `@node-rs/argon2` binding. Its 2.2.2 loader
+  expects 2.1.0 when `NAPI_RS_ENFORCE_VERSION_CHECK` is enabled, so that
+  opt-in mode rejects even a matching 2.2.2 installation. If your environment
+  requires that check, defer the upgrade until upstream corrects the loader.
+  The container smoke test checks the loaded Linux binding and its version
+  against the installed wrapper before testing the API password helpers.
 - `lyrics-kit` supports Node.js 22 or newer when consumed as a standalone
   package.
 - System `tar` for the API documentation viewer and the glyph build.

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { hash, verify } from "@node-rs/argon2";
 
 const ARGON2_OPTIONS = {
@@ -8,8 +9,9 @@ const ARGON2_OPTIONS = {
   outputLen: 32,
 } as const;
 
-export const hashPassword = (password: string): Promise<string> =>
-  hash(password, ARGON2_OPTIONS);
+// Avoid the binding's thread-local salt generator (napi-rs/node-rs#1247).
+export const hashPassword = async (password: string): Promise<string> =>
+  hash(password, { ...ARGON2_OPTIONS, salt: randomBytes(16) });
 
 export const isArgon2idHash = (storedHash: string): boolean =>
   storedHash.startsWith("$argon2id$");
