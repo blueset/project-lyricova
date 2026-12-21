@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import { requireNumericParams } from "../utils/numericParam.js";
 import { Router } from "express";
 import { getJson, getText, HttpError } from "../utils/httpFetch.js";
-import { load } from "cheerio";
+import { parseHmikuPage, parseHmikuSearch } from "../utils/hmiku.js";
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "../drizzle/client.js";
 import { Songs } from "../drizzle/schema.js";
@@ -43,35 +43,7 @@ export class LyricsProvidersController {
         error: response.data,
       });
     }
-    const urlRegex = /(?<=pageid=)\d+/;
-    const $ = load(response.data);
-    const nodes = $("#wikibody ul li");
-    const data = nodes
-      .filter((_, elm) => {
-        const href = $("a", elm).attr("href");
-        return Boolean(href && href.match(urlRegex));
-      })
-      .map((_, elm) => {
-        const a = $("a", elm);
-        const text = $(elm)
-          .text()
-          .split("\n")
-          .map((x) => x.trim())
-          .filter((x) => !!x);
-        const desc = text[1],
-          name = a.text(),
-          href = a.attr("href"),
-          id = href?.match(urlRegex)?.[0];
-        if (!id) return null;
-        return {
-          id: id,
-          name: name,
-          desc: desc,
-        };
-      })
-      .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
-      .get();
-    return res.json(data);
+    return res.json(parseHmikuSearch(response.data));
   };
 
   public hmikuAtWikiSingle = async (req: Request, res: Response) => {
@@ -91,42 +63,9 @@ export class LyricsProvidersController {
         error: response.data,
       });
     }
-    const $ = load(response.data);
-    const titleNode = $("h2");
-    if (!titleNode) {
-      return res.status(404).json({
-        status: 404,
-        error: "Not found",
-      });
-    }
-    const title = titleNode.text();
-    const furiganaMatch = $("#wikibody")
-      .text()
-      .match(/.+(?=【登録タグ)/);
-    const furigana = furiganaMatch ? furiganaMatch[0] : null;
-    const lyricsTitleNode = $("#wikibody h3:contains(歌詞)");
-    let lyrics = null;
-    if (lyricsTitleNode) {
-      const lyricsNodes = lyricsTitleNode.nextUntil("h3");
-      if (lyricsNodes) {
-        // Normalize line breaks
-        lyrics = lyricsNodes
-          .text()
-          .replace(/\n{3,}/g, "\n␊\n")
-          .replace(/\n\n/g, "\n")
-          .replace(/␊/g, "");
-      } else {
-        console.log("lyricsNodes not found");
-      }
-    } else {
-      console.log("lyricsTitleNode not found");
-    }
-    return res.json({
-      id: id,
-      title: title,
-      furigana: furigana,
-      lyrics: lyrics,
-    });
+    const { title, bodyText, lyrics } = parseHmikuPage(response.data);
+    const furigana = bodyText.match(/.+(?=【登録タグ)/)?.[0] ?? null;
+    return res.json({ id, title, furigana, lyrics });
   };
 
   public vocaDBSingle = async (

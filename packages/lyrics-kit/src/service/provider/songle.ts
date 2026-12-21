@@ -23,7 +23,6 @@ import {
   WordTimeTagLabel,
 } from "../../core/index.js";
 import { LyricsProviderSourceId } from "../lyricsProviderSourceId.js";
-import { load } from "cheerio";
 
 const CHORD_PROGRESSION_REGEXP = new RegExp(
   "\\b([CDEFGAB](?:b|bb)*(?:#|##|sus|maj|min|aug|m|M)*[\\d/]*(?:[CDEFGAB](?:b|bb)*(?:#|##|sus|maj|min|aug|m|M)*[\\d/]*)*\\-){2}",
@@ -41,39 +40,24 @@ type SongleJamendoResponse = {
 
 /** @url https://songle.jp/lyric_parsers/98.js */
 class SongleLyricsScraper {
-  private parseFn!: (data: unknown, options?: ScraperOptions) => string;
   private cache: { [url: string]: string } = {};
-
-  private async get(url: string, format?: string) {
-    if (typeof format === "undefined") {
-      format = "text";
-    }
-    if (!url) throw new Error("url is required");
-    const response = await axios.get(url);
-    if (format.toLowerCase() === "json") {
-      return { data: response.data, status: response.status };
-    } else {
-      return { data: response.data.toString(), status: response.status };
-    }
-  }
 
   public async url2Lyric(url: string, options: ScraperOptions = {}) {
     if (this.cache[url]) {
       return this.cache[url];
     }
 
-    let restQuery: string, format: string, matched: RegExpMatchArray | null;
+    let restQuery: string, matched: RegExpMatchArray | null;
+    let format: "atwiki" | "piapro" | "json" | "plain";
 
     if (url.match(/atwiki/)) {
-      format = "html";
+      format = "atwiki";
       url = url.replace(/^http:/, "https:");
       restQuery = url;
-      this.parseFn = (data) => this.parseAtwiki(data as string);
     } else if (url.match(/^https?:\/\/piapro\.jp\/(t|content)\//)) {
-      format = "html";
+      format = "piapro";
       url = url.replace(/^http:/, "https:");
       restQuery = url;
-      this.parseFn = (data) => this.parsePiapro(data as string);
     } else if (
       (matched = url.match(
         /^https?:\/\/www\.jamendo\.com\/track\/(\d+)\/[^\/]+\/lyrics/,
@@ -85,29 +69,30 @@ class SongleLyricsScraper {
         "https://api.jamendo.com/v3.0/tracks/?client_id=723c4be4&id[]=" +
         matched[1] +
         "&include=lyrics&type=single albumtrack";
-      this.parseFn = (data) => this.parseJamendo(data as SongleJamendoResponse);
     } else if (url.match(/\.(txt|lrc)$/)) {
       format = "plain";
       restQuery = url;
-      this.parseFn = (data, options) =>
-        this.parseRawPlainText(data as string, options);
     } else {
       throw new Error(`unsupported url: ${url}`);
     }
 
-    const { data, status } = await this.get(restQuery, format);
+    const { data, status } = await axios.get<string | SongleJamendoResponse>(
+      restQuery,
+    );
     if (Math.floor(status / 100) !== 2) {
       throw new Error("HTTP error: " + status);
     }
 
-    if (format === "xml" || format === "html") {
-      const $ = load(data, { xml: format === "xml" });
-      if ($("parsererror").length) {
-        throw new Error(`failed to parse ${format.toUpperCase()}`);
-      }
+    let result: string;
+    if (format === "json") {
+      if (typeof data === "string") throw new Error("lyric not found");
+      result = this.parseJamendo(data);
+    } else if (format === "plain") {
+      result = this.parseRawPlainText(data.toString(), options);
+    } else {
+      result = await this.parseHtml(data.toString(), format);
     }
 
-    const result = this.parseFn(data, options);
     this.cache[url] = result;
     return result;
   }
@@ -151,54 +136,54 @@ class SongleLyricsScraper {
     return this.format(data.results[0].lyrics);
   }
 
-  private parseAtwiki(data: string) {
-    const $ = load(data);
-    const doc = $("#wikibody");
-
-    if ($("div > div", doc).length === 0) {
-      throw new Error("lyric not found");
+  private async parseHtml(data: string, format: "atwiki" | "piapro") {
+    const {
+      parseHtml,
+      findOne,
+      findAll,
+      textContent,
+      innerHtml,
+      nextElementSibling,
+    } = await import("./helpers/html.mjs");
+    const document = parseHtml(data);
+    if (findOne("parsererror", document)) {
+      throw new Error("failed to parse HTML");
     }
 
-    const h3 = doc
-      .find("div > h3, div > div > h3")
-      .filter((_idx, element) => $(element).text() === "歌詞");
-
-    if (h3.length === 0) {
-      throw new Error("lyric not found");
+    if (format === "piapro") {
+      const paragraph = findOne(".contents_text_txt p", document);
+      const parsed = (paragraph ? innerHtml(paragraph) : "")
+        .replace(/<br><br>/g, "\n")
+        .replace(/<br>/g, "")
+        .replace(/^\t+/gm, "");
+      return this.format(parsed);
     }
 
-    const parsed = h3
-      .first()
-      .nextUntil("h3", "div")
-      .get()
-      .filter(function (el) {
-        return $("a", el).length === 0 && $("form", el).length === 0;
-      })
-      .map(function (el) {
-        const content = $(el).text();
+    const body = findOne("#wikibody", document);
+    if (!body || !findOne("div > div", body, { relativeSelector: false })) {
+      throw new Error("lyric not found");
+    }
+    const heading = findAll("div > h3", body, { relativeSelector: false }).find(
+      (element) => textContent(element) === "歌詞",
+    );
+    if (!heading) throw new Error("lyric not found");
 
-        return content
-          .replace(/\r/, "")
-          .replace(/(\n *)+/g, "\n")
-          .replace(/^[\n ]+/, "")
-          .replace(/(\s)+$/, "")
-          .replace(/ +\n/g, "\n");
-      })
-      .filter(this.filter)
-      .join("\n\n");
-
-    return this.format(parsed);
-  }
-
-  private parsePiapro(data: string) {
-    const $ = load(data);
-    const doc = $(".contents_text_txt p");
-    const parsed = (doc.html() ?? "")
-      .replace(/<br><br>/g, "\n")
-      .replace(/<br>/g, "")
-      .replace(/^\t+/gm, "");
-
-    return this.format(parsed);
+    const verses: string[] = [];
+    let node = nextElementSibling(heading);
+    while (node && node.name !== "h3") {
+      if (node.name === "div" && !findOne("a, form", node)) {
+        verses.push(
+          textContent(node)
+            .replace(/\r/, "")
+            .replace(/(\n *)+/g, "\n")
+            .replace(/^[\n ]+/, "")
+            .replace(/(\s)+$/, "")
+            .replace(/ +\n/g, "\n"),
+        );
+      }
+      node = nextElementSibling(node);
+    }
+    return this.format(verses.filter(this.filter).join("\n\n"));
   }
 
   // private escapeHtml(str: string) {

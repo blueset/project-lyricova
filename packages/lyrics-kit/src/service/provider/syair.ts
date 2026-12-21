@@ -2,7 +2,6 @@ import { LyricsProvider } from "./index.js";
 import type { LyricsSearchRequest } from "../lyricsSearchRequest.js";
 import { Lyrics } from "../../core/lyrics.js";
 import axios from "axios";
-import { load } from "cheerio";
 
 import { LyricsProviderSourceId } from "../lyricsProviderSourceId.js";
 import type { SyairResponseSearchResult } from "../types/syair/searchResult.js";
@@ -35,13 +34,12 @@ export class SyairProvider extends LyricsProvider<SyairResponseSearchResult> {
         console.error(response.data);
         return [];
       }
-      const data: string = response.data;
-      const $ = load(data);
-      return $(".li > a.title")
-        .map((_, x): SyairResponseSearchResult => {
-          return { url: $(x).attr("href") ?? "", name: $(x).text() };
-        })
-        .get();
+      const { parseHtml, findAll, textContent } =
+        await import("./helpers/html.mjs");
+      return findAll(".li > a.title", parseHtml(response.data)).map((link) => ({
+        url: link.attribs.href ?? "",
+        name: textContent(link),
+      }));
     } catch (e) {
       console.error(e);
       return [];
@@ -63,10 +61,11 @@ export class SyairProvider extends LyricsProvider<SyairResponseSearchResult> {
       if (!content) {
         throw new Error("lyric is empty");
       }
-      const $ = load(content);
-      let lyricsText = $("#entry").text();
-
-      lyricsText = lyricsText.replace(/\r\n/g, "\n");
+      const { parseHtml, findAll, textContent } =
+        await import("./helpers/html.mjs");
+      const lyricsText = textContent(
+        findAll("#entry", parseHtml(content)),
+      ).replace(/\r\n/g, "\n");
       const lrc = new Lyrics(lyricsText);
       lrc.idTags[TITLE] = lrc.idTags[TITLE] || token.name;
       lrc.metadata.source = LyricsProviderSourceId.syair;
