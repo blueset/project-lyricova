@@ -440,7 +440,7 @@ with a physical phone connected, run:
 ```bash
 npm run build -w @lyricova/glyph-renderer
 npm --prefix packages/jukebox exec -- \
-  vite --config tests/browser/vite.config.ts --host 0.0.0.0 &
+  vite --config tests/browser/vite.config.mts --configLoader native --host 0.0.0.0 &
 FIXTURE_URL="http://<LAN_IP>:4173/glyph.html" \
   node packages/jukebox/tests/browser/scripts/android-acceptance.mjs
 ```

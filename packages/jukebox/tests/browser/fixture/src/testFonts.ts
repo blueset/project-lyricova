@@ -3,7 +3,7 @@
  * isolated Vite browser fixture (`tests/browser`).
  *
  * By default this points at the `/test-fonts/:fontId` middleware registered
- * in `tests/browser/vite.config.ts`, which mirrors the API package's
+ * in `tests/browser/vite.config.mts`, which mirrors the API package's
  * `/api/fonts/:fontId` route without requiring the API server or copying font
  * binaries into the fixture.
  *

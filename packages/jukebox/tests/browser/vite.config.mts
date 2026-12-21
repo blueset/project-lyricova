@@ -1,11 +1,24 @@
 import path from "node:path";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type Plugin } from "vite";
+import {
+  defineConfig,
+  isRunnableDevEnvironment,
+  type Plugin,
+  type ViteDevServer,
+} from "vite";
+import type * as assetLoaders from "./assetLoaders.ts";
 
-import { FONT_MANIFEST } from "../../../api/src/fonts/manifest";
-import { loadFontById, statFontById } from "../../../api/src/fonts/server";
-import { getFontCoverage } from "../../../api/src/fonts/coverage";
-import { loadGlyphWasm } from "../../src/app/api/glyph-renderer/wasm/wasmFile";
+// Let Vite resolve the API's .js imports to TypeScript sources. The native
+// config loader runs in Node, and browser CI doesn't build the API first.
+function loadAssets(server: ViteDevServer) {
+  const { ssr } = server.environments;
+  if (!isRunnableDevEnvironment(ssr)) {
+    throw new Error("The fixture requires Vite's in-process SSR environment.");
+  }
+  return ssr.runner.import<typeof assetLoaders>(
+    path.resolve(import.meta.dirname, "assetLoaders.ts"),
+  );
+}
 
 /**
  * Cache-Control the API package now sends for font bytes and the coverage
@@ -34,7 +47,9 @@ const REVALIDATE_CACHE_CONTROL = "public, no-cache, must-revalidate";
 function testFontDeliveryPlugin(): Plugin {
   return {
     name: "lyricova-test-font-delivery",
-    configureServer(server) {
+    async configureServer(server) {
+      const { FONT_MANIFEST, loadFontById, statFontById, getFontCoverage } =
+        await loadAssets(server);
       server.middlewares.use(async (req, res, next) => {
         if (!req.url) return next();
         const url = new URL(req.url, "http://localhost");
@@ -133,7 +148,8 @@ function testFontDeliveryPlugin(): Plugin {
 function testWasmDeliveryPlugin(): Plugin {
   return {
     name: "lyricova-test-wasm-delivery",
-    configureServer(server) {
+    async configureServer(server) {
+      const { loadGlyphWasm } = await loadAssets(server);
       server.middlewares.use(async (req, res, next) => {
         if (!req.url) return next();
         const url = new URL(req.url, "http://localhost");

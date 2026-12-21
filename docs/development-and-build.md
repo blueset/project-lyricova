@@ -559,14 +559,15 @@ Turbo, so the whole repo is validated with:
 npm run lint              # turbo run lint            (ESLint flat config)
 npm run typecheck         # turbo run typecheck        (TS 6.0, --noEmit)
 npm run typecheck:native  # turbo run typecheck:native (TS 7.1, --noEmit)
-npm run test              # turbo run test            (jest)
+npm run test              # turbo run test            (Vitest + Rust; includes live provider tests)
 ```
 
 | Package                                | Type-check                          | Lint           | Test                               | Schema                |
 | -------------------------------------- | ----------------------------------- | -------------- | ---------------------------------- | --------------------- |
-| `@lyricova/api`                        | `npm run typecheck` (or `build:ts`) | `npm run lint` | `npm test` (jest)                  | `npm run pothos:emit` |
-| `@lyricova/components`                 | `npm run typecheck`                 | `npm run lint` | —                                  | —                     |
-| `@lyricova/glyph-renderer`             | `npm run typecheck`                 | `npm run lint` | `npm test` (`cargo test`)          | —                     |
+| `@lyricova/api`                        | `npm run typecheck` (or `build:ts`) | `npm run lint` | `npm test`                         | `npm run pothos:emit` |
+| `@lyricova/components`                 | `npm run typecheck`                 | `npm run lint` | `npm test`                         | —                     |
+| `@lyricova/glyph-renderer`             | `npm run typecheck`                 | `npm run lint` | `npm test` (Rust + Vitest)         | —                     |
+| `lyrics-kit`                           | `npm run typecheck`                 | `npm run lint` | `npm test -- .unit.spec.ts` (CI)   | —                     |
 | `@lyricova/jukebox`                    | `npm run typecheck`                 | `npm run lint` | `npm test`; `npm run test:browser` | —                     |
 | `@lyricova/blog` (`packages/lyricova`) | `npm run typecheck`                 | `npm run lint` | `npm test`                         | —                     |
 
@@ -582,6 +583,28 @@ typecheck` on a clean tree.
 > The GitHub Actions validation workflow verifies both compiler versions and
 > runs library builds, tests, lint, and both type checks on pull requests and
 > manual dispatch.
+
+### Vitest and browser tests
+
+After building the libraries, run V8 coverage across all six Vitest projects
+without contacting live lyrics providers:
+
+```bash
+npm run coverage -- packages/api/src/ packages/components/src/ \
+  packages/glyph-renderer/ts/ packages/jukebox/src/ packages/lyricova/src/ .unit.spec.ts
+```
+
+Keep `vitest` and `@vitest/coverage-v8` on matching versions. Vitest 5 clears
+mock call history before each test; put hoisted mocks at module scope. Use
+`.mts` for ESM configs in packages without `"type": "module"`.
+
+Vite 8 serves the isolated Playwright fixture, not the production Next.js
+apps. Node loads the fixture config natively; Vite's server-side module
+runner resolves the original font and WASM helpers. Only the glyph renderer
+needs to be built before `npm run test:browser -w @lyricova/jukebox`; no
+running API is needed. Playwright limits the fixture's native worker pools
+to four threads each by default. Set `RAYON_NUM_THREADS` or
+`TOKIO_WORKER_THREADS` to override the corresponding limit.
 
 ### API name-classifier tests
 
@@ -658,10 +681,10 @@ environment-agnostic options (`esModuleInterop`, `skipLibCheck`,
 - **No `baseUrl`** and **no `moduleResolution: "node"`/`node10`** — both are
   deprecated in TS 6 (TS5101 / TS5107) and removed in TS 7. Use `paths` with
   relative targets (`"@/*": ["./src/*"]`) and `nodenext`/`bundler` resolution.
-- **Jest globals need explicit `types`.** TS 6 no longer auto-includes hoisted
-  but undeclared `@types`, so packages with jest tests set
-  `compilerOptions.types` (e.g. `["node", "jest"]`) — otherwise `describe`/`it`/
-  `expect` fail to resolve. `ts-jest` must be `>= 29.4.11` for TS 6.
+- **Vitest globals need explicit `types`.** The API and `lyrics-kit` use
+  `["node", "vitest/globals"]`. For DOM assertions, load
+  `@testing-library/jest-dom/vitest` in the test setup and include its types in
+  the TypeScript project. Vitest 5 no longer reads global Jest matcher types.
 - **Measuring strict errors:** an explicit `"strictNullChecks": false` in a
   tsconfig overrides the `--strict` CLI flag, so `tsc --strict` under-reports.
   Measure with the real config (strict on), not the CLI flag.
