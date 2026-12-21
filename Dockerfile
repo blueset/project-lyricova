@@ -120,16 +120,8 @@ RUN npm --version && \
     test "npm@$(npm --version)" = "$(node -p 'require("./package.json").packageManager')" && \
     npm ci --no-audit --no-fund
 
-# @posthog/cli ships a JS wrapper that downloads its real (Rust) binary on first
-# invocation. Trigger that download HERE, in the cached dependency layer, rather
-# than letting it happen inside `npm run build` — the layer that is invalidated
-# by every commit. Otherwise each build would re-fetch it from GitHub releases,
-# putting a rate-limitable third-party download on the hottest path. Non-fatal:
-# if the fetch fails the build still works, the binary is simply fetched later
-# (and is not needed at all unless sourcemap upload is enabled).
-RUN node node_modules/@posthog/cli/run-posthog-cli.js --version >/dev/null 2>&1 \
-    && echo "posthog-cli binary warmed" \
-    || echo "WARNING: could not pre-fetch posthog-cli binary; it will be fetched during build if needed"
+# npm installs hog and hog-worker together from the locked platform package.
+RUN --network=none HOG_NO_TELEMETRY=1 HOG_NO_UPDATE_CHECK=1 ./node_modules/.bin/hog --version
 
 COPY . .
 
@@ -162,17 +154,12 @@ ENV NEXT_PUBLIC_POSTHOG_KEY=${NEXT_PUBLIC_POSTHOG_KEY} \
     NEXT_PUBLIC_CLARITY_PROJECT_ID=${NEXT_PUBLIC_CLARITY_PROJECT_ID} \
     NEXT_PUBLIC_TELEMETRY_ENABLED=${NEXT_PUBLIC_TELEMETRY_ENABLED}
 
-# The commit this image is built from. PostHog derives `releaseVersion` from git
-# by default, but `.git` is excluded from the build context (284 MB), so that
-# auto-detection finds no repository and silently uploads sourcemaps with NO
-# release association — it does not fail. Passing the SHA explicitly is what
-# makes uploaded maps resolvable back to a commit.
+# hog cannot infer the release from Git inside the build context.
 ARG SOURCE_COMMIT=""
 # PostHog project id. Not a secret (it is just an identifier), so a plain ARG.
 ARG POSTHOG_ENV_ID=""
 ENV SOURCE_COMMIT=${SOURCE_COMMIT} \
-    POSTHOG_ENV_ID=${POSTHOG_ENV_ID} \
-    POSTHOG_CLI_PROJECT_ID=${POSTHOG_ENV_ID}
+    POSTHOG_ENV_ID=${POSTHOG_ENV_ID}
 
 # Vercel team slug for Turborepo Remote Cache. The short-lived access token is
 # supplied only to the build RUN as a BuildKit secret and never persisted.
@@ -187,20 +174,17 @@ ARG TURBO_TEAM=""
 # the (public) image. The secrets are only visible to this one RUN and never land
 # in a layer.
 #
-# Next.js generates sourcemaps with PostHog's CLI in dry-run mode. Turbo caches
-# those complete artifacts, then the root post-build script injects/uploads the
-# maps for SOURCE_COMMIT and deletes them before the runtime stage is assembled.
-# A Turbo cache hit therefore skips compilation without skipping the release
-# side effect.
+# Turbo caches the native Next and TypeScript maps. Only the post-cache hog
+# step injects chunk IDs, uploads for SOURCE_COMMIT and deletes the maps.
 RUN --mount=type=secret,id=turbo_token,env=TURBO_TOKEN \
-    --mount=type=secret,id=posthog_api_key \
+    --mount=type=secret,id=posthog_api_key,env=POSTHOG_API_KEY \
+    set -eu; \
     export TURBO_TEAM; \
-    if [ -s /run/secrets/posthog_api_key ]; then \
-    POSTHOG_API_KEY="$(cat /run/secrets/posthog_api_key)"; \
-    export POSTHOG_API_KEY; \
-    export POSTHOG_CLI_API_KEY="$POSTHOG_API_KEY"; \
+    if [ -n "${POSTHOG_API_KEY:-}" ]; then \
+    : "${POSTHOG_ENV_ID:?Set POSTHOG_ENV_ID for sourcemap uploads}"; \
+    : "${SOURCE_COMMIT:?Set SOURCE_COMMIT for sourcemap uploads}"; \
     export POSTHOG_SOURCEMAPS=1; \
-    echo "PostHog sourcemap upload enabled (release ${SOURCE_COMMIT:-<unset>})"; \
+    echo "PostHog sourcemap upload enabled (release ${SOURCE_COMMIT})"; \
     else \
     export POSTHOG_SOURCEMAPS=0; \
     echo "No posthog_api_key secret: skipping sourcemap upload"; \

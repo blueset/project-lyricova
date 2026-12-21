@@ -28,14 +28,14 @@
     },
     "@lyricova/blog#build": {
       "dependsOn": ["^build"],
-      "env": ["POSTHOG_SOURCEMAPS", "POSTHOG_ENV_ID", "CI"],
-      "passThroughEnv": ["POSTHOG_API_KEY", "API_INTERNAL_URL"],
+      "env": ["POSTHOG_SOURCEMAPS", "CI"],
+      "passThroughEnv": ["API_INTERNAL_URL"],
       "outputs": [".next/**", "!.next/cache/**"]
     },
     "@lyricova/jukebox#build": {
       "dependsOn": ["^build"],
-      "env": ["POSTHOG_SOURCEMAPS", "POSTHOG_ENV_ID", "CI"],
-      "passThroughEnv": ["POSTHOG_API_KEY", "API_INTERNAL_URL"],
+      "env": ["POSTHOG_SOURCEMAPS", "CI"],
+      "passThroughEnv": ["API_INTERNAL_URL"],
       "outputs": [".next/**", "!.next/cache/**"]
     },
     "typecheck": {
