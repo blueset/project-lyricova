@@ -584,6 +584,24 @@ typecheck` on a clean tree.
 > runs library builds, tests, lint, and both type checks on pull requests and
 > manual dispatch.
 
+### ESLint
+
+ESLint 10 finds the nearest flat config for each file. Run `npm run lint`
+for the workspace checks, or inspect the effective app rules from the root:
+
+```bash
+npm exec -- eslint --print-config 'packages/jukebox/src/app/(auth)/login/clientPage.tsx'
+npm exec -- eslint --print-config 'packages/lyricova/src/app/(private)/login/clientPage.tsx'
+```
+
+Both apps pin the [React plugin fork](https://github.com/ouka-lab/eslint-plugin-react)
+because the [upstream plugin does not yet support ESLint 10](https://github.com/jsx-eslint/eslint-plugin-react/issues/3977).
+Keep the `react/` rule names, recommended rules and automatic JSX runtime
+settings when comparing a future upstream release. React Hooks 7 presets
+also enable React Compiler diagnostics. We configure `rules-of-hooks` and
+`exhaustive-deps` explicitly so adopting those extra checks is a separate
+decision.
+
 ### Vitest and browser tests
 
 After building the libraries, run V8 coverage across all six Vitest projects

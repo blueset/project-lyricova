@@ -1,4 +1,4 @@
-import react from "eslint-plugin-react";
+import react from "@ysknsid25/eslint-plugin-react";
 import reactHooks from "eslint-plugin-react-hooks";
 import next from "@next/eslint-plugin-next";
 import base from "../../eslint.base.mjs";
@@ -19,7 +19,14 @@ export default [
   ...base,
   react.configs.flat.recommended,
   react.configs.flat["jsx-runtime"],
-  reactHooks.configs["recommended-latest"],
+  {
+    // Hooks 7 presets also enable React Compiler checks. Keep the existing policy.
+    plugins: { "react-hooks": reactHooks },
+    rules: {
+      "react-hooks/rules-of-hooks": "error",
+      "react-hooks/exhaustive-deps": "warn",
+    },
+  },
   next.configs.recommended,
   next.configs["core-web-vitals"],
   {
