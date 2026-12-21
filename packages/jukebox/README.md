@@ -50,7 +50,7 @@ for the platform research, architecture, and known limitations behind it.
 - Only API-owned raw OTF/TTF fonts used by the glyph renderer are exposed. Jukebox's
   `next/font` WOFF2 assets remain private build inputs and are not API assets.
 - The isolated Vite fixture (`tests/browser`) cannot reach a running Next.js
-  server, so `tests/browser/vite.config.ts` registers dev-server middleware
+  server, so `tests/browser/vite.config.mts` registers dev-server middleware
   that mirrors the same whitelist at `/test-fonts` and `/test-fonts/:fontId`
   using the API package's manifest/server modules — no font bytes are copied
   into the fixture. Fixture/spec code should resolve font URLs

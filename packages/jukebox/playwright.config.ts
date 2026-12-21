@@ -1,4 +1,9 @@
+import { availableParallelism } from "node:os";
 import { defineConfig, devices } from "@playwright/test";
+
+// The two-page fixture shares the host with Playwright's browser workers.
+// Don't let both native worker pools scale to every CPU on large machines.
+const fixtureThreads = String(Math.min(availableParallelism(), 4));
 
 export default defineConfig({
   testDir: "./tests/browser/specs",
@@ -19,8 +24,13 @@ export default defineConfig({
     trace: "on-first-retry",
   },
   webServer: {
-    command: "vite --config tests/browser/vite.config.ts --host 127.0.0.1",
+    command:
+      "vite --config tests/browser/vite.config.mts --configLoader native --host 127.0.0.1",
     cwd: __dirname,
+    env: {
+      RAYON_NUM_THREADS: process.env.RAYON_NUM_THREADS ?? fixtureThreads,
+      TOKIO_WORKER_THREADS: process.env.TOKIO_WORKER_THREADS ?? fixtureThreads,
+    },
     port: 4173,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

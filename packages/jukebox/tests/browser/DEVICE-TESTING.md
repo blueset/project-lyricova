@@ -51,7 +51,7 @@ acceptance script below.
 # 1. Build the WASM the fixture serves and start the isolated fixture server.
 npm run build -w @lyricova/glyph-renderer
 npm --prefix packages/jukebox exec -- \
-  vite --config tests/browser/vite.config.ts --host 0.0.0.0 &
+  vite --config tests/browser/vite.config.mts --configLoader native --host 0.0.0.0 &
 
 # 2. Drive real Android Chrome against it (replace <LAN_IP>).
 FIXTURE_URL="http://<LAN_IP>:4173/glyph.html" \
