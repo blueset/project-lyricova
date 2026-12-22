@@ -16,10 +16,11 @@
       "outputs": ["dist/**", "openapi.json", "build/scalar/**"]
     },
     "@lyricova/components#build": {
-      "dependsOn": ["^build"],
+      "dependsOn": [],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/api/schema.graphql",
+        "$TURBO_ROOT$/packages/api/src/types/vocadb.d.ts",
         "$TURBO_ROOT$/packages/{jukebox,lyricova}/src/**/*.{ts,tsx}",
         "!$TURBO_ROOT$/packages/{jukebox,lyricova}/src/**/*.d.ts",
         "!$TURBO_ROOT$/packages/{jukebox,lyricova}/src/**/gql/**"

@@ -98,23 +98,29 @@ jobs:
       - name: Check lyrics-kit CommonJS without require(ESM), as on Node 22.0
         run: node --no-require-module -e "require('lyrics-kit/service').LyricsProviderSource.qq.build()"
 
-      - name: Verify Turbo tracks the GraphQL schema and document sources
+      - name: Verify Turbo tracks the components build inputs
         working-directory: packages/components
         run: |
           node --input-type=module <<'NODE'
           import { execFileSync } from "node:child_process";
           import { globSync } from "node:fs";
+          import { join } from "node:path";
           import { loadCodegenConfig } from "@graphql-codegen/cli";
+          import api from "../api/package.json" with { type: "json" };
           const { tasks } = JSON.parse(execFileSync("../../node_modules/.bin/turbo", [
             "run", "build", "--filter=@lyricova/components", "--dry=json",
           ], { encoding: "utf8" }));
-          const { inputs } = tasks.find(t => t.taskId === "@lyricova/components#build");
+          const { inputs, dependencies } = tasks.find(t => t.taskId === "@lyricova/components#build");
+          if (dependencies.includes("@lyricova/api#build")) {
+            throw new Error("Components use API source contracts, not its build output");
+          }
           const { config } = await loadCodegenConfig({ configFilePath: "codegen.ts" });
           const include = config.documents.filter(p => !p.startsWith("!"));
           const exclude = config.documents.filter(p => p.startsWith("!")).map(p => p.slice(1));
-          const sources = [config.schema, ...globSync(include, { exclude })];
+          const vocadb = join("../api", api.exports["./vocadb"].types);
+          const sources = [config.schema, vocadb, ...globSync(include, { exclude })];
           const missing = sources.filter(file => !Object.hasOwn(inputs, file));
-          if (missing.length) throw new Error(`Missing Codegen cache inputs:\n${missing.join("\n")}`);
+          if (missing.length) throw new Error(`Missing components cache inputs:\n${missing.join("\n")}`);
           NODE
 
       # Both packages ship a tsc binary. Check the workspace scripts, not just
