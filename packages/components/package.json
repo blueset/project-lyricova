@@ -45,7 +45,7 @@
     "react-select": "^5.10.2",
     "rxjs": "^7.8.2",
     "slugify": "^1.6.6",
-    "sonner": "^2.0.3",
+    "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.3",
     "temporal-polyfill": "^1.0.9",
     "tw-animate-css": "^1.5.0",
