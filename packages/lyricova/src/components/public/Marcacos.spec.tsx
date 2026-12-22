@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, render } from "@testing-library/react";
 import Matter from "matter-js";
+import { Path } from "opentype.js";
 import { afterEach, expect, it, vi } from "vitest";
 import Marcacos from "./Marcacos";
 
@@ -19,7 +20,20 @@ function mountVerse(text: string, language: string) {
   const response = Promise.withResolvers<Response>();
   const fetchFont = vi.fn<typeof fetch>().mockReturnValue(response.promise);
   vi.stubGlobal("fetch", fetchFont);
-  const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(17);
+  const frames = new Map<number, FrameRequestCallback>();
+  let nextId = 0;
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    frames.set(++nextId, callback);
+    return nextId;
+  });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+    frames.delete(id);
+  });
+  const tick = (time: number) => {
+    const callbacks = [...frames.values()];
+    frames.clear();
+    for (const callback of callbacks) callback(time);
+  };
   const measureText = vi.fn(() => ({
     actualBoundingBoxLeft: 2,
     actualBoundingBoxRight: 9,
@@ -39,16 +53,23 @@ function mountVerse(text: string, language: string) {
     clientWidth: { value: 1280 },
     clientHeight: { value: 720 },
   });
+  const fillRect = vi.fn();
+  vi.spyOn(Path.prototype, "draw").mockImplementation(() => {});
   vi.spyOn(HTMLCanvasElement.prototype, "getContext");
   vi.mocked(HTMLCanvasElement.prototype.getContext, {
     partial: true,
   }).mockReturnValue({
     canvas,
     measureText,
+    fillRect,
+    save() {},
+    restore() {},
+    translate() {},
+    rotate() {},
+    fillText() {},
     setTransform: vi.fn(),
   });
-  const runner = Matter.Runner.create();
-  const run = vi.spyOn(Matter.Runner, "run").mockReturnValue(runner);
+  const run = vi.spyOn(Matter.Runner, "run");
   const measured: string[] = [];
   const range = document.createRange();
   range.getBoundingClientRect = () => {
@@ -78,9 +99,10 @@ function mountVerse(text: string, language: string) {
     measured,
     measureText,
     onNewVerse,
-    runner,
     run,
-    frame,
+    frames,
+    tick,
+    fillRect,
     fetchFont,
   };
 }
@@ -88,9 +110,7 @@ function mountVerse(text: string, language: string) {
 it("uses the real C outline and stops the verse timer, drawing and physics on exit", async () => {
   vi.useFakeTimers();
   const rectangles = vi.spyOn(Matter.Bodies, "rectangle");
-  const cancel = vi.spyOn(window, "cancelAnimationFrame");
-  const stop = vi.spyOn(Matter.Runner, "stop");
-  const { onNewVerse, runner, unmount, load, frame } = mountVerse("C", "en");
+  const { onNewVerse, unmount, load, frames, tick } = mountVerse("C", "en");
   await load();
   // The active C can be reused from the background rather than created last.
   const active = rectangles.mock.results.findIndex(
@@ -98,13 +118,32 @@ it("uses the real C outline and stops the verse timer, drawing and physics on ex
   );
   expect(rectangles.mock.calls[active]?.[3]).toBeCloseTo(47.808, 3);
   expect(onNewVerse).toHaveBeenCalledOnce();
-  expect(frame).toHaveBeenCalledOnce();
+  tick(16);
+  expect(frames.size).toBe(1);
 
   unmount();
   vi.advanceTimersByTime(8000);
   expect(onNewVerse).toHaveBeenCalledOnce();
-  expect(stop).toHaveBeenCalledWith(runner);
-  expect(cancel).toHaveBeenCalledWith(17);
+  expect(frames.size).toBe(0);
+});
+
+it("pulls distant letters back at a fixed rate on a 120 Hz display", async () => {
+  vi.useFakeTimers();
+  const engine = Matter.Engine.create();
+  vi.spyOn(Matter.Engine, "create").mockReturnValue(engine);
+  const { load, tick, fillRect, unmount } = mountVerse("C", "en");
+  await load();
+  const letter = engine.world.bodies.find((body) => !body.isStatic)!;
+  Matter.Body.setPosition(letter, { x: -5000, y: 360 });
+  for (let frame = 1; frame <= 60; frame++) {
+    tick((frame * 1000) / 120);
+  }
+  expect(engine.timing.timestamp).toBeGreaterThan(450);
+  expect(engine.timing.timestamp).toBeLessThan(550);
+  expect(letter.position.x).toBeGreaterThan(-5000);
+  expect(fillRect.mock.calls.length).toBeGreaterThan(25);
+  expect(fillRect.mock.calls.length).toBeLessThan(35);
+  unmount();
 });
 
 it("keeps supported supplementary glyphs and falls back only for missing ones", async () => {
@@ -120,7 +159,7 @@ it("keeps supported supplementary glyphs and falls back only for missing ones", 
 });
 
 it("does not start a late sketch after navigating away during the font load", async () => {
-  const { unmount, load, run, frame, fetchFont, onNewVerse } = mountVerse(
+  const { unmount, load, run, frames, fetchFont, onNewVerse } = mountVerse(
     "雨",
     "ja",
   );
@@ -128,7 +167,7 @@ it("does not start a late sketch after navigating away during the font load", as
   expect(fetchFont.mock.calls[0][1]?.signal?.aborted).toBe(true);
   await load();
   expect(run).not.toHaveBeenCalled();
-  expect(frame).not.toHaveBeenCalled();
+  expect(frames.size).toBe(0);
   expect(onNewVerse).not.toHaveBeenCalled();
 });
 
