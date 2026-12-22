@@ -15,15 +15,24 @@ type MultiSelectProps<
 
 function MultiSelect<
   Option = unknown,
-  IsMulti extends boolean = true,
+  IsMulti extends boolean = false,
   Group extends GroupBase<Option> = GroupBase<Option>,
 >({
   size = "default",
   className,
+  id,
+  inputId,
+  instanceId,
   ...props
 }: MultiSelectProps<Option, IsMulti, Group>) {
+  const generatedId = React.useId();
+
+  // FormControl's id must label the input, not react-select's outer div.
   return (
     <Select
+      id={inputId ? id : undefined}
+      inputId={inputId ?? id}
+      instanceId={instanceId ?? generatedId}
       unstyled
       classNames={{
         control: (state) =>
