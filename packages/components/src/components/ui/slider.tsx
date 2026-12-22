@@ -33,6 +33,8 @@ function Slider({
   max = 100,
   renderThumb,
   track = true,
+  "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
   ...props
 }: SliderProps) {
   const _values = React.useMemo(
@@ -44,10 +46,14 @@ function Slider({
           : [min, max],
     [value, defaultValue, min, max],
   );
+  // Radix puts role="slider" on the thumb, not the root.
+  const label = { "aria-label": ariaLabel, "aria-labelledby": ariaLabelledBy };
+  const labelThumb = !renderThumb && _values.length === 1;
 
   return (
     <SliderPrimitive.Root
       data-slot="slider"
+      {...(!labelThumb && label)}
       defaultValue={defaultValue}
       value={value}
       min={min}
@@ -74,7 +80,11 @@ function Slider({
         )}
       </SliderPrimitive.Track>
       {Array.from({ length: _values.length }, (_, index) =>
-        renderThumb ? renderThumb(index) : <SliderThumb key={index} />,
+        renderThumb ? (
+          renderThumb(index)
+        ) : (
+          <SliderThumb key={index} {...(labelThumb && label)} />
+        ),
       )}
     </SliderPrimitive.Root>
   );
