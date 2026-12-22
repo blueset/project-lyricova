@@ -396,27 +396,31 @@ export function SongEntityDialog({
                             render={({ field }) => (
                               <FormItem className="flex-1">
                                 <FormLabel>Roles</FormLabel>
-                                <MultiSelect
-                                  isMulti
-                                  onChange={(selected) => {
-                                    field.onChange(
-                                      selected
-                                        ? selected.map((option) => option.value)
-                                        : [],
-                                    );
-                                  }}
-                                  value={field.value.map((v) => ({
-                                    value: v,
-                                    label:
-                                      rolesChoices.find(
-                                        (option) => option.value === v,
-                                      )?.label ?? v,
-                                  }))}
-                                  placeholder="Select roles"
-                                  options={rolesChoices}
-                                  getOptionValue={(value) => value.value}
-                                  getOptionLabel={(value) => value.label}
-                                />
+                                <FormControl>
+                                  <MultiSelect
+                                    isMulti
+                                    onChange={(selected) => {
+                                      field.onChange(
+                                        selected
+                                          ? selected.map(
+                                              (option) => option.value,
+                                            )
+                                          : [],
+                                      );
+                                    }}
+                                    value={field.value.map((v) => ({
+                                      value: v,
+                                      label:
+                                        rolesChoices.find(
+                                          (option) => option.value === v,
+                                        )?.label ?? v,
+                                    }))}
+                                    placeholder="Select roles"
+                                    options={rolesChoices}
+                                    getOptionValue={(value) => value.value}
+                                    getOptionLabel={(value) => value.label}
+                                  />
+                                </FormControl>
                                 <FormMessage />
                               </FormItem>
                             )}
@@ -428,27 +432,31 @@ export function SongEntityDialog({
                             render={({ field }) => (
                               <FormItem className="flex-1">
                                 <FormLabel>Categories</FormLabel>
-                                <MultiSelect
-                                  isMulti
-                                  onChange={(selected) => {
-                                    field.onChange(
-                                      selected
-                                        ? selected.map((option) => option.value)
-                                        : [],
-                                    );
-                                  }}
-                                  value={field.value.map((v) => ({
-                                    value: v,
-                                    label:
-                                      artistRolesChoices.find(
-                                        (option) => option.value === v,
-                                      )?.label ?? v,
-                                  }))}
-                                  placeholder="Select categories"
-                                  options={artistRolesChoices}
-                                  getOptionValue={(value) => value.value}
-                                  getOptionLabel={(value) => value.label}
-                                />
+                                <FormControl>
+                                  <MultiSelect
+                                    isMulti
+                                    onChange={(selected) => {
+                                      field.onChange(
+                                        selected
+                                          ? selected.map(
+                                              (option) => option.value,
+                                            )
+                                          : [],
+                                      );
+                                    }}
+                                    value={field.value.map((v) => ({
+                                      value: v,
+                                      label:
+                                        artistRolesChoices.find(
+                                          (option) => option.value === v,
+                                        )?.label ?? v,
+                                    }))}
+                                    placeholder="Select categories"
+                                    options={artistRolesChoices}
+                                    getOptionValue={(value) => value.value}
+                                    getOptionLabel={(value) => value.label}
+                                  />
+                                </FormControl>
                                 <FormMessage />
                               </FormItem>
                             )}

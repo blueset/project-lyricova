@@ -184,7 +184,7 @@ export function AlbumEntityDialog({
               artist: v,
               roles: v.ArtistOfAlbum?.roles ?? [],
               effectiveRoles: v.ArtistOfAlbum?.effectiveRoles ?? [],
-              categories: v.ArtistOfAlbum?.categories ?? "",
+              categories: v.ArtistOfAlbum?.categories ?? "Nothing",
             })) ?? [],
           songs:
             albumToEdit.songs?.map((v) => ({
@@ -228,7 +228,7 @@ export function AlbumEntityDialog({
               artist: v,
               roles: v.ArtistOfAlbum?.roles ?? [],
               effectiveRoles: v.ArtistOfAlbum?.effectiveRoles ?? [],
-              categories: v.ArtistOfAlbum?.categories ?? "",
+              categories: v.ArtistOfAlbum?.categories ?? "Nothing",
             })) ?? [],
           songs:
             album.songs?.map((v) => ({
@@ -448,27 +448,31 @@ export function AlbumEntityDialog({
                             render={({ field }) => (
                               <FormItem className="flex-1">
                                 <FormLabel>Roles</FormLabel>
-                                <MultiSelect
-                                  isMulti
-                                  onChange={(selected) => {
-                                    field.onChange(
-                                      selected
-                                        ? selected.map((option) => option.value)
-                                        : [],
-                                    );
-                                  }}
-                                  value={field.value.map((v) => ({
-                                    value: v,
-                                    label:
-                                      rolesChoices.find(
-                                        (option) => option.value === v,
-                                      )?.label ?? v,
-                                  }))}
-                                  placeholder="Select roles"
-                                  options={rolesChoices}
-                                  getOptionValue={(value) => value.value}
-                                  getOptionLabel={(value) => value.label}
-                                />
+                                <FormControl>
+                                  <MultiSelect
+                                    isMulti
+                                    onChange={(selected) => {
+                                      field.onChange(
+                                        selected
+                                          ? selected.map(
+                                              (option) => option.value,
+                                            )
+                                          : [],
+                                      );
+                                    }}
+                                    value={field.value.map((v) => ({
+                                      value: v,
+                                      label:
+                                        rolesChoices.find(
+                                          (option) => option.value === v,
+                                        )?.label ?? v,
+                                    }))}
+                                    placeholder="Select roles"
+                                    options={rolesChoices}
+                                    getOptionValue={(value) => value.value}
+                                    getOptionLabel={(value) => value.label}
+                                  />
+                                </FormControl>
                                 <FormMessage />
                               </FormItem>
                             )}
@@ -480,27 +484,31 @@ export function AlbumEntityDialog({
                             render={({ field }) => (
                               <FormItem className="flex-1">
                                 <FormLabel>Effective roles</FormLabel>
-                                <MultiSelect
-                                  isMulti
-                                  onChange={(selected) => {
-                                    field.onChange(
-                                      selected
-                                        ? selected.map((option) => option.value)
-                                        : [],
-                                    );
-                                  }}
-                                  value={field.value.map((v) => ({
-                                    value: v,
-                                    label:
-                                      rolesChoices.find(
-                                        (option) => option.value === v,
-                                      )?.label ?? v,
-                                  }))}
-                                  placeholder="Select effective roles"
-                                  options={rolesChoices}
-                                  getOptionValue={(value) => value.value}
-                                  getOptionLabel={(value) => value.label}
-                                />
+                                <FormControl>
+                                  <MultiSelect
+                                    isMulti
+                                    onChange={(selected) => {
+                                      field.onChange(
+                                        selected
+                                          ? selected.map(
+                                              (option) => option.value,
+                                            )
+                                          : [],
+                                      );
+                                    }}
+                                    value={field.value.map((v) => ({
+                                      value: v,
+                                      label:
+                                        rolesChoices.find(
+                                          (option) => option.value === v,
+                                        )?.label ?? v,
+                                    }))}
+                                    placeholder="Select effective roles"
+                                    options={rolesChoices}
+                                    getOptionValue={(value) => value.value}
+                                    getOptionLabel={(value) => value.label}
+                                  />
+                                </FormControl>
                                 <FormMessage />
                               </FormItem>
                             )}
@@ -513,27 +521,20 @@ export function AlbumEntityDialog({
                           render={({ field }) => (
                             <FormItem>
                               <FormLabel>Categories</FormLabel>
-                              <MultiSelect
-                                onChange={(selected) => {
-                                  field.onChange(
-                                    selected ? selected[0].value : "Nothing",
-                                  );
-                                }}
-                                value={[
-                                  {
-                                    value: field.value,
-                                    label:
-                                      artistCategoryChoices.find(
-                                        (option) =>
-                                          option.value === field.value,
-                                      )?.label ?? field.value,
-                                  },
-                                ]}
-                                placeholder="Select category"
-                                options={artistCategoryChoices}
-                                getOptionValue={(value) => value.value}
-                                getOptionLabel={(value) => value.label}
-                              />
+                              <FormControl>
+                                <MultiSelect
+                                  onChange={(selected) =>
+                                    field.onChange(selected?.value ?? "Nothing")
+                                  }
+                                  value={
+                                    artistCategoryChoices.find(
+                                      (option) => option.value === field.value,
+                                    ) ?? null
+                                  }
+                                  placeholder="Select category"
+                                  options={artistCategoryChoices}
+                                />
+                              </FormControl>
                               <FormMessage />
                             </FormItem>
                           )}

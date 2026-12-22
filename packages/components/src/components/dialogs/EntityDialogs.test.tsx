@@ -107,3 +107,50 @@ it("requires a song for an appended album track and removes its error with the r
   await waitFor(() => expect(mutate).toHaveBeenCalledOnce());
   expect(mutate.mock.calls[0][0].variables.data.songsInAlbum).toEqual([]);
 });
+
+it("submits one album artist category alongside multiple roles", async () => {
+  const user = userEvent.setup();
+  render(
+    <AlbumEntityDialog
+      isOpen
+      keyword=""
+      toggleOpen={vi.fn()}
+      setKeyword={vi.fn()}
+      setAlbum={vi.fn()}
+      albumToEdit={{
+        id: 4,
+        name: "Album",
+        sortOrder: "album",
+        artists: [
+          {
+            id: 8,
+            name: "Artist",
+            sortOrder: "artist",
+            type: "Producer",
+            utaiteDbId: null,
+            ArtistOfAlbum: {
+              categories: "Nothing",
+              roles: ["Composer"],
+              effectiveRoles: ["Arranger"],
+            },
+          },
+        ],
+      }}
+    />,
+  );
+
+  await user.click(screen.getByRole("combobox", { name: "Categories" }));
+  await user.click(screen.getByRole("option", { name: "Producer" }));
+  await user.click(screen.getByRole("combobox", { name: "Roles" }));
+  await user.click(screen.getByRole("option", { name: "Lyricist" }));
+  await user.click(screen.getByRole("button", { name: "Update" }));
+  await waitFor(() => expect(mutate).toHaveBeenCalledOnce());
+  expect(mutate.mock.calls[0][0].variables.data.artistsOfAlbum).toEqual([
+    {
+      artistId: 8,
+      categories: "Producer",
+      roles: ["Composer", "Lyricist"],
+      effectiveRoles: ["Arranger"],
+    },
+  ]);
+});
