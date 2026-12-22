@@ -22,7 +22,7 @@ import type { GetMusicFilesQuery } from "@lyricova/components/gql/graphql";
 import _ from "lodash";
 import { useNamedState } from "@/hooks/useNamedState";
 import ListItemTextWithTime from "@/components/public/library/ListItemTextWithTime";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import { useAppDispatch } from "@/redux/public/store";
 import {
   addTrackToNext,
@@ -50,6 +50,12 @@ const MUSIC_FILES_COUNT_QUERY = graphql(`
 `);
 
 const ITEM_HEIGHT = 60;
+
+function trackInitial(sortOrder: string | null) {
+  const first = sortOrder?.codePointAt(0);
+  if (first === undefined) return "?";
+  return first < 65 ? "#" : String.fromCodePoint(first).toLocaleUpperCase();
+}
 
 const Row = React.memo(
   ({
@@ -94,6 +100,7 @@ const Row = React.memo(
           <Button
             variant="outline"
             size="sm"
+            disabled={data.length === 0}
             className="flex items-center gap-1 px-3 py-1.5 cursor-pointer hover:bg-secondary"
             onClick={playAll}
           >
@@ -103,6 +110,7 @@ const Row = React.memo(
           <Button
             variant="outline"
             size="sm"
+            disabled={data.length === 0}
             className="flex items-center gap-1 px-3 py-1.5 cursor-pointer hover:bg-secondary"
             onClick={shuffleAll}
           >
@@ -199,58 +207,34 @@ export default function LibraryTracks() {
       return [];
     }
   }, [query.data]);
-  const scrollLength = (entries.length + 1) * ITEM_HEIGHT;
-
-  const [scrollDistance, setScrollDistance] = useNamedState(
+  const [viewportHeight, setViewportHeight] = useNamedState(
     0,
-    "scrollDistance",
+    "viewportHeight",
   );
-  const [isDragging, setIsDragging] = useNamedState(false, "isDragging");
+  const [dragOffset, setDragOffset] = useNamedState<number | null>(
+    null,
+    "dragOffset",
+  );
+  // A resize can remove the slider before it receives lostpointercapture.
+  const sliderRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) setDragOffset(null);
+    },
+    [setDragOffset],
+  );
 
   const rowVirtualizer = useVirtualizer({
     count: entries.length + 1,
     getScrollElement: () => parentRef.current,
     estimateSize: () => ITEM_HEIGHT,
     overscan: 10,
-    onChange: (instance) => {
-      if (instance.scrollElement && !isDragging) {
-        setScrollDistance(instance.scrollElement?.scrollTop);
-      }
-    },
+    // The scrollbar range can change without changing which rows are visible.
+    observeElementRect: (instance, notify) =>
+      observeElementRect(instance, (rect) => {
+        setViewportHeight(rect.height);
+        notify(rect);
+      }),
   });
-
-  const parentRefCallback = useCallback(
-    (elm: HTMLDivElement) => {
-      if (!parentRef.current) {
-        parentRef.current = elm;
-        rowVirtualizer.measure();
-      } else {
-        parentRef.current = elm;
-      }
-    },
-    [rowVirtualizer],
-  );
-
-  const sliderLookup = useMemo(() => {
-    const rows = [null, ...entries];
-    const indexes: { name: string; index: number }[] = [
-      { name: "#", index: 0 },
-    ];
-    rows.forEach((i, idx) => {
-      if (i === null) return;
-      let key: string;
-      if (!i?.trackSortOrder) key = "?";
-      else {
-        const firstChar = i.trackSortOrder.charAt(0);
-        if ((firstChar.codePointAt(0) ?? 0) < 65 /* "A" */) key = "#";
-        else key = firstChar.toLocaleUpperCase();
-      }
-      if (indexes[indexes.length - 1]?.name !== key) {
-        indexes.push({ name: key, index: idx * ITEM_HEIGHT });
-      }
-    });
-    return indexes;
-  }, [entries]);
 
   if (query.loading)
     return (
@@ -275,61 +259,90 @@ export default function LibraryTracks() {
       </Alert>
     );
 
-  const onScrollSliderChange = (newValue: number[]) => {
-    const value = newValue[0] ?? scrollLength;
-    setIsDragging(true);
-    setScrollDistance(scrollLength - value);
-    rowVirtualizer.scrollToOffset(scrollLength - value);
+  const totalHeight = rowVirtualizer.getTotalSize();
+  const maxOffset = Math.max(0, totalHeight - viewportHeight);
+  const scrollable = viewportHeight > 0 && maxOffset > 0;
+  const offset = _.clamp(
+    dragOffset ?? rowVirtualizer.scrollOffset ?? 0,
+    0,
+    maxOffset,
+  );
+  const trackIndex = virtualRowIndexToTrackIndex(
+    Math.floor(offset / ITEM_HEIGHT),
+  );
+
+  const scrollTo = (value: number) => {
+    const next = _.clamp(value, 0, maxOffset);
+    setDragOffset((current) => (current === null ? null : next));
+    rowVirtualizer.scrollToOffset(next);
   };
 
   return (
     <div className="px-4 h-full relative overflow-hidden">
-      <TooltipProvider>
-        <Tooltip delayDuration={0} open={isDragging}>
-          <div className="absolute top-1 bottom-1 right-2 z-50">
-            <Slider
-              orientation="vertical"
-              className="h-full"
-              onValueChange={onScrollSliderChange}
-              onValueCommit={() => setIsDragging(false)}
-              value={[scrollLength - scrollDistance]}
-              min={rowVirtualizer.scrollRect?.height ?? 0}
-              max={scrollLength}
-              track={false}
-              renderThumb={(index) => (
-                <TooltipTrigger asChild key={index}>
-                  <SliderThumb key={index} />
-                </TooltipTrigger>
-              )}
-            />
-          </div>
-          <TooltipContent
-            side="left"
-            className="h-16 w-16 min-w-16 text-2xl flex items-center justify-center text-center bg-primary text-primary-foreground rounded-full"
-          >
-            {(() => {
-              const index =
-                _.sortedLastIndexBy(
-                  sliderLookup,
-                  {
-                    index: scrollLength - (scrollLength - scrollDistance),
-                    name: "",
-                  },
-                  "index",
-                ) - 1;
-              return sliderLookup[Math.max(0, index)]?.name ?? "#";
-            })()}
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
+      {scrollable && (
+        <TooltipProvider>
+          <Tooltip delayDuration={0} open={dragOffset !== null}>
+            <div
+              ref={sliderRef}
+              className="absolute top-1 bottom-1 right-2 z-50"
+            >
+              <Slider
+                orientation="vertical"
+                inverted
+                className="h-full"
+                onPointerDown={() => setDragOffset(offset)}
+                onPointerUp={() => setDragOffset(null)}
+                onLostPointerCapture={() => setDragOffset(null)}
+                onPointerCancel={() => setDragOffset(null)}
+                onValueChange={([value]) => scrollTo(value)}
+                onKeyDown={(event) => {
+                  const delta = {
+                    ArrowUp: -ITEM_HEIGHT,
+                    ArrowDown: ITEM_HEIGHT,
+                    PageUp: -viewportHeight,
+                    PageDown: viewportHeight,
+                  }[event.key];
+                  if (delta !== undefined) {
+                    event.preventDefault();
+                    scrollTo(offset + delta);
+                  }
+                }}
+                value={[offset]}
+                max={maxOffset}
+                track={false}
+                renderThumb={(index) => (
+                  <TooltipTrigger asChild key={index}>
+                    <SliderThumb
+                      aria-label="Scroll through tracks"
+                      aria-valuetext={
+                        trackIndex === null
+                          ? "Playback controls"
+                          : `Track ${trackIndex + 1} of ${entries.length}`
+                      }
+                    />
+                  </TooltipTrigger>
+                )}
+              />
+            </div>
+            <TooltipContent
+              side="left"
+              className="h-16 w-16 min-w-16 text-2xl flex items-center justify-center text-center bg-primary text-primary-foreground rounded-full"
+            >
+              {trackIndex === null
+                ? "#"
+                : trackInitial(entries[trackIndex].trackSortOrder)}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      )}
       <div
         className="size-full overflow-y-auto"
         style={{ scrollbarWidth: "none" }}
-        ref={parentRefCallback}
+        ref={parentRef}
       >
         <div
           style={{
-            height: rowVirtualizer.getTotalSize(),
+            height: totalHeight,
             width: "100%",
             position: "relative",
           }}
@@ -341,7 +354,7 @@ export default function LibraryTracks() {
               height={size}
               start={start}
               data={entries}
-              isScrolling={isDragging}
+              isScrolling={scrollable && dragOffset !== null}
             />
           ))}
         </div>

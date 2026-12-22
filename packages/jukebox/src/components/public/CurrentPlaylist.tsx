@@ -1,6 +1,6 @@
 import type { Track } from "./AppContext";
 import { MoreVertical, GripVertical, Shuffle, Trash } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { CSSProperties } from "react";
 import React from "react";
 import { useQuery } from "@apollo/client/react";
@@ -32,6 +32,8 @@ import {
 } from "@lyricova/components/components/ui/dropdown-menu";
 import { Button } from "@lyricova/components/components/ui/button";
 import { shallowEqual } from "react-redux";
+
+const ITEM_HEIGHT = 60;
 
 const MUSIC_FILES_QUERY = graphql(`
   query GetMusicFiles {
@@ -134,21 +136,19 @@ CurrentPlaylistItem.defaultProps = {
 const Row = React.memo(
   ({
     item,
+    draggableId,
     height,
     index,
     start,
   }: {
-    item?: Track;
+    item: Track;
+    draggableId: string;
     height: number;
     index: number;
     start: number;
   }) => {
     return (
-      <Draggable
-        draggableId={`nowPlaying-draggable-${item?.id}`}
-        index={index}
-        key={item?.id ?? -index}
-      >
+      <Draggable draggableId={draggableId} index={index}>
         {(provided) => (
           <CurrentPlaylistItem
             index={index}
@@ -196,23 +196,34 @@ export default function CurrentPlaylist() {
   }
 
   const parentRef = useRef<HTMLDivElement>(null);
-  const rowVirtualizer = useVirtualizer({
-    // tracks.length on load is 0, we need at least `playlist.nowPlaying` plus an offset to ensure that
-    // the list scrolls to the correct position before we have the data.
-    count: tracks.length || (nowPlaying ? nowPlaying + 50 : 0),
-    getScrollElement: () => {
-      return parentRef.current;
+  const getItemKey = useMemo(() => {
+    // Play next can queue the same file more than once. Count occurrences
+    // across the whole visual queue, not just the mounted window.
+    const occurrences = new Map<number, number>();
+    const keys = tracks.map(({ id }) => {
+      const occurrence = occurrences.get(id) ?? 0;
+      occurrences.set(id, occurrence + 1);
+      return `nowPlaying-draggable-${id}-${occurrence}`;
+    });
+    return (index: number) => keys[index];
+  }, [tracks]);
+  const rowVirtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement, string>(
+    {
+      count: tracks.length,
+      getItemKey,
+      getScrollElement: () => parentRef.current,
+      estimateSize: () => ITEM_HEIGHT,
+      overscan: 10,
+      initialOffset: (nowPlaying ?? 0) * ITEM_HEIGHT,
     },
-    estimateSize: () => 60,
-    overscan: 10,
-    initialOffset: nowPlaying ? nowPlaying * 60 : 0,
-  });
+  );
 
+  const currentTrack = nowPlaying === null ? null : tracks[nowPlaying];
   useEffect(() => {
-    if (nowPlaying !== null) {
+    if (nowPlaying !== null && currentTrack) {
       rowVirtualizer.scrollToIndex(nowPlaying, { align: "start" });
     }
-  }, [nowPlaying, rowVirtualizer, tracks]);
+  }, [nowPlaying, currentTrack, rowVirtualizer]);
 
   if (tracks.length === 0) {
     const shuffleAll = () => {
@@ -266,18 +277,10 @@ export default function CurrentPlaylist() {
           {(droppableProvided: DroppableProvided) => (
             <div
               className="size-full overflow-y-auto"
+              {...droppableProvided.droppableProps}
               ref={(r) => {
                 droppableProvided.innerRef(r);
-                if (r !== null && parentRef.current !== r) {
-                  parentRef.current = r;
-                  if (nowPlaying !== null) {
-                    // Scroll to initial position on mount
-                    rowVirtualizer._willUpdate();
-                    rowVirtualizer.scrollToIndex(nowPlaying, {
-                      align: "start",
-                    });
-                  }
-                }
+                parentRef.current = r;
               }}
             >
               <div
@@ -289,9 +292,10 @@ export default function CurrentPlaylist() {
               >
                 {rowVirtualizer
                   .getVirtualItems()
-                  .map(({ index, size, start }) => (
+                  .map(({ key, index, size, start }) => (
                     <Row
-                      key={index}
+                      key={key}
+                      draggableId={key}
                       index={index}
                       item={tracks[index]}
                       height={size}

@@ -116,7 +116,9 @@ const playlistSlice = createSlice({
         index = realIndex;
       }
       state.tracks.splice(index, 1);
-      if (
+      if (state.tracks.length === 0) {
+        state.nowPlaying = null;
+      } else if (
         state.nowPlaying !== null &&
         state.nowPlaying >= state.tracks.length
       ) {
