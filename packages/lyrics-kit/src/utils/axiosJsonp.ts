@@ -4,8 +4,9 @@ export default {
   responseType: "text",
   transformResponse: [
     (resp: string) => {
-      console.log("Response", `[${resp}]`);
-      JSON.parse(resp.slice(resp.indexOf("(") + 1, -1));
+      const match = /^[a-z_$][\w$]*\s*\((.*)\)\s*;?$/is.exec(resp.trim());
+      if (!match) throw new SyntaxError("Invalid JSONP response");
+      return JSON.parse(match[1]);
     },
   ],
 } as Partial<AxiosRequestConfig>;

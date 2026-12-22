@@ -1,3 +1,4 @@
+import type { AxiosStatic } from "axios";
 import { LyricsSearchRequest } from "../lyricsSearchRequest.js";
 import { QQMusicProvider } from "./qqMusic.js";
 import { SongleProvider } from "./songle.js";
@@ -11,6 +12,31 @@ vi.mock("./helpers/qqMusic/decoder.js", () => ({
 }));
 
 const request = LyricsSearchRequest.fromInfo("Test", "Artist", 2);
+const qqToken = {
+  id: 1,
+  mid: "1",
+  title: "Test",
+  interval: 2,
+  singer: [],
+  album: { title: "Album" },
+};
+
+async function mockJsonpResponse(data: string) {
+  // Replace only the transport so Axios still runs the provider's transform.
+  const { default: axios } = await vi.importActual<{ default: AxiosStatic }>(
+    "axios",
+  );
+  const client = axios.create({
+    adapter: async (config) => ({
+      config,
+      data,
+      headers: {},
+      status: 200,
+      statusText: "OK",
+    }),
+  });
+  post.mockImplementationOnce(client.post);
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -117,15 +143,33 @@ describe("provider document parsing", () => {
     ]);
   });
 
+  it.each(["", ";\n"])(
+    "decodes QQ Music's JSONP fallback with suffix %j",
+    async (suffix) => {
+      const data = {
+        lyric: Buffer.from("[00:01.00]A &amp; B").toString("base64"),
+        trans: Buffer.from("[00:01.00]First").toString("base64"),
+      };
+      await mockJsonpResponse(
+        `MusicJsonCallback_lrc(${JSON.stringify(data)})${suffix}`,
+      );
+      const lyrics = await new QQMusicProvider().fetchLyricsLrc(qqToken);
+      expect(lyrics?.lines[0]).toMatchObject({ content: "A & B", position: 1 });
+      expect(lyrics?.lines[0].attachments.translation("zh")).toBe("First");
+    },
+  );
+
+  it("reports a malformed QQ Music response instead of accepting trailing script", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await mockJsonpResponse("MusicJsonCallback_lrc({}); trailing");
+    const lyrics = await new QQMusicProvider().fetchLyricsLrc(qqToken);
+    expect(lyrics).toBeUndefined();
+    expect(error).toHaveBeenCalledWith(
+      new SyntaxError("Invalid JSONP response"),
+    );
+  });
+
   it("preserves QQ Music XML attributes, CDATA and word timing in both QRC formats", async () => {
-    const token = {
-      id: 1,
-      mid: "1",
-      title: "Test",
-      interval: 2,
-      singer: [],
-      album: { title: "Album" },
-    };
     const xml = `<QrcInfos><Lyric_1 LyricContent="[1000,500]A&amp;B(1000,500)&#10;[1500,500]C(1500,500)"/></QrcInfos>`;
     const translation = "[00:01.00]First\n[00:01.50]Second";
     const success = (data: object) => ({
@@ -143,8 +187,8 @@ describe("provider document parsing", () => {
       });
 
     const provider = new QQMusicProvider();
-    const current = await provider.fetchLyricsQrc(token);
-    const legacy = await provider.fetchLyricsLegacyQrc(token);
+    const current = await provider.fetchLyricsQrc(qqToken);
+    const legacy = await provider.fetchLyricsLegacyQrc(qqToken);
     for (const lyrics of [current, legacy]) {
       expect(lyrics?.lines[0].content).toBe("A&B");
       expect(lyrics?.lines[0].attachments.timeTag?.tags).toMatchObject([
