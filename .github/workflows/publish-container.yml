@@ -44,6 +44,7 @@ on:
       - packages/api/src/utils/embeddedTags.ts
       - packages/api/src/utils/ffmetadata.ts
       - packages/api/src/utils/musicFileTypes.ts
+      - packages/api/src/utils/mp3Normalization.ts
       - packages/api/src/controller/MusicFileController.ts
       - packages/api/src/scalar-browser.json
       - packages/api/src/controller/DocsController.ts

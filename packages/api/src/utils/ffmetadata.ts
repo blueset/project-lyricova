@@ -1,12 +1,14 @@
 import { spawn } from "child_process";
 import fs from "fs";
 import path from "path";
+import { probeMediaFile } from "./mp3Normalization.js";
 
 const ffmpeg = spawn.bind(null, process.env.FFMPEG_PATH || "ffmpeg");
 
 interface ReadOptions {
   dryRun?: boolean;
   coverUrl?: string;
+  coverIndex?: number;
 }
 export interface WriteOptions {
   dryRun?: boolean;
@@ -45,12 +47,12 @@ function getTempPath(src: string): string {
 
 function getReadArgs(src: string, options: ReadOptions) {
   if (typeof options.coverUrl !== "undefined") {
-    // Prefer the front cover, falling back to FFmpeg's selection for older tags.
     return [
       "-i",
       src,
-      "-map",
-      "0:v:m:comment:Cover (front)?",
+      ...(options.coverIndex === undefined
+        ? []
+        : ["-map", `0:${options.coverIndex}`]),
       "-frames:v",
       "1",
       options.coverUrl,
@@ -197,7 +199,21 @@ function read(
   });
 }
 
-function readAsync(src: string, options?: ReadOptions): Promise<Metadata> {
+async function readAsync(
+  src: string,
+  options?: ReadOptions,
+): Promise<Metadata> {
+  if (options?.coverUrl) {
+    // FFmpeg 7 treats the optional `?` in a metadata map as part of the
+    // comment. Use a numeric map and keep automatic selection for older art.
+    const { streams } = await probeMediaFile(src);
+    const front = streams.find(
+      (stream) =>
+        stream.codec_type === "video" &&
+        stream.tags?.comment === "Cover (front)",
+    );
+    options = { ...options, coverIndex: front?.index };
+  }
   return new Promise((resolve, reject) => {
     const callback = (err?: Error, data?: Metadata) => {
       if (err) return reject(err);

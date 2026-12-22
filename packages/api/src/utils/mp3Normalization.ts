@@ -223,7 +223,9 @@ export async function normalizeMp3ConstantBitrate(
 
 export interface MediaProbe {
   streams: Array<{
+    index?: number;
     codec_type?: string;
+    tags?: Record<string, string>;
     [key: string]: unknown;
   }>;
   format?: {

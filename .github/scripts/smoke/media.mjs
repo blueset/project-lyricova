@@ -68,6 +68,11 @@ for (const ext of ["mp3", "aiff", "flac"]) {
       "tags.save()",
     ].join("\n");
     execFileSync(process.env.MUTAGEN_PYTHON, ["-I", "-c", addOtherTags, path]);
+    await ffmetadata.readAsync(path, { coverUrl: "/tmp/legacy-cover.png" });
+    assert.equal(
+      (await probeMediaFile("/tmp/legacy-cover.png")).streams[0].width,
+      32,
+    );
   }
 
   const audio = () =>
