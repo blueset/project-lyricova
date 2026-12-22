@@ -127,16 +127,19 @@ describe("provider document parsing", () => {
       album: { title: "Album" },
     };
     const xml = `<QrcInfos><Lyric_1 LyricContent="[1000,500]A&amp;B(1000,500)&#10;[1500,500]C(1500,500)"/></QrcInfos>`;
+    const translation = "[00:01.00]First\n[00:01.50]Second";
     const success = (data: object) => ({
       status: 200,
       data: { code: 0, request: { code: 0, data } },
     });
     post
       .mockResolvedValueOnce(success({ session: { uid: 1, sid: "test" } }))
-      .mockResolvedValueOnce(success({ qrc_t: 1, lyric: xml }))
+      .mockResolvedValueOnce(
+        success({ qrc_t: 1, lyric: xml, trans_t: 1, trans: translation }),
+      )
       .mockResolvedValueOnce({
         status: 200,
-        data: `<!--<lyric><content><![CDATA[${xml}]]></content></lyric>-->`,
+        data: `<!--<lyric><content><![CDATA[${xml}]]></content><contentts><![CDATA[${translation}]]></contentts></lyric>-->`,
       });
 
     const provider = new QQMusicProvider();
@@ -149,6 +152,7 @@ describe("provider document parsing", () => {
         { index: 3, timeTag: 0.5 },
       ]);
       expect(lyrics?.lines[1]).toMatchObject({ content: "C", position: 1.5 });
+      expect(lyrics?.lines[1].attachments.translation("zh")).toBe("Second");
     }
   });
 });

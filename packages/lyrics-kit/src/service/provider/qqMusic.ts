@@ -21,7 +21,6 @@ import {
   WordTimeTagLabel,
 } from "../../core/lyricsLineAttachment.js";
 import { URLSearchParams } from "url";
-import { DomUtils, parseDocument } from "htmlparser2";
 import { decodeQrc } from "./helpers/qqMusic/decoder.js";
 import { LyricsLine } from "../../core/index.js";
 
@@ -182,7 +181,9 @@ function decodeLyrics(base64: string): string {
   return _.unescape(Buffer.from(base64, "base64").toString());
 }
 
-function qrcContent(xml: string) {
+async function qrcContent(xml: string) {
+  // Keep the ESM-only parser loadable from the Node 22 CommonJS build.
+  const { DomUtils, parseDocument } = await import("htmlparser2");
   const document = parseDocument(xml, { xmlMode: true });
   return DomUtils.findOne((node) => node.name === "Lyric_1", document)?.attribs
     .LyricContent;
@@ -287,8 +288,8 @@ export class QQMusicProvider extends LyricsProvider<QQSongItem> {
     }
   }
 
-  private parseQqLyrics(content: string): Lyrics {
-    const lyricContent = qrcContent(content) || content;
+  private async parseQqLyrics(content: string): Promise<Lyrics> {
+    const lyricContent = (await qrcContent(content)) || content;
     if (lyricContent.split("\n").some((line) => line.match(timeTagPattern))) {
       return new QQMusicQLyrics(lyricContent);
     }
@@ -472,11 +473,11 @@ export class QQMusicProvider extends LyricsProvider<QQSongItem> {
         throw new Error("lyric is empty");
       }
 
-      const lrc = this.parseQqLyrics(decodeQrc(data.lyric));
+      const lrc = await this.parseQqLyrics(decodeQrc(data.lyric));
       this.applyTokenMetadata(lrc, token);
 
       if (data.trans && hasValidLyricTimestamp(data.trans_t)) {
-        const transLrc = this.parseQqLyrics(decodeQrc(data.trans));
+        const transLrc = await this.parseQqLyrics(decodeQrc(data.trans));
         transLrc.lines.forEach((line) => {
           if (line.content.trim() === "//") {
             line.content = "";
@@ -526,6 +527,7 @@ export class QQMusicProvider extends LyricsProvider<QQSongItem> {
         .replace(/<miniversion.*\/>/, "")
         .trim();
 
+      const { DomUtils, parseDocument } = await import("htmlparser2");
       const document = parseDocument(xml, { xmlMode: true });
       const entry = DomUtils.findOne((node) => node.name === "lyric", document);
       if (!entry) return undefined;
@@ -533,7 +535,7 @@ export class QQMusicProvider extends LyricsProvider<QQSongItem> {
         DomUtils.textContent(
           DomUtils.findAll((node) => node.name === name, entry),
         );
-      const content = qrcContent(decodeQrc(readField("content")));
+      const content = await qrcContent(decodeQrc(readField("content")));
       const lrc = new QQMusicQLyrics(content ?? "");
       this.applyTokenMetadata(lrc, token);
 

@@ -46,7 +46,7 @@
     "axios": "^1.22.0",
     "css-select": "^7.0.0",
     "domutils": "^4.1.2",
-    "htmlparser2": "^10.1.0",
+    "htmlparser2": "^12.0.0",
     "lodash": "^4.18.1",
     "parse5": "^8.1.1",
     "parse5-htmlparser2-tree-adapter": "^8.0.2",
