@@ -9,12 +9,38 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import gsap from "gsap";
+import type { LyricsKitLyrics } from "@lyricova/components/gql/schema";
+import { AppContext } from "../../../../src/components/public/AppContext";
+import { StrokeLyrics } from "../../../../src/components/public/lyrics/stroke";
 import { usePlayerLyricsState } from "../../../../src/hooks/usePlayerLyricsState";
 import { readPlaybackSnapshot } from "../../../../src/hooks/useMediaClock";
 import { useTrackwiseTimelineControl } from "../../../../src/hooks/useTrackwiseTimelineControl";
 import type { PlaybackAnimationController } from "../../../../src/hooks/types";
 import { useWebAnimationController } from "../../../../src/hooks/useWebAnimationController";
 import { useScrollOffset } from "../../../../src/components/public/lyrics/components/useScrollOffset";
+
+const strokeLyrics: LyricsKitLyrics = {
+  length: 30,
+  quality: null,
+  translationLanguages: [],
+  lines: [
+    { position: 1, content: "AB" },
+    { position: 5, content: "Short" },
+    { position: 5.2, content: "CD" },
+    { position: 29.75, content: "End" },
+  ].map((line) => ({
+    ...line,
+    attachments: {
+      role: 0,
+      minor: false,
+      translation: null,
+      translations: {},
+      timeTag: null,
+      furigana: null,
+      romaji: null,
+    },
+  })),
+};
 
 function NativeScrollHarness() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -220,6 +246,9 @@ function App() {
         ref={gsapTargetRef}
         style={{ width: 10, height: 10 }}
       />
+      <AppContext playerRef={playerRef}>
+        <StrokeLyrics lyrics={strokeLyrics} />
+      </AppContext>
     </main>
   );
 }
