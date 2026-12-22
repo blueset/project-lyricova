@@ -34,6 +34,7 @@ const required = [
   "packages/api/scripts/adopt-drizzle-baseline.mjs",
   "packages/api/scripts/migrate.mjs",
   "packages/api/src/drizzle/mysqlPool.ts",
+  "packages/api/src/utils/loadEnv.ts",
   "packages/api/drizzle/migrations/meta/_journal.json",
   "packages/lyricova/.next",
   "packages/jukebox/.next",

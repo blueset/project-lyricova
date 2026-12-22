@@ -317,9 +317,10 @@ COPY --from=builder /app/packages/api/drizzle ./packages/api/drizzle
 # published image (`docker compose --profile migrate run --rm migrate`) without
 # a source checkout, a Node install, or the dev toolchain on the deploy host.
 # The migration SQL + meta/_journal.json arrive with `drizzle/` above; this adds
-# the two migration scripts and the source module they import directly.
+# the two migration scripts and the source modules they import directly.
 COPY --from=builder /app/packages/api/scripts/adopt-drizzle-baseline.mjs /app/packages/api/scripts/migrate.mjs ./packages/api/scripts/
 COPY --from=builder /app/packages/api/src/drizzle/mysqlPool.ts ./packages/api/src/drizzle/
+COPY --from=builder /app/packages/api/src/utils/loadEnv.ts ./packages/api/src/utils/
 
 COPY --from=builder /app/packages/lyricova/.next ./packages/lyricova/.next
 COPY --from=builder /app/packages/lyricova/public ./packages/lyricova/public

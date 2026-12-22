@@ -1,20 +1,15 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { config as loadEnv } from "dotenv";
 import { drizzle } from "drizzle-orm/mysql2";
 import { migrate } from "drizzle-orm/mysql2/migrator";
 import { createMysqlPool } from "../src/drizzle/mysqlPool.ts";
+import { loadMigrationEnv } from "../src/utils/loadEnv.ts";
 
 const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
 );
-loadEnv({ path: path.resolve(packageRoot, "../../.env"), quiet: true });
-loadEnv({
-  path: path.resolve(packageRoot, ".env"),
-  override: true,
-  quiet: true,
-});
+loadMigrationEnv(packageRoot);
 
 const dbUri = process.env.DB_URI;
 if (!dbUri) {

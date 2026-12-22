@@ -76,7 +76,7 @@
     "cors": "^2.8.6",
     "css-select": "^7.0.0",
     "domutils": "^4.1.2",
-    "dotenv": "^17.4.2",
+    "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
     "express": "^5.3.0",
     "ffprobe-client": "^1.1.6",

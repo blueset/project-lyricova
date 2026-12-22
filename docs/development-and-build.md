@@ -171,6 +171,18 @@ Ports: **jukebox → 8082**, **blog/lyricova → 8081**. `api` needs a `.env` wi
 **parseable** `DB_URI` (the emit only creates a lazy pool — a reachable database
 isn't required just to regenerate the schema, but the server obviously needs one).
 
+**Environment file precedence.** The API keeps injected values and fills in
+missing ones from its working directory's `.env` (or `.env.example` if absent).
+Both Next configs use the repository `.env` only for defaults. The migration
+scripts are different: `packages/api/.env` overrides the shell, which overrides
+the repository `.env`. Check that file before selecting a migration target.
+
+These loaders explicitly use the standard UTF-8 parser and quiet output, not
+`DOTENV_*` or `DOTENV_CONFIG_*` CLI defaults. Missing files are optional; other
+read errors stop startup. Dotenv 18 no longer loads `.env.vault`. If you use
+`DOTENV_KEY` with a vault, switch to injected environment variables before
+upgrading. Ordinary Compose `env_file` deployments need no changes.
+
 ### 3.1 GraphQL watch pipeline
 
 During `npm run dev` the whole GraphQL type graph regenerates automatically —

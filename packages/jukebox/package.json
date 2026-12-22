@@ -63,7 +63,7 @@
     "budoux": "^0.9.3",
     "clsx": "^2.1.1",
     "colorthief": "^3.4.0",
-    "dotenv": "^17.4.2",
+    "dotenv": "^18.0.10",
     "fast-diff": "^1.3.0",
     "fetch-sse": "^1.1.2",
     "file-selector": "^5.0.3",

@@ -39,6 +39,8 @@ on:
       - packages/api/scripts/prepare-scalar.mjs
       - packages/api/scripts/write-lyrics-tag.py
       - packages/api/src/auth/password.ts
+      - packages/api/src/utils/loadEnv.ts
+      - packages/api/src/utils/secret.ts
       - packages/api/src/utils/musicFileLyrics.ts
       - packages/api/src/scalar-browser.json
       - packages/api/src/controller/DocsController.ts
