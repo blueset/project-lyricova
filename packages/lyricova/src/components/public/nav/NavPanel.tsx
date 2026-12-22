@@ -1,6 +1,6 @@
 "use client";
 
-import { Root as Portal } from "@radix-ui/react-portal";
+import { Root as Portal } from "radix-ui/portal";
 import clsx from "clsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import classes from "./NavPanel.module.scss";

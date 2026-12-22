@@ -156,6 +156,7 @@ export default function InlineTagging({ fileId }: Props) {
   // Register arrow key press events
   useEffect(() => {
     const handleCursorKeyPress = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (section === "mark") {
         if (event.key === "ArrowUp") {
@@ -359,6 +360,7 @@ export default function InlineTagging({ fileId }: Props) {
   // Register playback control listener
   useEffect(() => {
     const listener = (ev: KeyboardEvent): void => {
+      if (ev.defaultPrevented) return;
       const { code, key } = ev;
       const codeOrKey = code || key;
 

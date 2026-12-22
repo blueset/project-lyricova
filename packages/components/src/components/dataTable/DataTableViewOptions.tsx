@@ -1,6 +1,5 @@
 "use client";
 
-import { DropdownMenuTrigger } from "@radix-ui/react-dropdown-menu";
 import type { Table, RowData } from "@tanstack/react-table";
 import type { DataTableFeatures } from "./DataTable";
 import { Settings2 } from "lucide-react";
@@ -12,6 +11,7 @@ import {
   DropdownMenuContent,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from "@lyricova/components/components/ui/dropdown-menu";
 
 interface DataTableViewOptionsProps<

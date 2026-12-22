@@ -291,6 +291,7 @@ export default function WebAudioTaggingLyrics({ fileId }: Props) {
   // Register key press listeners
   useEffect(() => {
     const listener = (ev: KeyboardEvent): void => {
+      if (ev.defaultPrevented) return;
       const { code, key, target } = ev;
 
       const codeOrKey = code || key;
