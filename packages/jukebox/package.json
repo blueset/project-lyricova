@@ -84,7 +84,7 @@
     "scenejs": "^1.4.1",
     "simple-statistics": "^8.0.1",
     "smartypants": "^0.2.2",
-    "sonner": "^2.0.3",
+    "sonner": "^2.0.8",
     "zod": "^4.4.3",
     "zustand": "^5.1.1"
   },
