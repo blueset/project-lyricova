@@ -34,11 +34,11 @@ import {
 import { Progress } from "@lyricova/components/components/ui/progress";
 import { ProgressButton } from "@lyricova/components/components/ui/progress-button";
 import { Edit, Eye, EyeOff, Database, Save, Sparkles, X } from "lucide-react";
-import { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { useState, useMemo, useCallback, useEffect } from "react";
 import { toast } from "sonner";
 import { Textarea } from "@lyricova/components/components/ui/textarea";
 import { Input } from "@lyricova/components/components/ui/input";
-import { fetchEventData } from "fetch-sse";
+import { useStreamResult } from "@/hooks/useStreamResult";
 
 const GET_FURIGANA_MAPPING_QUERY = graphql(`
   query FuriganaMappings {
@@ -135,7 +135,7 @@ export default function FuriganaManager() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [bulkUpdateInput, setBulkUpdateInput] = useState("");
   const [selectedModel, setSelectedModel] = useState("");
-  const [isLLMRunning, setIsLLMRunning] = useState(false);
+  const { run, loading: isLLMRunning, cancel } = useStreamResult();
   const [llmProgress, setLLMProgress] = useState(0);
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [editFormData, setEditFormData] = useState<EditFormData | null>(null);
@@ -143,8 +143,11 @@ export default function FuriganaManager() {
     segmentedText?: string;
     segmentedFurigana?: string;
   }>({});
-  const llmAbortControllerRef = useRef<AbortController | null>(null);
   const apolloClient = useApolloClient();
+
+  useEffect(() => {
+    if (!isDialogOpen) cancel();
+  }, [isDialogOpen, cancel]);
 
   const { data, loading, error, refetch } = useQuery(
     GET_FURIGANA_MAPPING_QUERY,
@@ -392,31 +395,16 @@ export default function FuriganaManager() {
     }
 
     const model = selectedModel || llmModels[0];
-    const abortController = new AbortController();
-    llmAbortControllerRef.current = abortController;
-    setIsLLMRunning(true);
     setLLMProgress(0);
     let chunkBuffer = "";
-    let resultReceived = false;
 
     try {
-      await fetchEventData("/api/llm/furigana-mapping", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        data: { mappings: incompleteMappings, model },
-        signal: abortController.signal,
-        onMessage: (event) => {
-          if (!event?.data) return;
-          const eventData = JSON.parse(event.data) as {
-            chunk?: string;
-            mappings?: string;
-            error?: string;
-          };
-          if (eventData.error) {
-            throw new Error(eventData.error);
-          }
-          if (eventData.chunk) {
-            chunkBuffer += eventData.chunk;
+      const result = await run(
+        "/api/llm/furigana-mapping",
+        { mappings: incompleteMappings, model },
+        ({ chunk, mappings }) => {
+          if (typeof chunk === "string") {
+            chunkBuffer += chunk;
             const completedMappings = (
               chunkBuffer.match(/"segmentedFurigana"\s*:/g) ?? []
             ).length;
@@ -429,42 +417,24 @@ export default function FuriganaManager() {
               ),
             );
           }
-          if (eventData.mappings) {
-            resultReceived = true;
-            setBulkUpdateInput(eventData.mappings);
-            setLLMProgress(100);
-          }
+          if (typeof mappings === "string" && mappings.trim()) return mappings;
         },
-        onClose: () => {
-          if (resultReceived) {
-            toast.success("LLM mappings generated.");
-          }
-        },
-        onError: (eventError) => {
-          throw new Error(String(eventError));
-        },
-      });
-      if (!resultReceived) {
-        throw new Error("The LLM response did not contain any mappings.");
-      }
+      );
+      if (result === undefined) return;
+      setBulkUpdateInput(result);
+      setLLMProgress(100);
+      toast.success("LLM mappings generated.");
     } catch (llmError) {
-      if (abortController.signal.aborted) {
-        toast.info("LLM mapping canceled.");
-      } else {
-        console.error(llmError);
-        toast.error(
-          llmError instanceof Error ? llmError.message : String(llmError),
-        );
-      }
-    } finally {
-      llmAbortControllerRef.current = null;
-      setIsLLMRunning(false);
+      toast.error(
+        llmError instanceof Error ? llmError.message : String(llmError),
+      );
     }
-  }, [incompleteMappings, llmModels, selectedModel]);
+  }, [incompleteMappings, llmModels, run, selectedModel]);
 
   const handleCancelLLMMapping = useCallback(() => {
-    llmAbortControllerRef.current?.abort();
-  }, []);
+    cancel();
+    toast.info("LLM mapping canceled.");
+  }, [cancel]);
 
   const handleValueChange = useCallback(
     (field: keyof EditFormData, value: string | null) => {
@@ -681,6 +651,7 @@ export default function FuriganaManager() {
                   <Button
                     variant="outline"
                     size="icon"
+                    aria-label="Cancel LLM mapping"
                     onClick={handleCancelLLMMapping}
                   >
                     <X />
@@ -714,6 +685,7 @@ export default function FuriganaManager() {
               </details>
               <Textarea
                 value={bulkUpdateInput}
+                readOnly={isLLMRunning}
                 onChange={(e) => setBulkUpdateInput(e.target.value)}
                 placeholder="Enter mappings in format: segmentedText;segmentedFurigana"
                 className="h-40"
@@ -725,7 +697,7 @@ export default function FuriganaManager() {
               </Button>
               <Button
                 onClick={() => handleBulkUpdate(bulkUpdateInput)}
-                disabled={!bulkUpdateInput}
+                disabled={!bulkUpdateInput || isLLMRunning}
               >
                 Update
               </Button>
