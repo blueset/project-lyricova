@@ -6,19 +6,13 @@
 
 import Matter from "matter-js";
 import type { Body } from "matter-js";
-import MatterAttractors from "matter-attractors";
 import { parse, type Font, type Path } from "opentype.js";
 import { useEffect, useRef, useState } from "react";
 import classes from "./Marcacos.module.scss";
 import { relayout } from "../../frontendUtils/relayout";
 import type { ScreensaverProps } from "@/app/(public)/screensavers/screensaverData";
 
-const { Engine, World, Bodies, Runner } = Matter;
-
-// not a react hook
-// eslint-disable-next-line react-hooks/rules-of-hooks
-Matter.use(MatterAttractors);
-MatterAttractors.Attractors.gravityConstant = 0.5;
+const { Engine, Composite, Bodies, Events, Runner } = Matter;
 
 const enBase =
   "etonaishrldumygwfc,.IbpvkA‘’TW”“SEB?-jLVO!CP:zYF—NMDHRxU();GJ@=…{q/";
@@ -153,23 +147,8 @@ function startSketch(
     );
   }
 
-  const gravity = Bodies.circle(width / 2, height / 2, 0, {
-    isStatic: true,
-    plugin: {
-      attractors: [
-        (bodyA: Body, bodyB: Body) => {
-          if (outside(bodyB, border)) {
-            return {
-              x: (bodyA.position.x - bodyB.position.x) * 2e-6,
-              y: (bodyA.position.y - bodyB.position.y) * 2e-6,
-            };
-          }
-        },
-      ],
-    },
-  });
   const mouse = Bodies.circle(0, 0, 20, { isStatic: true, restitution: 1 });
-  World.add(engine.world, [gravity, mouse]);
+  Composite.add(engine.world, mouse);
   const pointer = Matter.Vector.create();
   let layoutActiveLine: (() => void) | undefined;
 
@@ -187,7 +166,6 @@ function startSketch(
     canvas.height = height * density;
     ctx.setTransform(density, 0, 0, density, 0, 0);
     ctx.font = `${typeSize}px sans-serif`;
-    Matter.Body.setPosition(gravity, { x: width / 2, y: height / 2 });
     layoutActiveLine?.();
   }
 
@@ -215,7 +193,7 @@ function startSketch(
         angle: Math.random() * Math.PI * 4,
       });
       Matter.Body.setMass(this.body, 3);
-      World.add(engine.world, this.body);
+      Composite.add(engine.world, this.body);
     }
 
     activate(x: number, y: number) {
@@ -305,7 +283,7 @@ function startSketch(
     let index = letters.findIndex((l) => !l.target && outside(l.body, 0));
     if (index < 0) index = letters.findIndex((l) => !l.target);
     if (index >= 0)
-      World.remove(engine.world, letters.splice(index, 1)[0].body);
+      Composite.remove(engine.world, letters.splice(index, 1)[0].body);
     letters.push(letter);
     return letter;
   }
@@ -343,37 +321,39 @@ function startSketch(
     }, 5000);
   }
 
-  // The attraction and fades are calibrated for a 60 Hz drawing loop.
-  const frameTime = 1000 / 60;
-  let last = performance.now();
-  let frame: number;
-  function draw(now: number) {
-    if (now - last >= frameTime - 5) {
-      last = Math.max(last + frameTime, now);
-      ctx.fillStyle = "#00171F";
-      ctx.fillRect(0, 0, width, height);
-      const previous = Matter.Vector.clone(mouse.position);
-      Matter.Body.setPosition(mouse, {
-        x: lerp(previous.x, pointer.x, 0.7),
-        y: lerp(previous.y, pointer.y, 0.7),
+  const runner = Runner.create({ delta: 1000 / 60 });
+  Events.on(engine, "beforeUpdate", () => {
+    for (const { body } of letters) {
+      if (body.isStatic || !outside(body, border)) continue;
+      Matter.Body.applyForce(body, body.position, {
+        x: (width / 2 - body.position.x) * 2e-6,
+        y: (height / 2 - body.position.y) * 2e-6,
       });
-      Matter.Body.setVelocity(
-        mouse,
-        Matter.Vector.sub(mouse.position, previous),
-      );
-      for (const letter of letters) letter.draw();
     }
-    frame = requestAnimationFrame(draw);
-  }
+  });
+
+  // A display frame can contain zero or multiple 60 Hz physics steps.
+  let lastDraw = 0;
+  Events.on(runner, "afterTick", () => {
+    if (engine.timing.timestamp === lastDraw) return;
+    lastDraw = engine.timing.timestamp;
+    ctx.fillStyle = "#00171F";
+    ctx.fillRect(0, 0, width, height);
+    const previous = Matter.Vector.clone(mouse.position);
+    Matter.Body.setPosition(mouse, {
+      x: lerp(previous.x, pointer.x, 0.7),
+      y: lerp(previous.y, pointer.y, 0.7),
+    });
+    Matter.Body.setVelocity(mouse, Matter.Vector.sub(mouse.position, previous));
+    for (const letter of letters) letter.draw();
+  });
 
   startLine();
-  const runner = Runner.run(engine);
-  frame = requestAnimationFrame(draw);
+  Runner.run(runner, engine);
   window.addEventListener("resize", resize);
   window.addEventListener("pointermove", movePointer);
   window.addEventListener("pointerdown", movePointer);
   return () => {
-    cancelAnimationFrame(frame);
     clearTimeout(timeout);
     Runner.stop(runner);
     window.removeEventListener("resize", resize);
