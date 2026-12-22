@@ -14,10 +14,10 @@ import {
 import { CircularProgress } from "@lyricova/components/components/ui/circular-progress";
 import { ButtonGroup } from "@lyricova/components/components/ui/button-group";
 import { ChevronDownIcon, X } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useLyricsStore } from "../state/editorState";
 import { useShallow } from "zustand/shallow";
-import { fetchEventData } from "fetch-sse";
+import { useStreamResult } from "@/hooks/useStreamResult";
 import { toast } from "sonner";
 import { useQuery } from "@apollo/client/react";
 import { graphql } from "@lyricova/components/gql";
@@ -94,10 +94,10 @@ export default function LyricsTools() {
     return FALLBACK_LLM_MODELS;
   }, [llmModelsData, llmModelsError]);
 
-  const [isAlignmentLoading, setIsAlignmentLoading] = useState(false);
+  const { run, loading: isAlignmentLoading, cancel } = useStreamResult();
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [chunkBuffer, setChunkBuffer] = useState<string>("");
   const [reasoningBuffer, setReasoningBuffer] = useState<string>("");
-  const abortControllerRef = useRef<AbortController | null>(null);
   const {
     ref: outputContainerRef,
     onScroll: handleOutputScroll,
@@ -111,82 +111,51 @@ export default function LyricsTools() {
 
   const handleAlignment = useCallback(
     (model?: string) => async () => {
-      const translation = useLyricsStore.getState().translations.textareaValue;
+      const { translations, lyrics } = useLyricsStore.getState();
+      const translation = translations.textareaValue;
       const original =
-        useLyricsStore
-          .getState()
-          .lyrics?.lines.map((line) => line.content)
-          .join("\n") ?? "";
-      setIsAlignmentLoading(true);
+        lyrics?.lines.map((line) => line.content).join("\n") ?? "";
       setChunkBuffer("");
       setReasoningBuffer("");
       resetOutputAutoScroll();
       resetReasoningAutoScroll();
       try {
-        abortControllerRef.current = new AbortController();
-        const { signal } = abortControllerRef.current;
-        await fetchEventData("/api/llm/translation-alignment", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          data: { translation, original, model },
-          signal,
-          onMessage: (event) => {
-            try {
-              if (!event?.data) return;
-              const data = JSON.parse(event.data);
-              if (data.error) {
-                console.error(data.error);
-                toast.error(`Error while aligning: ${data.error}`);
-                abortControllerRef.current?.abort();
-                setIsAlignmentLoading(false);
-              } else if (data.aligned) {
-                setTextareaValue(data.aligned);
-              } else if (data.chunk) {
-                setChunkBuffer((prev) => prev + data.chunk);
-              } else if (data.reasoning) {
-                setReasoningBuffer((prev) => prev + data.reasoning);
-              }
-            } catch (e) {
-              console.error("Error parsing event data:", e);
-              toast.error(`Error while aligning: ${e}`);
-              abortControllerRef.current?.abort();
-              setIsAlignmentLoading(false);
+        const result = await run(
+          "/api/llm/translation-alignment",
+          { translation, original, model },
+          ({ chunk, reasoning, aligned }) => {
+            if (typeof chunk === "string") {
+              setChunkBuffer((prev) => prev + chunk);
             }
-          },
-          onClose: () => {
-            toast.success("Alignment completed");
-          },
-          onError: (error) => {
-            if (error === "User canceled the request") {
-              toast.info("Alignment canceled");
-              return;
+            if (typeof reasoning === "string") {
+              setReasoningBuffer((prev) => prev + reasoning);
             }
-            console.error(error);
-            toast.error(`Error while aligning: ${error}`);
-            setIsAlignmentLoading(false);
+            if (typeof aligned === "string" && aligned.trim()) return aligned;
           },
-        });
+        );
+        if (result === undefined) return;
+        const current = useLyricsStore.getState();
+        if (
+          current.lyrics !== lyrics ||
+          current.translations !== translations
+        ) {
+          throw new Error("Lyrics or translation changed during alignment.");
+        }
+        setTextareaValue(result);
+        toast.success("Alignment completed");
       } catch (e) {
         toast.error(`Error while aligning: ${e}`);
-        return;
-      } finally {
-        setIsAlignmentLoading(false);
       }
     },
-    [resetOutputAutoScroll, resetReasoningAutoScroll, setTextareaValue],
+    [resetOutputAutoScroll, resetReasoningAutoScroll, run, setTextareaValue],
   );
 
   const handleCancelAlignment = useCallback(() => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort("User canceled the request");
-      abortControllerRef.current = null;
-    }
-    setIsAlignmentLoading(false);
+    cancel();
+    toast.info("Alignment canceled");
     setChunkBuffer("");
     setReasoningBuffer("");
-  }, []);
+  }, [cancel]);
 
   const progressValue = chunkBuffer
     ? Math.min(
@@ -204,7 +173,7 @@ export default function LyricsTools() {
       <Button variant="ghost" size="sm" onClick={fixQuotes}>
         Fix quotes
       </Button>
-      <DropdownMenu>
+      <DropdownMenu onOpenChange={setModelMenuOpen}>
         <HoverCard>
           <HoverCardTrigger asChild>
             <div className="flex flex-row gap-2">
@@ -232,6 +201,7 @@ export default function LyricsTools() {
                 <Button
                   variant="ghost"
                   size="icon"
+                  aria-label="Cancel alignment"
                   onClick={handleCancelAlignment}
                 >
                   <X />
@@ -239,7 +209,7 @@ export default function LyricsTools() {
               )}
             </div>
           </HoverCardTrigger>
-          {(chunkBuffer || reasoningBuffer) && (
+          {!modelMenuOpen && (chunkBuffer || reasoningBuffer) && (
             <HoverCardContent
               ref={outputContainerRef}
               onScroll={handleOutputScroll}

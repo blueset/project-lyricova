@@ -1,26 +1,6 @@
-import {
-  hiraToRoma,
-  kanaToHira,
-  romaToHira,
-} from "@lyricova/components";
-import { ProgressButton } from "@lyricova/components/components/ui/progress-button";
-import {
-  TooltipTrigger,
-  TooltipContent,
-  Tooltip,
-} from "@lyricova/components/components/ui/tooltip";
-import { useCallback, useState } from "react";
-import { useLyricsStore } from "../state/editorState";
-import { toast } from "sonner";
-import type { LyricsJSON, WordTimeTagLabelJSON } from "lyrics-kit/core";
-import { DOTS, FURIGANA, TAGS, TIME_TAG } from "lyrics-kit/core";
-import { fetchEventData } from "fetch-sse";
-import {
-  HoverCard,
-  HoverCardTrigger,
-  HoverCardContent,
-} from "@lyricova/components/components/ui/hover-card";
-import { Progress } from "@lyricova/components/components/ui/progress";
+import { hiraToRoma, kanaToHira, romaToHira } from "@lyricova/components";
+import { FURIGANA, type LyricsJSON } from "lyrics-kit/core";
+import { InlineAlignmentButton, setLineTags } from "./InlineAlignmentButton";
 
 function lyricsToRomaji(lyrics: LyricsJSON): string {
   const kanaLyrics = lyrics.lines
@@ -43,10 +23,8 @@ function lyricsToRomaji(lyrics: LyricsJSON): string {
   return hiraToRoma(kanaToHira(kanaLyrics));
 }
 
-function assToInlineTags(lyrics: LyricsJSON, ass: string) {
-  if (!lyrics?.lines?.length) {
-    return;
-  }
+function assToInlineTags(lyrics: LyricsJSON, ass: unknown) {
+  if (typeof ass !== "string") throw new Error("Invalid Yohane result.");
 
   const hiraKataRegex =
     /[\p{Script=Hira}\p{Script=Kana}ー][ぁぃぅぇぉゃゅょァィゥェォャュョ]?/gu;
@@ -78,10 +56,15 @@ function assToInlineTags(lyrics: LyricsJSON, ass: string) {
       };
     });
 
+  if (!lines.some((line) => line.segments.length)) {
+    throw new Error("No timing information in the Yohane result.");
+  }
   const lyricsLines = lyrics.lines;
   let lyricsLinePtr = 0;
   lines.forEach(({ startOffset, segments }) => {
+    if (!Number.isFinite(startOffset)) throw new Error("Invalid start time.");
     while (
+      lyricsLinePtr < lyricsLines.length &&
       !lyricsLines[lyricsLinePtr].content.match(hiraKataRegex) &&
       !lyricsLines[lyricsLinePtr].attachments?.[FURIGANA]?.attachment?.length
     ) {
@@ -89,6 +72,7 @@ function assToInlineTags(lyrics: LyricsJSON, ass: string) {
     }
 
     const lyricsLine = lyricsLines[lyricsLinePtr];
+    if (!lyricsLine) throw new Error("Alignment does not match the lyrics.");
     const charQueue: { start: number; end: number; char: string }[] = [];
     let charQueuePtr = 0;
     let charQueueStart = Infinity;
@@ -215,152 +199,21 @@ function assToInlineTags(lyrics: LyricsJSON, ass: string) {
       prevChar = hira;
     }
 
-    useLyricsStore.setState((state) => {
-      const lyricsLine = state.lyrics?.lines[lyricsLinePtr];
-      if (!lyricsLine) return;
-
-      lyricsLine.attachments[TAGS] = {
-        type: "number_2d_array",
-        values: tags,
-      };
-      const dots = tags.map((t) => t.length);
-      const lastDot1 = dots.findLastIndex((t) => t === 1);
-      if (lastDot1 >= 0) {
-        dots[lastDot1] = -1;
-      }
-      lyricsLine.attachments[DOTS] = {
-        type: "number_array",
-        values: dots,
-      };
-      const timeTags: WordTimeTagLabelJSON[] = tags
-        .map((t, i) => {
-          if (!t.length) return null;
-          return {
-            index: i,
-            timeTag: t[0] - startOffset,
-          };
-        })
-        .filter((t) => t !== null) as WordTimeTagLabelJSON[];
-      lyricsLine.attachments[TIME_TAG] = {
-        type: "time_tag",
-        tags: timeTags,
-      };
-    });
-
+    setLineTags(lyricsLine, tags, startOffset);
     lyricsLinePtr++;
   });
-
-  useLyricsStore.getState().generate();
 }
 
 export function YohaneAlign({ fileId }: { fileId: number }) {
-  const [isAlignmentLoading, setIsAlignmentLoading] = useState(false);
-  const [progress, setProgress] = useState<{
-    status: string;
-    progress?: number;
-  } | null>(null);
-
-  const handleGenerateTagging = useCallback(() => {
-    const lyrics = useLyricsStore.getState().lyrics;
-    if (!lyrics) {
-      toast.error("No valid lyrics available for tagging.");
-      return;
-    }
-
-    (async () => {
-      setIsAlignmentLoading(true);
-      const romajiLyrics = lyricsToRomaji(lyrics);
-      let result = "";
-
-      try {
-        await fetchEventData("/api/alignment/align", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          data: { fileId, lyrics: romajiLyrics },
-          onMessage: (event) => {
-            try {
-              if (!event?.data) return;
-              const data = JSON.parse(event.data);
-              if (data.type === "progress") {
-                setProgress({
-                  status: data.status,
-                  progress: data.progress,
-                });
-              } else if (data.type === "result") {
-                result = data.result;
-                setProgress(null);
-              } else if (data.type === "error") {
-                setProgress({ status: data.error });
-                toast.error(`Error while aligning: ${data.error}`);
-                setIsAlignmentLoading(false);
-              }
-            } catch (error) {
-              console.error("Error processing message:", error);
-              toast.error(`Error while aligning: ${error}`);
-            }
-          },
-          onClose: () => {
-            toast.success("Alignment completed");
-          },
-          onError: (error) => {
-            if (error === "User canceled the request") {
-              toast.info("Alignment canceled");
-              return;
-            }
-            console.error(error);
-            toast.error(`Error while aligning: ${error}`);
-            setIsAlignmentLoading(false);
-          },
-        });
-      } catch (e) {
-        toast.error(`Error while aligning: ${e}`);
-        setIsAlignmentLoading(false);
-        return;
-      } finally {
-      }
-
-      assToInlineTags(lyrics, result);
-
-      setIsAlignmentLoading(false);
-    })();
-  }, [fileId]);
-
   return (
-    <HoverCard>
-      <Tooltip>
-        <HoverCardTrigger>
-          <TooltipTrigger asChild>
-            <ProgressButton
-              size="sm"
-              variant="outline"
-              onClick={handleGenerateTagging}
-              progress={
-                isAlignmentLoading ? (progress?.progress ?? true) : false
-              }
-            >
-              Yohane
-            </ProgressButton>
-          </TooltipTrigger>
-        </HoverCardTrigger>
-        <TooltipContent>Generate inline tagging from Yohane</TooltipContent>
-      </Tooltip>
-      {progress && (
-        <HoverCardContent
-          className="p-4 w-auto max-w-[80ch] overflow-y-auto max-h-(--radix-hover-card-content-available-height)"
-          side="bottom"
-        >
-          <p className="font-mono whitespace-pre-wrap">{progress?.status}</p>
-          {progress?.progress !== undefined && (
-            <Progress
-              value={progress?.progress}
-              max={100}
-              className="w-full mt-2"
-            />
-          )}
-        </HoverCardContent>
-      )}
-    </HoverCard>
+    <InlineAlignmentButton
+      key={fileId}
+      fileId={fileId}
+      label="Yohane"
+      tooltip="Generate inline tagging from Yohane"
+      url="/api/alignment/align"
+      formatLyrics={lyricsToRomaji}
+      applyResult={assToInlineTags}
+    />
   );
 }
