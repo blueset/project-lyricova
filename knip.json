@@ -5,7 +5,15 @@
       "ignore": ["src/openapi/schema.ts"]
     },
     "packages/components": {
+      "entry": ["src/index.ts!", "scripts/watch-codegen.mjs"],
       "ignoreDependencies": ["@graphql-typed-document-node/core"]
+    },
+    "packages/jukebox": {
+      "entry": [
+        "scripts/ensure-glyph-renderer.mjs!",
+        "tests/browser/fixture/src/glyphMain.tsx",
+        "tests/browser/scripts/android-acceptance.mjs"
+      ]
     }
   },
   "ignoreDependencies": [

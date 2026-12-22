@@ -676,6 +676,19 @@ typecheck` on a clean tree.
 > runs library builds, tests, lint, and both type checks on pull requests and
 > manual dispatch.
 
+### Dependency inventory
+
+Run `npm run knip` for the whole workspace or `npm run knip:production` for
+the stricter production inventory. On a fresh checkout, run
+`npm run codegen -w @lyricova/components` first so imports from `src/gql`
+resolve. These commands report candidates for review, not a clean CI gate.
+
+In `knip.json`, the `!` suffix marks production entry points, including the
+Jukebox prestart script. The codegen watcher, second Vite fixture page and
+Android acceptance script are development entries. Check the container smoke
+scripts before removing reported files: Docker runs several probes over stdin
+from a different working directory.
+
 ### ESLint
 
 ESLint 10 finds the nearest flat config for each file. Run `npm run lint`

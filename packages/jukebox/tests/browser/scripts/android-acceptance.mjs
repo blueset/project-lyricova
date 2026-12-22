@@ -12,7 +12,7 @@
 // This script is NOT run in CI (no device/adb available there). It exists so
 // real-device acceptance is a single documented command, not claimed coverage.
 
-import { _android as android } from "playwright";
+import { _android as android } from "@playwright/test";
 
 const FIXTURE_URL =
   process.env.FIXTURE_URL ?? "http://127.0.0.1:4173/glyph.html";
