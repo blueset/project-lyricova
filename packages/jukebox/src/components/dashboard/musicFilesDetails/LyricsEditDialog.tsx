@@ -125,7 +125,7 @@ export default function LyricsEditDialog({
   const {
     recoveryDraft,
     isRecoveryDraftStale,
-    isDirty,
+    hasUnsavedChanges,
     isReady,
     recoverDraft,
     discardRecoveryDraft,
@@ -150,12 +150,12 @@ export default function LyricsEditDialog({
 
   const handleCloseRequest = useCallback(() => {
     if (!isReady) return;
-    if (isDirty) {
+    if (hasUnsavedChanges()) {
       setConfirmDiscard(true);
     } else {
       closeAndDiscard();
     }
-  }, [closeAndDiscard, isDirty, isReady, setConfirmDiscard]);
+  }, [closeAndDiscard, hasUnsavedChanges, isReady, setConfirmDiscard]);
 
   const handleSubmit = useCallback(async () => {
     toggleSubmitting(true);
@@ -241,7 +241,10 @@ export default function LyricsEditDialog({
           <DialogTitle className="sr-only">Edit lyrics</DialogTitle>
           <Tabs
             value={tabIndex}
-            onValueChange={setTabIndex}
+            onValueChange={(tab) => {
+              useLyricsStore.getState().flushPendingEdits();
+              setTabIndex(tab);
+            }}
             className="xl:flex-row gap-2 xl:gap-4 m-4 mb-0 h-0 grow"
           >
             <TabsList

@@ -26,6 +26,12 @@ function replaceEditorContent(content: LyricsDraftContent): void {
   parse();
 }
 
+function currentEditorContent(): LyricsDraftContent {
+  useLyricsStore.getState().flushPendingEdits();
+  const { lrc, lrcx } = useLyricsStore.getState();
+  return { lrc, lrcx };
+}
+
 export function useLyricsDraft({
   fileId,
   initialLrc,
@@ -39,9 +45,6 @@ export function useLyricsDraft({
     }),
     [initialLrc, initialLrcx],
   );
-  const baseRef = useRef(base);
-  baseRef.current = base;
-
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const activeRef = useRef(false);
   const persistingRef = useRef(false);
@@ -49,8 +52,13 @@ export function useLyricsDraft({
   const [recoveryDraft, setRecoveryDraft] = useState<LyricsDraftRecord | null>(
     null,
   );
-  const [isDirty, setIsDirty] = useState(false);
   const [isReady, setIsReady] = useState(false);
+
+  const hasUnsavedChanges = useCallback(
+    () =>
+      activeRef.current && !isLyricsContentEqual(currentEditorContent(), base),
+    [base],
+  );
 
   const reportStorageError = useCallback((action: string, error: unknown) => {
     console.error(`Unable to ${action} lyrics draft.`, error);
@@ -64,22 +72,20 @@ export function useLyricsDraft({
 
   const persistCurrentContent = useCallback(() => {
     if (!activeRef.current) return;
-    const { lrc, generate } = useLyricsStore.getState();
     persistingRef.current = true;
     try {
-      const lrcx = generate();
       persistLyricsDraft(
         window.localStorage,
         fileId,
-        { lrc, lrcx },
-        baseRef.current,
+        currentEditorContent(),
+        base,
       );
     } catch (error) {
       reportStorageError("save", error);
     } finally {
       persistingRef.current = false;
     }
-  }, [fileId, reportStorageError]);
+  }, [base, fileId, reportStorageError]);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== undefined) {
@@ -87,6 +93,11 @@ export function useLyricsDraft({
       timerRef.current = undefined;
     }
   }, []);
+
+  const flushDraft = useCallback(() => {
+    clearTimer();
+    persistCurrentContent();
+  }, [clearTimer, persistCurrentContent]);
 
   const stopAndClearDraft = useCallback(() => {
     activeRef.current = false;
@@ -96,14 +107,12 @@ export function useLyricsDraft({
     } catch (error) {
       reportStorageError("remove", error);
     }
-    setIsDirty(false);
   }, [clearTimer, fileId, reportStorageError]);
 
   useEffect(() => {
     activeRef.current = false;
     clearTimer();
     setRecoveryDraft(null);
-    setIsDirty(false);
     setIsReady(false);
 
     if (!isOpen) {
@@ -132,42 +141,32 @@ export function useLyricsDraft({
 
     const unsubscribe = useLyricsStore.subscribe(
       (state) => ({ lrc: state.lrc, lrcx: state.lrcx }),
-      (content) => {
+      () => {
         if (!activeRef.current || persistingRef.current) return;
-        setIsDirty(!isLyricsContentEqual(content, baseRef.current));
         clearTimer();
         timerRef.current = setTimeout(() => {
           timerRef.current = undefined;
           persistCurrentContent();
         }, LYRICS_DRAFT_AUTOSAVE_DELAY);
       },
-      {
-        equalityFn: (left, right) =>
-          left.lrc === right.lrc && left.lrcx === right.lrcx,
-      },
+      { equalityFn: isLyricsContentEqual },
     );
 
-    const flush = () => {
-      clearTimer();
-      persistCurrentContent();
-    };
-    window.addEventListener("pagehide", flush);
-    window.addEventListener("beforeunload", flush);
+    window.addEventListener("pagehide", flushDraft);
+    window.addEventListener("beforeunload", flushDraft);
 
     return () => {
       unsubscribe();
-      window.removeEventListener("pagehide", flush);
-      window.removeEventListener("beforeunload", flush);
-      clearTimer();
-      persistCurrentContent();
+      window.removeEventListener("pagehide", flushDraft);
+      window.removeEventListener("beforeunload", flushDraft);
+      flushDraft();
       activeRef.current = false;
     };
-  }, [clearTimer, isOpen, isReady, persistCurrentContent]);
+  }, [clearTimer, flushDraft, isOpen, isReady, persistCurrentContent]);
 
   const recoverDraft = useCallback(() => {
     if (!recoveryDraft) return;
     replaceEditorContent(recoveryDraft);
-    setIsDirty(!isLyricsContentEqual(recoveryDraft, baseRef.current));
     setRecoveryDraft(null);
     activeRef.current = true;
     setIsReady(true);
@@ -179,24 +178,18 @@ export function useLyricsDraft({
     } catch (error) {
       reportStorageError("remove", error);
     }
-    replaceEditorContent(baseRef.current);
+    replaceEditorContent(base);
     setRecoveryDraft(null);
-    setIsDirty(false);
     activeRef.current = true;
     setIsReady(true);
-  }, [fileId, reportStorageError]);
-
-  const flushDraft = useCallback(() => {
-    clearTimer();
-    persistCurrentContent();
-  }, [clearTimer, persistCurrentContent]);
+  }, [base, fileId, reportStorageError]);
 
   return {
     recoveryDraft,
     isRecoveryDraftStale: recoveryDraft
       ? isLyricsDraftStale(recoveryDraft, base)
       : false,
-    isDirty,
+    hasUnsavedChanges,
     isReady,
     recoverDraft,
     discardRecoveryDraft,
