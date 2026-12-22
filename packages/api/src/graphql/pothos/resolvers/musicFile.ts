@@ -1,5 +1,5 @@
 import { MUSIC_FILES_PATH } from "../../../utils/secret.js";
-import { writeMusicFileLyrics } from "../../../utils/musicFileLyrics.js";
+import { writeMusicFileLyrics } from "../../../utils/embeddedTags.js";
 import fs from "fs";
 import pLimit from "p-limit";
 import { hashFile } from "hasha";

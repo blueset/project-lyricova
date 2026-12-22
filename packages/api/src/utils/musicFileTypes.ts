@@ -1,4 +1,29 @@
 import path from "path";
+import mime from "mime";
+
+// Match the jukebox cover picker, including its non-standard MIME aliases.
+const coverExtensions = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif"];
+const coverAliases = new Map([
+  ["image/jpg", "image/jpeg"],
+  ["image/pjpeg", "image/jpeg"],
+  ["image/x-png", "image/png"],
+  ["image/tif", "image/tiff"],
+]);
+
+export function isSupportedCoverFileName(fileName: string): boolean {
+  return coverExtensions.includes(
+    path.extname(fileName).slice(1).toLowerCase(),
+  );
+}
+
+export function getCoverExtension(contentType: string): string | undefined {
+  const type = contentType.split(";", 1)[0].trim().toLowerCase();
+  if (!type.startsWith("image/")) return;
+  const extensions = mime.getAllExtensions(
+    coverAliases.get(type) ?? contentType,
+  );
+  return coverExtensions.find((extension) => extensions?.has(extension));
+}
 
 export const SUPPORTED_MUSIC_FILE_EXTENSIONS = [
   ".mp3",

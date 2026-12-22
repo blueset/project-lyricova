@@ -133,7 +133,7 @@ in VocaDB.net.</small>
     purpose — the code falls back to `ffmpeg` on `PATH`, which the image
     provides. Both containers use `/usr/local/bin/yt-dlp`; remove any old
     `/usr/local/py-utils/bin/yt-dlp` override when rebuilding the devcontainer.
-  - Outside Docker, embedded lyric writes and removal require Python 3 with
+  - Outside Docker, cover art and embedded lyric edits require Python 3 with
     Mutagen. Set `MUTAGEN_PYTHON` to the virtual environment's Python executable
     if it isn't `python3` on `PATH`. See the [development prerequisites](docs/development-and-build.md#prerequisites).
   - For the production sibling domains, set `AUTH_ALLOWED_HOSTS` to both hosts
