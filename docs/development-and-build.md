@@ -101,7 +101,8 @@ lyrics-kit ─┐
    (wasm-pack + tsc)
 ```
 
-- `lyrics-kit` and `@lyricova/components` have no workspace deps → build first.
+- `lyrics-kit` and `@lyricova/components` need no other workspace's build output
+  and can build first.
 - `@lyricova/api` builds after `lyrics-kit`.
 - `@lyricova/glyph-renderer` (a Rust/wasm-bindgen crate built with `wasm-pack`,
   see [§4.1](#41-glyph-renderer-wasm-artifacts)) has no workspace deps → build
@@ -113,9 +114,11 @@ lyrics-kit ─┐
 > **Why the ordering matters:** `@lyricova/components`'s `build` runs
 > **codegen**, which produces the git-ignored `packages/components/src/gql/**`
 > typed-document output. Because the two apps depend on `components`, Turbo
-> guarantees codegen has run before they build. `components` codegen reads the
-> **committed** `packages/api/schema.graphql` file (not `api`'s build output),
-> which is why it can run in parallel with `api`.
+> guarantees codegen has run before they build. `components` declares `api` as
+> a dev dependency for the type-only `@lyricova/api/vocadb` export. Its build
+> reads the committed `packages/api/src/types/vocadb.d.ts` and `schema.graphql`
+> directly. Turbo tracks both files as inputs instead of waiting for `api` to
+> build. Revisit `dependsOn` if components ever needs compiled workspace output.
 >
 > The components build also reads the two apps' TypeScript sources. Keep its
 > `inputs` in `turbo.json` aligned with `packages/components/codegen.ts` when
