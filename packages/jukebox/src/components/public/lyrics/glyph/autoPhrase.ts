@@ -1,10 +1,4 @@
-import {
-  loadDefaultJapaneseParser,
-  loadDefaultSimplifiedChineseParser,
-  loadDefaultThaiParser,
-  loadDefaultTraditionalChineseParser,
-} from "budoux";
-import { TextIndexMap } from "@/frontendUtils/textIndexMap";
+import { jaModel, Parser, thModel, zhHansModel, zhHantModel } from "budoux";
 
 export type AutoPhraseLanguage = "ja" | "zh-hans" | "zh-hant" | "th";
 
@@ -59,15 +53,16 @@ const hanScript = /\p{Script=Han}/u;
 const thaiScript = /\p{Script=Thai}/u;
 const phraseBridge = /^[\p{Letter}\p{Number}\p{Mark}\p{Punctuation}]+$/u;
 
-let defaultParsers: AutoPhraseParsers | undefined;
+const models = {
+  ja: jaModel,
+  "zh-hans": zhHansModel,
+  "zh-hant": zhHantModel,
+  th: thModel,
+};
+const defaultParsers: Partial<AutoPhraseParsers> = {};
 
-function getDefaultParsers(): AutoPhraseParsers {
-  return (defaultParsers ??= {
-    ja: loadDefaultJapaneseParser(),
-    "zh-hans": loadDefaultSimplifiedChineseParser(),
-    "zh-hant": loadDefaultTraditionalChineseParser(),
-    th: loadDefaultThaiParser(),
-  });
+function getDefaultParser(language: AutoPhraseLanguage): PhraseParser {
+  return (defaultParsers[language] ??= new Parser(models[language]));
 }
 
 function classifyGrapheme(text: string): GraphemeKind {
@@ -205,12 +200,15 @@ export function autoPhraseRanges(
   resolveHan(parts, hanLanguage(options.language));
   attachBridges(parts);
   const runs = collectRuns(parts);
-  const parsers = options.parsers ?? getDefaultParsers();
+  if (!runs.length) return { phraseRanges: [], runs };
+
+  const graphemeStarts = new Set(parts.map((part) => part.start));
   const phraseRanges: [number, number][] = [];
 
   for (const run of runs) {
-    const parser = parsers[run.language];
-    const map = new TextIndexMap(run.text);
+    const parser =
+      options.parsers?.[run.language] ?? getDefaultParser(run.language);
+    const runStart = run.utf16Range[0];
     const localBoundaries = parser
       .parseBoundaries(run.text)
       .filter(
@@ -218,11 +216,10 @@ export function autoPhraseRanges(
           Number.isInteger(offset) &&
           offset > 0 &&
           offset < run.text.length &&
-          map.inspectUtf16(offset).isGraphemeBoundary,
+          graphemeStarts.has(runStart + offset),
       )
       .toSorted((left, right) => left - right);
     const boundaries = [0, ...new Set(localBoundaries), run.text.length];
-    const runStart = run.utf16Range[0];
     for (let index = 1; index < boundaries.length; index += 1) {
       const start = runStart + boundaries[index - 1]!;
       const end = runStart + boundaries[index]!;

@@ -90,6 +90,19 @@ it("keeps combining marks and literal text intact while splitting plain phrases"
   ]);
 });
 
+it("honors an authored separator without splitting the surrounding kana", async () => {
+  mockWords(["なぞ\u200Bなぞを", "*"], ["解こう", "トコウ"]);
+  await expect(
+    segmentedTransliteration("なぞ\u200Bなぞを解こう", typing),
+  ).resolves.toEqual([
+    [
+      ["なぞ", "なぞ"],
+      ["なぞを", "なぞを"],
+      ["解こう", "とこう"],
+    ],
+  ]);
+});
+
 it("skips a suggested break beside a space but honors an explicit one before a reading", async () => {
   mockWords(
     ["これは ", "*"],

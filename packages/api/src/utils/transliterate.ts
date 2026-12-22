@@ -6,7 +6,7 @@ import { kanaToHira } from "./kanaUtils.js";
 import { and, eq } from "drizzle-orm";
 import { db } from "../drizzle/client.js";
 import { FuriganaMappings } from "../drizzle/schema.js";
-import { loadDefaultJapaneseParser } from "budoux";
+import { jaModel, Parser } from "budoux";
 
 interface FuriganaLabel {
   content: string;
@@ -46,14 +46,13 @@ mecab.parser = function (data): MecabParsedResult {
 const segment = new Segment();
 segment.useDefault();
 
-const budouxJa = loadDefaultJapaneseParser();
+const budouxJa = new Parser(jaModel);
 const graphemeSegmenter = new Intl.Segmenter("ja", { granularity: "grapheme" });
 
 function groupTypingPhrases(words: [string, string][]): [string, string][] {
   const line = words.map(([text]) => text).join("");
   const graphemes = graphemeSegmenter.segment(line);
-  // Keep the HTML processor's whitespace rule. BudouX offsets are UTF-16
-  // indices, so also discard breaks inside a grapheme.
+  // Keep adjacent whitespace attached and reject breaks inside a grapheme.
   const breaks = new Set(
     budouxJa
       .parseBoundaries(line)
