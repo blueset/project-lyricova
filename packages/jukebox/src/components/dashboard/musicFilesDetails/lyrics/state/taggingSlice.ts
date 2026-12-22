@@ -1,8 +1,37 @@
 import type { StateCreator } from "zustand";
 import type { LyricsState, TaggingSlice } from "./sliceTypes";
-import { TIME_TAG } from "lyrics-kit/core";
-import { TAGS } from "../../../../../../../lyrics-kit/build/module/core/lyricsLineAttachment";
+import { TAGS, TIME_TAG } from "lyrics-kit/core";
 import { linearRegression } from "simple-statistics";
+
+export function getExtrapolation(
+  lyrics: LyricsState["lyrics"],
+  tags: TaggingSlice["tagging"]["extrapolateTags"],
+) {
+  const points: [number, number][] = [];
+  tags.forEach((target, index) => {
+    const source = lyrics?.lines[index]?.position;
+    if (
+      source != null &&
+      Number.isFinite(source) &&
+      target != null &&
+      Number.isFinite(target)
+    ) {
+      points.push([source, target]);
+    }
+  });
+
+  // A single point gives slope zero. Equal source times cannot determine a slope.
+  if (
+    points.length < 2 ||
+    points.every(([source]) => source === points[0][0]) ||
+    points.every(([, target]) => target === points[0][1])
+  ) {
+    return;
+  }
+
+  const { m, b } = linearRegression(points);
+  if (Number.isFinite(m) && m > 0 && Number.isFinite(b)) return { m, b };
+}
 
 export const createTaggingSlice: StateCreator<
   LyricsState,
@@ -63,38 +92,25 @@ export const createTaggingSlice: StateCreator<
       setExtrapolateTagsAtCursor: (value: number | null) => {
         set(
           (state) => {
-            const { cursor, extrapolateTags } = state.tagging;
-            if (cursor < 0) {
+            const { cursor, extrapolateTags, isInExtrapolateMode } =
+              state.tagging;
+            if (
+              !isInExtrapolateMode ||
+              !Number.isFinite(state.lyrics?.lines[cursor]?.position)
+            ) {
               return;
             }
-            extrapolateTags[cursor] = value;
-
-            const lines = state.lyrics?.lines ?? [];
-            const points: [number, number][] = [];
-            for (
-              let i = 0;
-              i < Math.min(lines.length, extrapolateTags.length);
-              i++
-            ) {
-              const extrapolateTag = extrapolateTags[i];
-              const position = lines[i]?.position;
-              if (extrapolateTag != null && position != null) {
-                points.push([position, extrapolateTag]);
-              }
-            }
-            if (points.length < 1) return;
-            state.tagging.linearRegressionResult = linearRegression(points);
+            extrapolateTags[cursor] = Number.isFinite(value) ? value : null;
           },
           false,
           "tagging/setExtrapolateTagsAtCursor",
         );
       },
       applyExtrapolation: () => {
-        const { linearRegressionResult } = get().tagging;
-        if (!linearRegressionResult) {
-          return;
-        }
-        const { m, b } = linearRegressionResult;
+        const { lyrics, tagging } = get();
+        const result = getExtrapolation(lyrics, tagging.extrapolateTags);
+        if (!result) return;
+        const { m, b } = result;
         set(
           (state) => {
             state.lyrics?.lines.forEach((line) => {
@@ -114,11 +130,8 @@ export const createTaggingSlice: StateCreator<
                   return tag.map((t) => Math.max(0, m * t + b));
                 });
               }
-              state.tagging.linearRegressionResult = {
-                m: 1,
-                b: 0,
-              };
             });
+            state.tagging.extrapolateTags = [];
           },
           false,
           "tagging/applyExtrapolation",
@@ -136,7 +149,6 @@ export const createTaggingSlice: StateCreator<
             };
             state.tagging.isInExtrapolateMode = false;
             state.tagging.extrapolateTags = [];
-            delete state.tagging.linearRegressionResult;
           },
           false,
           "tagging/reset",

@@ -14,7 +14,7 @@ import { Pencil } from "lucide-react";
 import _ from "lodash";
 import { buildTimeTag, LyricsLine } from "lyrics-kit/core";
 import DismissibleAlert from "../../DismissibleAlert";
-import { Button } from "@lyricova/components/components/ui/button";
+import { ExtrapolationControls } from "./ExtrapolationControls";
 import { Switch } from "@lyricova/components/components/ui/switch";
 import { Label } from "@lyricova/components/components/ui/label";
 import { AlertDescription } from "@lyricova/components/components/ui/alert";
@@ -154,11 +154,8 @@ export default function TaggingLyrics({ fileId }: Props) {
     setCurrentLine,
     isInExtrapolateMode,
     setIsInExtrapolateMode,
-    extrapolateTags,
     setTimestampAtCursor,
     setExtrapolateTagsAtCursor,
-    linearRegressionResult,
-    applyExtrapolation,
     reset,
   } = useLyricsStore(
     useShallow((s) => ({
@@ -167,11 +164,8 @@ export default function TaggingLyrics({ fileId }: Props) {
       setCurrentLine: s.tagging.setCurrentLine,
       isInExtrapolateMode: s.tagging.isInExtrapolateMode,
       setIsInExtrapolateMode: s.tagging.setIsInExtrapolateMode,
-      extrapolateTags: s.tagging.extrapolateTags,
       setTimestampAtCursor: s.tagging.setTimestampAtCursor,
       setExtrapolateTagsAtCursor: s.tagging.setExtrapolateTagsAtCursor,
-      linearRegressionResult: s.tagging.linearRegressionResult,
-      applyExtrapolation: s.tagging.applyExtrapolation,
       reset: s.tagging.reset,
     })),
   );
@@ -438,29 +432,7 @@ export default function TaggingLyrics({ fileId }: Props) {
             handleExtrapolateModeToggle={handleExtrapolateModeToggle}
           />
         </div>
-        {isInExtrapolateMode && (
-          <div className="flex items-center gap-2 p-1 mb-1">
-            <span className="my-2 text-sm">
-              {extrapolateTags.reduce<number>(
-                (prev, curr) => prev + (curr == null ? 0 : 1),
-                0,
-              )}{" "}
-              tags added, formula:{" "}
-              <span className="font-serif">
-                <i>y</i> = {linearRegressionResult?.m?.toFixed(3) ?? "??"}
-                <i>x</i> + {linearRegressionResult?.b?.toFixed(3) ?? "??"}
-              </span>
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!linearRegressionResult}
-              onClick={applyExtrapolation}
-            >
-              Apply
-            </Button>
-          </div>
-        )}
+        {isInExtrapolateMode && <ExtrapolationControls />}
       </div>
 
       <ul ref={listRef} className="space-y-0.5">
