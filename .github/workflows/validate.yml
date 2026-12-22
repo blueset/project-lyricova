@@ -95,6 +95,9 @@ jobs:
           npm run build -w @lyricova/components
           npm run build -w @lyricova/glyph-renderer
 
+      - name: Check lyrics-kit CommonJS without require(ESM), as on Node 22.0
+        run: node --no-require-module -e "require('lyrics-kit/service').LyricsProviderSource.qq.build()"
+
       - name: Verify Turbo tracks the GraphQL schema and document sources
         working-directory: packages/components
         run: |

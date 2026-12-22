@@ -51,7 +51,13 @@ git-ignored), so some changes require a regeneration step before types line up.
   The container smoke test checks the loaded Linux binding and its version
   against the installed wrapper before testing the API password helpers.
 - `lyrics-kit` supports Node.js 22 or newer when consumed as a standalone
-  package.
+  package. Keep ESM-only provider parsers behind `import()` so the CommonJS
+  service also loads on Node 22.0, before `require(ESM)` was enabled by default.
+  BudouX also brings in `linkedom@0.18.15`, whose `htmlparser2` 10 dependency
+  requires an [affected `domutils` 3](https://github.com/advisories/GHSA-42h4-gpjh-8xhf).
+  The root override shares `htmlparser2` 12 with `lyrics-kit`. Recheck it
+  when LinkeDOM updates; `npm ls htmlparser2 domutils --all` should show
+  only `domutils` 4.1.0 or newer.
 - System `tar` for the API documentation viewer and the glyph build.
 - Cover art and embedded lyric edits use Mutagen from the same Python environment as
   yt-dlp in Docker and the devcontainer. For a standalone API, install
