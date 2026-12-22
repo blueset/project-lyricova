@@ -1,7 +1,7 @@
 import { Textarea } from "@lyricova/components/components/ui/textarea";
 import { Button } from "@lyricova/components/components/ui/button";
 import { CornerDownLeft } from "lucide-react";
-import { createRef, useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { LyricsLine } from "lyrics-kit/core";
 import { FURIGANA, Lyrics, TIME_TAG } from "lyrics-kit/core";
 import { cn } from "@lyricova/components/utils";
@@ -96,7 +96,7 @@ export default function DiffEditorTextarea({
   onChange,
 }: Props) {
   const [panel, setPanel] = useState<string>("edit");
-  const textfieldRef = createRef<HTMLTextAreaElement>();
+  const textfieldRef = useRef<HTMLTextAreaElement>(null);
 
   const lyricsObj = useMemo(() => {
     try {
