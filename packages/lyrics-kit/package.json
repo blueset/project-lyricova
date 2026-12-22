@@ -26,12 +26,12 @@
   ],
   "scripts": {
     "clean": "rimraf build",
-    "build": "npm run clean && run-p build:main build:module && node scripts/write-build-markers.mjs",
+    "build": "npm run clean && concurrently --kill-others-on-fail npm:build:main npm:build:module && node scripts/write-build-markers.mjs",
     "typecheck": "node ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.json",
     "typecheck:native": "node ../../node_modules/typescript-native/bin/tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc-native.tsbuildinfo -p tsconfig.json",
     "build:main": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json",
     "build:module": "node ../../node_modules/typescript/bin/tsc -p tsconfig.module.json",
-    "dev": "run-p dev:main dev:module",
+    "dev": "node scripts/write-build-markers.mjs && concurrently --kill-others-on-fail npm:dev:main npm:dev:module",
     "dev:main": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json --watch",
     "dev:module": "node ../../node_modules/typescript/bin/tsc -p tsconfig.module.json --watch",
     "test": "vitest run",
@@ -54,9 +54,9 @@
   },
   "devDependencies": {
     "@types/lodash": "^4.14.149",
+    "concurrently": "^10.1.0",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
-    "npm-run-all": "^4.1.5",
     "rimraf": "^6.1.5",
     "typescript": "^6.0.3"
   },

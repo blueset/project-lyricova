@@ -126,6 +126,7 @@ lyrics-kit ─┐
 
 | Package                                | `build`                                                                 | `dev`                                                                                                                             |
 | -------------------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `lyrics-kit`                           | Clean → parallel CommonJS and ESM builds → write module type markers    | Write `build/main` and `build/module` type markers first, then watch both TypeScript builds in parallel                           |
 | `@lyricova/api`                        | `build:ts` (Scalar + OpenAPI + non-incremental tsc emit) → `lint`       | Prepare Scalar, then `nodemon` (OpenAPI emit + `dist/server.js`) + `tsc -w` + **`pothos:emit:watch`**                             |
 | `@lyricova/components`                 | **`codegen`** → `tsc` → `tsc-alias`                                     | **`codegen:watch`** (regenerates typed docs + schema types) + `tsc -w` + `tsc-alias -w`                                           |
 | `@lyricova/glyph-renderer`             | `build:wasm` (**`wasm-pack`** → `pkg/`) → `build:ts` (`tsc` → `build/`) | _no `dev` task_ — its only consumer (`jukebox`) bootstraps it via a `predev` hook (see [§4.1](#41-glyph-renderer-wasm-artifacts)) |
