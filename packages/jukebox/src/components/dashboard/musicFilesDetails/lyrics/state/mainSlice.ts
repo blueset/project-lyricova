@@ -41,6 +41,7 @@ export const createMainSlice: StateCreator<
     set(
       (state) => {
         const { lrcx, lrc } = state;
+        state.tagging.extrapolateTags = [];
         try {
           const lyrics = new Lyrics(lrcx || lrc);
           state.lyrics = lyrics.toJSON();

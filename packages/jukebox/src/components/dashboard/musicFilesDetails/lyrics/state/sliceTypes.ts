@@ -25,10 +25,6 @@ export interface TaggingSlice {
     currentLine: TaggingCurrentLineState;
     isInExtrapolateMode: boolean;
     extrapolateTags: (number | null)[];
-    linearRegressionResult?: {
-      m: number;
-      b: number;
-    };
     setTimestampAtCursor: (timestamp: number) => void;
     setExtrapolateTagsAtCursor: (value: number | null) => void;
     setCursor: (cursor: number) => void;

@@ -81,7 +81,7 @@
     "redux-persist": "^6.0.0",
     "rxjs": "^7.8.2",
     "scenejs": "^1.4.1",
-    "simple-statistics": "^7.8.8",
+    "simple-statistics": "^8.0.1",
     "smartypants": "^0.2.2",
     "sonner": "^2.0.3",
     "zod": "^4.4.3",
