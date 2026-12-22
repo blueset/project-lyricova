@@ -4,10 +4,15 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
 // Load the repo-root .env without overriding this package's local .env values.
-loadRootEnv({
+const { error } = loadRootEnv({
   path: resolve(dirname(fileURLToPath(import.meta.url)), "../../.env"),
+  override: false,
+  encoding: "utf8",
+  fast: false,
   quiet: true,
+  debug: false,
 });
+if (error && error.code !== "ENOENT") throw error;
 
 const withBundleAnalyzer = analyzer({
   enabled: process.env.ANALYZE === "true",
