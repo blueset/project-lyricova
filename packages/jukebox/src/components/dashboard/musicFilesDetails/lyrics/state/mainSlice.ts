@@ -1,6 +1,7 @@
 import { type StateCreator } from "zustand";
 import "zustand/middleware/immer";
 import { Lyrics } from "lyrics-kit/core";
+import { debounce } from "lodash";
 import type { LyricsState, MainSlice } from "./sliceTypes";
 
 export const createMainSlice: StateCreator<
@@ -9,13 +10,12 @@ export const createMainSlice: StateCreator<
   [],
   MainSlice
 > = (set, get, _api) => {
-  const initialState: Omit<
-    MainSlice,
-    "debouncedGenerate" | "debouncedParse" | "parse" | "generate"
-  > = {
+  const initialState: Pick<MainSlice, "lrcx" | "lrc" | "setLrcx" | "setLrc"> = {
     lrcx: "",
     lrc: "",
     setLrcx: (lrcx: string) => {
+      // A newer source edit supersedes any queued serialization of the old lyrics.
+      debouncedGenerate.cancel();
       set(
         (state) => {
           state.lrcx = lrcx;
@@ -99,28 +99,24 @@ export const createMainSlice: StateCreator<
     return get().lrcx;
   };
 
-  const debounce = <T>(fn: () => T, delay: number): [() => void, () => T] => {
-    let timer: ReturnType<typeof setTimeout>;
-    return [
-      () => {
-        clearTimeout(timer);
-        timer = setTimeout(fn, delay);
-      },
-      () => {
-        clearTimeout(timer);
-        return fn();
-      },
-    ];
-  };
-
-  const [debouncedParse, parse] = debounce(() => parseImpl(), 300);
-
-  const [debouncedGenerate, generate] = debounce(() => generateImpl(), 300);
+  const debouncedParse = debounce(parseImpl, 300);
+  const debouncedGenerate = debounce(generateImpl, 300);
 
   return {
     ...initialState,
-    parse,
-    generate,
+    parse() {
+      debouncedParse.cancel();
+      parseImpl();
+    },
+    generate() {
+      debouncedParse.flush();
+      debouncedGenerate.cancel();
+      return generateImpl();
+    },
+    flushPendingEdits() {
+      debouncedParse.flush();
+      debouncedGenerate.flush();
+    },
     debouncedParse,
     debouncedGenerate,
   };

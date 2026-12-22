@@ -9,6 +9,7 @@ export interface MainSlice {
   setLrc: (lrc: string) => void;
   parse: () => void;
   generate: () => string;
+  flushPendingEdits: () => void;
   debouncedParse: () => void;
   debouncedGenerate: () => void;
 }
