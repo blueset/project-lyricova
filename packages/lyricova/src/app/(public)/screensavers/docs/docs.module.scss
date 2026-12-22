@@ -106,8 +106,16 @@
     max-width: 80ch;
 
     h2,
+    h3,
+    p {
+      margin-block: revert;
+    }
+
+    h2,
     h3 {
       font-family: $headings-font;
+      font-size: revert;
+      font-weight: revert;
       font-stretch: expanded;
       margin-bottom: 0;
       + p {
