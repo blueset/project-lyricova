@@ -60,7 +60,7 @@
     "@tanstack/react-table": "^9.3.1",
     "@tanstack/react-virtual": "^3.14.5",
     "base64url": "^3.0.1",
-    "budoux": "^0.9.3",
+    "budoux": "^0.11.0",
     "clsx": "^2.1.1",
     "colorthief": "^3.4.0",
     "dotenv": "^18.0.10",

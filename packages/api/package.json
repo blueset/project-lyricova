@@ -71,7 +71,7 @@
     "@scalar/express-api-reference": "^0.10.51",
     "ai": "^7.1.15",
     "better-auth": "^1.7.31",
-    "budoux": "^0.9.3",
+    "budoux": "^0.11.0",
     "compression": "^1.8.2",
     "cors": "^2.8.6",
     "css-select": "^7.0.0",

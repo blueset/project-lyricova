@@ -90,13 +90,14 @@ describe("autoPhraseRanges", () => {
     ]);
   });
 
-  it("drops BudouX boundaries that split a surrogate pair or grapheme", () => {
-    const result = autoPhraseRanges("𠀀日", {
-      parsers: parsers({ ja: parser([1, 2]) }),
+  it("checks run-local offsets against graphemes in the original line", () => {
+    const result = autoPhraseRanges("🎵 𠀀か\u3099日", {
+      parsers: parsers({ ja: parser([1, 2, 3, 4]) }),
     });
     expect(result.phraseRanges).toEqual([
-      [0, 2],
-      [2, 3],
+      [3, 5],
+      [5, 7],
+      [7, 8],
     ]);
   });
 
@@ -106,6 +107,27 @@ describe("autoPhraseRanges", () => {
       [0, 3],
       [3, 8],
     ]);
+  });
+
+  it("keeps the greeting together after a supplementary Han character", () => {
+    const text = "𠮷野さん、おはようございます。";
+    const { phraseRanges } = autoPhraseRanges(text);
+    expect(phraseRanges.map(([start, end]) => text.slice(start, end))).toEqual([
+      "𠮷野さん、",
+      "おはよう",
+      "ございます。",
+    ]);
+  });
+
+  it.each([
+    ["zh-Hans", "图书馆"],
+    ["zh-Hant", "圖書館"],
+  ])("keeps the library noun together in %s translations", (language, noun) => {
+    const text = `明天一起去${noun}吧。`;
+    const { phraseRanges } = autoPhraseRanges(text, { language });
+    expect(
+      phraseRanges.map(([start, end]) => text.slice(start, end)),
+    ).toContain(noun);
   });
 
   it.each([
