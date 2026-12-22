@@ -44,7 +44,7 @@
     "posthog-js": "^1.467.2",
     "radix-ui": "^1.4.2",
     "react-hook-form": "^7.94.0",
-    "react-merge-refs": "^2.1.1",
+    "react-merge-refs": "^3.0.2",
     "react-select": "^5.10.2",
     "rxjs": "^7.8.2",
     "slugify": "^1.6.6",
