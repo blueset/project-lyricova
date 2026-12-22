@@ -42,7 +42,7 @@
     "@apollo/client": "^4.3.12",
     "@applemusic-like-lyrics/core": "^0.7.2",
     "@applemusic-like-lyrics/react": "^0.7.2",
-    "@graphql-typed-document-node/core": "^3.2.0",
+    "@graphql-typed-document-node/core": "^3.3.0",
     "@hello-pangea/dnd": "^18.0.1",
     "@hookform/resolvers": "^7.0.24",
     "@lyricova/components": "^0.1.0",
