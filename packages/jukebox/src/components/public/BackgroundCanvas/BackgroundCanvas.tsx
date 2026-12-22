@@ -60,47 +60,36 @@ export function BackgroundCanvas({ coverUrl, textureUrl, playerRef }: Props) {
 
   useEffect(() => {
     if (!presentationWindow) return;
-    const presentationDocument = presentationWindow.document;
-
-    if (textureUrl) {
-      presentationDocument.body.style.removeProperty("--brand-hue");
-    } else if (!coverUrl) {
-      presentationDocument.body.style.removeProperty("--brand-hue");
-    } else {
-      let canceled = false;
-      const image = presentationDocument.createElement("img");
-      image.crossOrigin = "anonymous";
-      const albumImageLoaded = new Promise<void>((resolve, reject) => {
-        if (image.complete && image.naturalWidth) {
-          resolve();
-          return;
-        }
-        image.onload = () => {
-          resolve();
-        };
-        image.onerror = (err) => {
-          reject(err);
-        };
-      });
-      image.src = String(coverUrl);
-      (async () => {
-        try {
-          await albumImageLoaded;
-          const dominant = getColorSync(image);
-          if (!dominant) return;
-          const hue = dominant.oklch().h;
-          if (canceled) return;
-          presentationDocument.body.style.setProperty("--brand-hue", `${hue}`);
-        } catch (err) {
-          console.error("Failed to extract hue", err);
-          presentationDocument.body.style.removeProperty("--brand-hue");
-        }
-      })();
-
-      return () => {
-        canceled = true;
-      };
+    const { style } = presentationWindow.document.body;
+    if (textureUrl || !coverUrl) {
+      style.removeProperty("--brand-hue");
+      return;
     }
+
+    // Color Thief checks instanceof HTMLImageElement in the opener, not PiP.
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    const onError = (error: unknown) => {
+      console.error("Failed to extract hue", error);
+      style.removeProperty("--brand-hue");
+    };
+    image.onload = () => {
+      try {
+        const dominant = getColorSync(image);
+        if (dominant)
+          style.setProperty("--brand-hue", String(dominant.oklch().h));
+        else style.removeProperty("--brand-hue");
+      } catch (error) {
+        onError(error);
+      }
+    };
+    image.onerror = onError;
+    image.src = coverUrl;
+    return () => {
+      image.onload = null;
+      image.onerror = null;
+      image.removeAttribute("src");
+    };
   }, [coverUrl, presentationWindow, textureUrl]);
 
   if (textureUrl) {
