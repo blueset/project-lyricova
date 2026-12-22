@@ -3,6 +3,7 @@ import type { Track } from "./playlist";
 import {
   addTrackToNext,
   loadTracks,
+  playTrack,
   removeTrack,
   stop,
   toggleShuffle,
@@ -21,6 +22,14 @@ const tracks = [
 ] as unknown as Track[];
 
 describe("Playlist reducer slice", () => {
+  it("clears the visual position when the last track is removed", () => {
+    store.dispatch(loadTracks(tracks.slice(0, 1)));
+    store.dispatch(playTrack(0));
+    store.dispatch(removeTrack(0));
+
+    expect(store.getState().playlist.nowPlaying).toBeNull();
+  });
+
   it("should add the next track first when no track is playing", () => {
     store.dispatch(loadTracks(tracks.slice(0, 2)));
     store.dispatch(stop());
