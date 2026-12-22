@@ -8,8 +8,21 @@ import { swapExt } from "./path.js";
 
 const run = promisify(execFile);
 const writer = fileURLToPath(
-  new URL("../../scripts/write-lyrics-tag.py", import.meta.url),
+  new URL("../../scripts/write-media-tag.py", import.meta.url),
 );
+
+export async function writeMusicFileCover(
+  fullPath: string,
+  coverPath: string,
+): Promise<void> {
+  await run(process.env.MUTAGEN_PYTHON || "python3", [
+    "-I",
+    writer,
+    "cover",
+    fullPath,
+    coverPath,
+  ]);
+}
 
 /** An empty string clears only the tag; null also removes the sidecar files. */
 export async function writeMusicFileLyrics(
@@ -19,6 +32,7 @@ export async function writeMusicFileLyrics(
   const task = run(process.env.MUTAGEN_PYTHON || "python3", [
     "-I",
     writer,
+    "lyrics",
     fullPath,
     ID3_LYRICS_LANGUAGE,
   ]);

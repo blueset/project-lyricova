@@ -37,11 +37,14 @@ on:
       - packages/lyricova/next.config.mjs
       - packages/api/scripts/emit-openapi.mjs
       - packages/api/scripts/prepare-scalar.mjs
-      - packages/api/scripts/write-lyrics-tag.py
+      - packages/api/scripts/write-media-tag.py
       - packages/api/src/auth/password.ts
       - packages/api/src/utils/loadEnv.ts
       - packages/api/src/utils/secret.ts
-      - packages/api/src/utils/musicFileLyrics.ts
+      - packages/api/src/utils/embeddedTags.ts
+      - packages/api/src/utils/ffmetadata.ts
+      - packages/api/src/utils/musicFileTypes.ts
+      - packages/api/src/controller/MusicFileController.ts
       - packages/api/src/scalar-browser.json
       - packages/api/src/controller/DocsController.ts
       - packages/api/src/utils/requestErrorHandler.ts

@@ -18,15 +18,16 @@ import _ from "lodash";
 import crypto from "crypto";
 import multer from "multer";
 import { swapExt } from "../utils/path.js";
-import mime from "mime";
-import { Readable } from "stream";
-import { downloadFromStream } from "../utils/download.js";
+import { pipeline } from "node:stream/promises";
+import { writeMusicFileCover } from "../utils/embeddedTags.js";
 import { adminOnlyMiddleware } from "../utils/adminOnlyMiddleware.js";
 import { temporaryFile, temporaryDirectory } from "tempy";
 import pLimit from "p-limit";
 import {
+  getCoverExtension,
   hasAudioStream,
   isDetectedMusicFormatSupported,
+  isSupportedCoverFileName,
   resolveMusicUploadDestination,
   SUPPORTED_MUSIC_FILE_GLOB,
 } from "../utils/musicFileTypes.js";
@@ -86,13 +87,8 @@ export class MusicFileController {
           );
         },
       }),
-      fileFilter: (req, file, callback) => {
-        callback(
-          null,
-          file.originalname.match(/\.(gif|jpg|png|webp|bmp|tif|jpeg)$/gi) !==
-            null,
-        );
-      },
+      fileFilter: (_req, file, callback) =>
+        callback(null, isSupportedCoverFileName(file.originalname)),
     });
     this.musicUpload = multer({
       storage: multer.diskStorage({
@@ -1355,88 +1351,74 @@ export class MusicFileController {
    *         $ref: '#/components/responses/Unauthorized'
    */
   public uploadCoverArt = async (req: Request, res: Response) => {
-    let coverPath = "";
+    let downloadedCover: string | undefined;
 
     try {
       const musicFile = await db.query.MusicFiles.findFirst({
         where: eq(MusicFiles.id, parseInt(req.params.id as string)),
       });
-      if (!musicFile) {
-        return res
-          .status(404)
-          .json({ status: 404, message: "Music file entry not found." });
-      }
-      if (musicFile.path === null) {
+      if (!musicFile || musicFile.path === null) {
         return res
           .status(404)
           .json({ status: 404, message: "Music file entry not found." });
       }
 
+      const fullPath = fullPathOf(musicFile.path);
       try {
-        if (req.body.url) {
+        if (req.body?.url) {
           const response = await fetch(req.body.url);
           if (!response.ok || !response.body) {
+            await response.body?.cancel();
             return res.status(504).json({
               status: 504,
               message: `Request to download the cover has returned a ${response.status} error.`,
             });
           }
           const contentType = response.headers.get("content-type") ?? "";
-          if (!contentType.startsWith("image/")) {
+          const extension = getCoverExtension(contentType);
+          if (!extension) {
+            await response.body.cancel();
             return res.status(415).json({
               status: 415,
               message: `${contentType} is not an acceptable MIME type.`,
             });
           }
-          coverPath = Path.join(
+          downloadedCover = Path.join(
             this.uploadDirectory,
-            `${MusicFileController.randomName()}.${mime.getExtension(
-              contentType,
-            )}`,
+            `${MusicFileController.randomName()}.${extension}`,
           );
-          await downloadFromStream(
-            Readable.fromWeb(
-              response.body as unknown as Parameters<
-                typeof Readable.fromWeb
-              >[0],
-            ),
-            coverPath,
-          );
-        } else if (req.file) {
-          coverPath = req.file.path;
-        } else {
+          await pipeline(response.body, fs.createWriteStream(downloadedCover));
+        }
+        const coverPath = downloadedCover ?? req.file?.path;
+        if (!coverPath) {
           return res.status(422).json({
             status: 422,
             message: "Either `cover` or `url` must be provided.",
           });
         }
 
-        await ffmetadata.writeAsync(
-          fullPathOf(musicFile.path),
-          {},
-          {
-            forceId3v2: musicFile.path.toLowerCase().endsWith(".aiff"),
-            attachments: [coverPath],
-          },
-        );
+        await writeMusicFileCover(fullPath, coverPath);
       } catch (e) {
-        console.log("Error while saving cover art to file", e);
-        return res.status(500).json({ status: 500, message: e });
+        console.error("Error saving cover art to file", e);
+        return res.status(500).json({
+          status: 500,
+          message: "Error saving cover art to file",
+        });
       }
 
-      // Update file hash
-      const md5 = await hashFile(fullPathOf(musicFile.path), {
-        algorithm: "md5",
-      });
+      const [hash, { size }] = await Promise.all([
+        hashFile(fullPath, { algorithm: "md5" }),
+        fs.promises.stat(fullPath),
+      ]);
       await db
         .update(MusicFiles)
-        .set({ hash: md5, hasCover: true, updatedOn: new Date() })
+        .set({ hash, fileSize: size, hasCover: true, updatedOn: new Date() })
         .where(eq(MusicFiles.id, musicFile.id));
 
       res.status(200).json({ status: 200, message: "Done." });
     } finally {
-      if (coverPath && fs.existsSync(coverPath)) {
-        fs.unlinkSync(coverPath);
+      for (const path of [req.file?.path, downloadedCover]) {
+        if (path) await fs.promises.rm(path, { force: true });
       }
     }
   };

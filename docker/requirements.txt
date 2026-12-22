@@ -1,4 +1,4 @@
 # yt-dlp ships matching pins for the default and curl-cffi extras.
 yt-dlp[default,curl-cffi,pin,pin-curl-cffi]==2026.12.12
-# The API edits embedded lyrics with the same Mutagen version as yt-dlp[pin].
+# The API edits embedded lyrics and covers with the same Mutagen as yt-dlp[pin].
 mutagen==1.48.1

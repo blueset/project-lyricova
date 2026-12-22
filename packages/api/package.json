@@ -88,7 +88,7 @@
     "lodash": "^4.18.1",
     "lyrics-kit": "file:../lyrics-kit",
     "mecab-async": "^0.1.2",
-    "mime": "^4.1.0",
+    "mime": "^4.1.2",
     "multer": "^2.5.0",
     "mysql2": "^3.27.0",
     "novel-segment": "^2.7.128",

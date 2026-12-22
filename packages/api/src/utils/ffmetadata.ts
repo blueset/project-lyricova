@@ -10,7 +10,6 @@ interface ReadOptions {
 }
 export interface WriteOptions {
   dryRun?: boolean;
-  attachments?: string[];
   id3v1?: boolean;
   "id3v2.3"?: boolean;
   forceId3v2?: boolean;
@@ -46,7 +45,16 @@ function getTempPath(src: string): string {
 
 function getReadArgs(src: string, options: ReadOptions) {
   if (typeof options.coverUrl !== "undefined") {
-    return ["-i", src, options.coverUrl];
+    // Prefer the front cover, falling back to FFmpeg's selection for older tags.
+    return [
+      "-i",
+      src,
+      "-map",
+      "0:v:m:comment:Cover (front)?",
+      "-frames:v",
+      "1",
+      options.coverUrl,
+    ];
   }
 
   return [
@@ -60,13 +68,6 @@ function getReadArgs(src: string, options: ReadOptions) {
 
 function spawnRead(args: string[]) {
   return ffmpeg(args, { detached: true /*, encoding: "binary" */ });
-}
-
-function getAttachments(options: WriteOptions) {
-  if (Array.isArray(options)) {
-    return options;
-  }
-  return options.attachments || [];
 }
 
 function isNotComment(data: string): boolean {
@@ -89,20 +90,15 @@ function getWriteArgs(
   data: Metadata,
   options: WriteOptions,
 ) {
-  // ffmpeg options
-  const inputs = ["-i", src], // src input
-    maps = ["-map", options.preserveStreams ? "0" : "0:0"]; // set as the first
-  let args = ["-y"]; // overwrite file
-
-  // Attach additional input files if included
-  getAttachments(options).forEach(function (el) {
-    const inputIndex = inputs.length / 2;
-    inputs.push("-i", el);
-    maps.push("-map", inputIndex + ":0");
-  });
-
-  // Copy flag in order to not transcode
-  args = args.concat(inputs, maps, ["-codec", "copy"]);
+  const args = [
+    "-y",
+    "-i",
+    src,
+    "-map",
+    options.preserveStreams ? "0" : "0:0",
+    "-codec",
+    "copy",
+  ];
 
   if (options["id3v1"]) {
     args.push("-write_id3v1", "1");

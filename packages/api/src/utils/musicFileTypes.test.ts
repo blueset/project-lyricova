@@ -1,10 +1,36 @@
 import path from "path";
 import {
+  getCoverExtension,
   hasAudioStream,
   isDetectedMusicFormatSupported,
+  isSupportedCoverFileName,
   isSupportedMusicFileName,
   resolveMusicUploadDestination,
 } from "./musicFileTypes.js";
+
+describe("cover art formats", () => {
+  it.each([
+    ["Image/JPEG; charset=binary", "jpg"],
+    ["image/jpg", "jpg"],
+    ["image/pjpeg", "jpg"],
+    ["image/X-PNG; name=art.png", "png"],
+    ["image/gif", "gif"],
+    ["image/webp", "webp"],
+    ["image/x-ms-bmp", "bmp"],
+    ["image/tiff", "tif"],
+    ["image/tif", "tif"],
+  ])("uses a supported cover suffix for %s", (type, extension) => {
+    expect(getCoverExtension(type)).toBe(extension);
+    expect(isSupportedCoverFileName(`cover.${extension.toUpperCase()}`)).toBe(
+      true,
+    );
+  });
+
+  it.each(["", "text/plain", "image/svg+xml", "image/unknown"])(
+    "rejects unsupported cover type %s",
+    (type) => expect(getCoverExtension(type)).toBeUndefined(),
+  );
+});
 
 describe("music file type rules", () => {
   it.each(["track.mp3", "track.MP3", "track.flac", "track.AiFf"])(
