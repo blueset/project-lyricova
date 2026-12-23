@@ -31,13 +31,21 @@
       "dependsOn": ["^build"],
       "env": ["POSTHOG_SOURCEMAPS", "CI"],
       "passThroughEnv": ["API_INTERNAL_URL"],
-      "outputs": [".next/**", "!.next/cache/**"]
+      "outputs": [
+        ".next/**",
+        "!.next/cache/**",
+        "!.next/diagnostics/analyze/**"
+      ]
     },
     "@lyricova/jukebox#build": {
       "dependsOn": ["^build"],
       "env": ["POSTHOG_SOURCEMAPS", "CI"],
       "passThroughEnv": ["API_INTERNAL_URL"],
-      "outputs": [".next/**", "!.next/cache/**"]
+      "outputs": [
+        ".next/**",
+        "!.next/cache/**",
+        "!.next/diagnostics/analyze/**"
+      ]
     },
     "typecheck": {
       "dependsOn": [],

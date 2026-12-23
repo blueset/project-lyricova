@@ -9,6 +9,8 @@ for (const name of [
   "jsdom",
   "eslint",
   "sass",
+  "@next/bundle-analyzer",
+  "webpack-bundle-analyzer",
   "swagger-jsdoc",
   "errorhandler",
   "hog",
@@ -25,6 +27,9 @@ for (const name of ["jieba-js", "nodejieba", "opencc", "segment/jieba"]) {
 }
 const maps = globSync("packages/*/.next/static/**/*.map");
 if (maps.length) throw new Error(`Public source maps in image: ${maps.length}`);
+const reports = globSync("packages/*/.next/{diagnostics/analyze,analyze}");
+if (reports.length)
+  throw new Error(`Bundle reports in image: ${reports.join(", ")}`);
 
 const required = [
   "packages/api/dist/server.js",

@@ -7,6 +7,7 @@
     "dev": "cross-env PORT=8082 next dev",
     "prebuild": "node scripts/ensure-glyph-renderer.mjs",
     "build": "next build",
+    "analyze": "npm run build -- --analyze",
     "posthog": "node ../../scripts/posthog-sourcemaps.mjs jukebox",
     "pretypecheck": "node scripts/ensure-glyph-renderer.mjs",
     "typecheck": "node ../../node_modules/typescript/bin/tsc --noEmit",
@@ -47,7 +48,6 @@
     "@hookform/resolvers": "^7.0.24",
     "@lyricova/components": "^0.1.0",
     "@lyricova/glyph-renderer": "^0.1.0",
-    "@next/bundle-analyzer": "^16.5.3",
     "@pixi/app": "^7.4.3",
     "@pixi/core": "^7.4.3",
     "@pixi/display": "^7.4.3",
@@ -87,6 +87,7 @@
     "zustand": "^5.1.1"
   },
   "devDependencies": {
+    "@next/bundle-analyzer": "^16.5.3",
     "@next/eslint-plugin-next": "^16.5.3",
     "@playwright/test": "^1.66.1",
     "@types/lodash": "^4.17.28",

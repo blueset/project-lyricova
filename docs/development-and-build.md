@@ -149,6 +149,31 @@ modified the JavaScript and removed its maps. Watch builds stay incremental.
 Only after Turbo succeeds does the root build process the release or remove
 public maps left by an earlier dry run.
 
+### Analyze a Next.js bundle
+
+Use the workspace's `analyze` script for the default Turbopack build. It runs
+`next build --analyze` through the normal build script, including Jukebox's
+glyph prebuild. From the repo root after `npm ci`:
+
+```bash
+# On a clean tree, build the shared libraries first.
+npm run build -w lyrics-kit
+npm run build -w @lyricova/components
+
+# Choose the app to analyze.
+npm run analyze -w @lyricova/blog
+npm run analyze -w @lyricova/jukebox
+```
+
+Each app keeps its report and snapshot history in `.next/diagnostics/analyze`,
+outside Turbo's cached outputs and the runtime image. To inspect a saved route
+without rebuilding, run `npm exec -- next analyze export packages/jukebox
+--route /login` from the root. Treat reports as local build data.
+
+`ANALYZE=true` is for explicit Webpack builds only. The Webpack analyzer
+requires development dependencies; neither `next start` nor the Turbopack
+report loads it.
+
 ### `npm run dev`
 
 `turbo run dev` starts **all** `dev` scripts in parallel (persistent, uncached).
