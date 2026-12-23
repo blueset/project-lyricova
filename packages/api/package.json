@@ -96,7 +96,7 @@
     "parse5": "^8.1.1",
     "parse5-htmlparser2-tree-adapter": "^8.0.2",
     "pinyin": "^4.0.0",
-    "posthog-node": "^6.13.1",
+    "posthog-node": "^6.13.4",
     "rss": "^1.2.2",
     "satori": "^0.67.1",
     "tempy": "^3.2.0",
