@@ -5,8 +5,7 @@
       "ignore": ["src/openapi/schema.ts"]
     },
     "packages/components": {
-      "entry": ["src/index.ts!", "scripts/watch-codegen.mjs"],
-      "ignoreDependencies": ["@graphql-typed-document-node/core"]
+      "entry": ["src/index.ts!", "scripts/watch-codegen.mjs"]
     },
     "packages/jukebox": {
       "entry": [

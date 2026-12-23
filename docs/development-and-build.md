@@ -692,7 +692,13 @@ typecheck` on a clean tree.
 Run `npm run knip` for the whole workspace or `npm run knip:production` for
 the stricter production inventory. On a fresh checkout, run
 `npm run codegen -w @lyricova/components` first so imports from `src/gql`
-resolve. These commands report candidates for review, not a clean CI gate.
+resolve. Knip follows these generated files even though Git ignores them,
+so `components` needs no exception for `@graphql-typed-document-node/core`.
+
+These commands report candidates for review, not a clean CI gate. Strict
+mode can flag type-only dependencies such as `@tanstack/react-table` in
+both apps. Knip 6.58 keeps those declarations during `--fix`, but review
+the diff before accepting any automatic removals.
 
 In `knip.json`, the `!` suffix marks production entry points, including the
 Jukebox prestart script. The codegen watcher, second Vite fixture page and

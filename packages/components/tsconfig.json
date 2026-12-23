@@ -4,6 +4,7 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": ["@testing-library/jest-dom/vitest"],
     "jsx": "react-jsx",
     "strict": true,
     "verbatimModuleSyntax": true,
