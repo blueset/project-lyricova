@@ -1,5 +1,8 @@
-import analyzer from "@next/bundle-analyzer";
 import { config as loadRootEnv } from "dotenv";
+import {
+  PHASE_DEVELOPMENT_SERVER,
+  PHASE_PRODUCTION_BUILD,
+} from "next/constants.js";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
@@ -14,11 +17,7 @@ const { error } = loadRootEnv({
 });
 if (error && error.code !== "ENOENT") throw error;
 
-const withBundleAnalyzer = analyzer({
-  enabled: process.env.ANALYZE === "true",
-});
-
-export default withBundleAnalyzer({
+const config = {
   // Only emit maps here. The root build processes them after Turbo.
   productionBrowserSourceMaps: ["1", "true"].includes(
     process.env.POSTHOG_SOURCEMAPS,
@@ -61,4 +60,16 @@ export default withBundleAnalyzer({
   experimental: {
     proxyTimeout: 3600_000,
   },
-});
+};
+
+export default async function nextConfig(phase) {
+  if (
+    process.env.ANALYZE === "true" &&
+    !process.env.TURBOPACK &&
+    (phase === PHASE_PRODUCTION_BUILD || phase === PHASE_DEVELOPMENT_SERVER)
+  ) {
+    const { default: analyzer } = await import("@next/bundle-analyzer");
+    return analyzer()(config);
+  }
+  return config;
+}

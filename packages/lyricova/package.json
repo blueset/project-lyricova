@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "cross-env PORT=8081 next dev",
     "build": "next build",
+    "analyze": "npm run build -- --analyze",
     "posthog": "node ../../scripts/posthog-sourcemaps.mjs blog",
     "typecheck": "node ../../node_modules/typescript/bin/tsc --noEmit",
     "typecheck:native": "node ../../node_modules/typescript-native/bin/tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc-native.tsbuildinfo",
@@ -27,7 +28,6 @@
     "@apollo/client": "^4.3.12",
     "@hookform/resolvers": "^7.0.24",
     "@lyricova/components": "^0.1.0",
-    "@next/bundle-analyzer": "^16.5.3",
     "@tanstack/react-table": "^9.3.7",
     "body-scroll-lock-upgrade": "^1.1.0",
     "clsx": "^2.1.1",
@@ -48,6 +48,7 @@
   },
   "devDependencies": {
     "@lyricova/api": "^2.1.0",
+    "@next/bundle-analyzer": "^16.5.3",
     "@next/eslint-plugin-next": "^16.5.3",
     "@types/matter-js": "^0.20.2",
     "@types/node": "^26.6.12",
