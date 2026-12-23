@@ -8,6 +8,10 @@ import {
   type FuriganaMappingPromptInput,
   type LLMPrompt,
 } from "../utils/llmPrompt.js";
+import {
+  formatTranslationAlignment,
+  getCompletedText,
+} from "../utils/llmResponse.js";
 import { streamText } from "ai";
 import { createAzure } from "@ai-sdk/azure";
 import { openrouter } from "@openrouter/ai-sdk-provider";
@@ -157,13 +161,9 @@ async function streamLLMResponse(
       }
     }
 
-    const { finishReason, text } = await result.finalStep;
+    const step = await result.finalStep;
     if (signal.aborted) return;
-    // Both Azure ("interrupted") and OpenRouter ("other") can return valid
-    // JSON without confirming that the stream completed.
-    if (finishReason !== "stop") {
-      throw new Error("LLM provider failed to complete the response.");
-    }
+    const text = getCompletedText(step);
     send(formatResult(extractJsonArray(text)));
     res.end();
   } catch (error) {
@@ -206,14 +206,7 @@ export class LLMController {
       getTranslationAlignmentLLMPrompt(original, translation),
       effectiveModel,
       (parsedResponse) => ({
-        aligned: (
-          parsedResponse as {
-            original: string;
-            aligned: string;
-          }[]
-        )
-          .map((item) => item.aligned)
-          .join("\n"),
+        aligned: formatTranslationAlignment(original, parsedResponse),
       }),
     );
   }

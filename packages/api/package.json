@@ -56,8 +56,8 @@
     }
   },
   "dependencies": {
-    "@ai-sdk/azure": "^4.0.149",
-    "@ai-sdk/openai": "^4.0.141",
+    "@ai-sdk/azure": "^4.0.151",
+    "@ai-sdk/openai": "^4.0.143",
     "@apollo/server": "^6.0.1",
     "@as-integrations/express5": "^2.0.0",
     "@better-auth/drizzle-adapter": "^1.7.31",
@@ -69,7 +69,7 @@
     "@pothos/plugin-scope-auth": "^4.6.0",
     "@resvg/resvg-js": "^2.6.2",
     "@scalar/express-api-reference": "^0.10.51",
-    "ai": "^7.1.15",
+    "ai": "^7.1.18",
     "better-auth": "^1.7.31",
     "budoux": "^0.11.0",
     "compression": "^1.8.2",
