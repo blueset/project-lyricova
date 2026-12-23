@@ -756,7 +756,7 @@ NEologD-specific name readings.
 `npm ci` installs two versions of the official `typescript` package:
 
 - **TypeScript 6.0** (`typescript`) runs `npm run typecheck`, builds and
-  watchers. It owns JS and declaration output. `typescript-eslint@8.76.0`
+  watchers. It owns JS and declaration output. `typescript-eslint@8.77.0`
   requires TypeScript `<6.1.0`, and `openapi-typescript@7.13.0` needs the
   classic `ts.factory` API.
 - **[TypeScript 7.1](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/)**
