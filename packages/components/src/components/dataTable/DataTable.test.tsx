@@ -24,24 +24,34 @@ const columns: ColumnDef<DataTableFeatures, Track>[] = [
 describe("DataTable", () => {
   it("sorts numbered titles naturally and exposes the direction on the header", async () => {
     const user = userEvent.setup();
-    const data = ["Track 10", "Track 2"].map((title) => ({
+    const titles = [
+      "Track 2",
+      "Track 10",
+      "Track 9007199254740992",
+      "Track 9007199254740993",
+    ];
+    const data = titles.toReversed().map((title) => ({
       title,
       reading: null,
     }));
     render(<DataTable data={data} columns={columns} />);
 
+    const visibleTitles = () =>
+      screen
+        .getAllByRole("cell", { name: /^Track / })
+        .map((cell) => cell.textContent);
     const header = screen.getByRole("columnheader", { name: "Title" });
     const trigger = screen.getByRole("button", { name: "Title" });
     trigger.focus();
     await user.keyboard("{Enter}");
     await user.click(await screen.findByRole("menuitem", { name: "Asc" }));
     expect(header).toHaveAttribute("aria-sort", "ascending");
-    expect(screen.getAllByRole("cell")[0]).toHaveTextContent("Track 2");
+    expect(visibleTitles()).toEqual(titles);
 
     await user.click(trigger);
     await user.click(await screen.findByRole("menuitem", { name: "Desc" }));
     expect(header).toHaveAttribute("aria-sort", "descending");
-    expect(screen.getAllByRole("cell")[0]).toHaveTextContent("Track 10");
+    expect(visibleTitles()).toEqual(titles.toReversed());
   });
 
   it("resets pagination when filtering a column whose first value is null", async () => {
