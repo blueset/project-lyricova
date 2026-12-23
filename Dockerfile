@@ -30,7 +30,7 @@ ADD --checksum=sha256:65335eea9ba75cdcf9707b0a4727db95df1b359073377674939fb27a7c
 ADD --checksum=sha256:b62f527d881c504576baed9c6ef6561554658b175ce6ae0096a60307e49e3523 \
     https://deb.debian.org/debian/pool/main/m/mecab-ipadic/mecab-ipadic_2.7.0-20070801+main.orig.tar.gz /ipadic.tar.gz
 
-FROM node:26.15.1-trixie@sha256:f7efbd697621b9f37c18767f5e02f116b2301818fb967b56ee7c049fa5d64be4 AS node-base
+FROM node:26.15.1-trixie@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21 AS node-base
 WORKDIR /app
 ENV PATH=/opt/npm/bin:$PATH
 
@@ -209,7 +209,7 @@ COPY --from=manifests /app/ ./
 ##############################################################################
 # Stage: serve-base - everything both runtime variants share.
 ##############################################################################
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS serve-base
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS serve-base
 WORKDIR /app
 ARG FFMPEG_VERSION
 ARG MECAB_VERSION
