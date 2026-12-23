@@ -3,6 +3,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createAzure } from "@ai-sdk/azure";
 import { generateText } from "ai";
 import { getTranslationAlignmentLLMPrompt } from "./llmPrompt.js";
+import { formatTranslationAlignment, getCompletedText } from "./llmResponse.js";
 
 /**
  * Align a translation to the original text via an LLM, returning the aligned
@@ -27,17 +28,12 @@ export async function translationAlignment(
         apiKey: OPENAI_API_KEY,
       })(OPENAI_MODEL);
 
-  const { text } = await generateText({
+  const result = await generateText({
     model,
     ...getTranslationAlignmentLLMPrompt(original, translation),
     maxOutputTokens: 4096,
   });
 
-  const parsedResponse = JSON.parse(text);
-  if (!Array.isArray(parsedResponse)) {
-    throw new Error(`Invalid response format: ${text}`);
-  }
-  return (parsedResponse as { original: string; aligned: string }[])
-    .map((item) => item.aligned)
-    .join("\n");
+  const response: unknown = JSON.parse(getCompletedText(result));
+  return formatTranslationAlignment(original, response);
 }

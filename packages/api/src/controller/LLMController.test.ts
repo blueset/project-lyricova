@@ -137,6 +137,20 @@ it("streams OpenRouter reasoning and text before returning the aligned lines", a
   });
 });
 
+it.each([
+  ['[{"aligned":"1"}]', "Expected 2 aligned lines, received 1."],
+  ['[{"aligned":"1"},{"original":"two"}]', "Invalid alignment at line 2."],
+  ['[{"aligned":"1\\n2"},{"aligned":""}]', "Invalid alignment at line 1."],
+])(
+  "does not apply a malformed alignment after a normal stop: %s",
+  async (text, error) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    provider.mockResolvedValueOnce(azureStream(text));
+    const response = await post("translation-alignment", lyrics);
+    expect(await readEvents(response)).toEqual([{ chunk: text }, { error }]);
+  },
+);
+
 it("sends the default deployment to Azure and returns validated furigana", async () => {
   const text = JSON.stringify([segmented]);
   provider.mockResolvedValueOnce(azureStream(text));

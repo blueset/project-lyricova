@@ -10,13 +10,21 @@ vi.mock("./secret.js", () => config);
 
 afterEach(() => vi.unstubAllGlobals());
 
-function respondWith(text: string, baseURL = "https://fixture.invalid/v1") {
+function respondWith(
+  text: string,
+  baseURL = "https://fixture.invalid/v1",
+  incompleteReason?: string,
+) {
   config.OPENAI_BASE_URL = baseURL;
   const provider = vi.fn<typeof fetch>().mockResolvedValueOnce(
     Response.json({
       id: "resp_1",
       created_at: 1,
       model: config.OPENAI_MODEL,
+      status: incompleteReason ? "incomplete" : "completed",
+      incomplete_details: incompleteReason
+        ? { reason: incompleteReason }
+        : null,
       output: [
         {
           type: "message",
@@ -68,5 +76,22 @@ it("rejects non-array alignment output", async () => {
   respondWith('{"aligned":"one"}');
   await expect(translationAlignment("1", "one")).rejects.toThrow(
     "Invalid response format",
+  );
+});
+
+it.each([
+  ["max_output_tokens", "https://fixture.invalid/v1"],
+  ["content_filter", "https://fixture.openai.azure.com/openai"],
+])("rejects parseable but incomplete output after %s", async (reason, url) => {
+  respondWith('[{"aligned":"one"}]', url, reason);
+  await expect(translationAlignment("1", "one")).rejects.toThrow(
+    "LLM provider failed to complete the response.",
+  );
+});
+
+it("rejects an alignment missing the original's blank line", async () => {
+  respondWith('[{"aligned":"one"},{"aligned":"two"}]');
+  await expect(translationAlignment("1\n\n2", "one\ntwo")).rejects.toThrow(
+    "Expected 3 aligned lines, received 2.",
   );
 });
