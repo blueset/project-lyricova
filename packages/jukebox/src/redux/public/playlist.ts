@@ -1,5 +1,5 @@
 import type { PayloadAction } from "@reduxjs/toolkit";
-import { createSlice } from "@reduxjs/toolkit";
+import { createSelector, createSlice } from "@reduxjs/toolkit";
 import _ from "lodash";
 import type { MusicFile } from "@lyricova/components/gql/schema";
 import type { RootState } from "./store";
@@ -214,10 +214,13 @@ export const currentSongSelector = (state: RootState) => {
   return tracks[nowPlaying];
 };
 
-export const visualPlaylistSelector = (state: RootState) => {
-  const { tracks, shuffleMapping } = state.playlist;
-  if (shuffleMapping !== null) {
-    return shuffleMapping.map((index) => tracks[index]);
-  }
-  return tracks;
-};
+export const visualPlaylistSelector = createSelector(
+  [
+    (state: RootState) => state.playlist.tracks,
+    (state: RootState) => state.playlist.shuffleMapping,
+  ],
+  (tracks, shuffleMapping): readonly Track[] =>
+    shuffleMapping === null
+      ? tracks
+      : shuffleMapping.map((index) => tracks[index]),
+);
