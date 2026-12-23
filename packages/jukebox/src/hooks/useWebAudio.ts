@@ -140,7 +140,6 @@ export function useWebAudio(mediaUrl: string) {
 
   const pause = useCallback(() => {
     if (!audioContext) return;
-    if (!audioBuffer) return;
     const playerStatus = playerStatusRef.current;
     if (playerStatus.state === "paused") return;
     const currentTime = audioContext.currentTime;
@@ -156,7 +155,6 @@ export function useWebAudio(mediaUrl: string) {
       }
       return { state: "paused", rate: playerStatus.rate, progress };
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [audioContext]);
 
   const seek = useCallback(

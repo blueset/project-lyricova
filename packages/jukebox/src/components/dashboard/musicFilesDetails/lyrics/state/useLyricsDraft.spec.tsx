@@ -56,6 +56,87 @@ describe("useLyricsDraft", () => {
     });
   });
 
+  it("autosaves a recovered line with multiple marks and a skipped character", () => {
+    const lrcx = [
+      "[00:01.000]A",
+      "[00:01.000][tags]1000,2000",
+      "[00:01.000][tt]<0,0><1000,1>",
+      "",
+      "[dots]0",
+      "BCD",
+      "[dots]2,0,1,-1",
+    ].join("\n");
+    persistLyricsDraft(
+      localStorage,
+      12,
+      { lrc: DRAFT_LRC, lrcx },
+      { lrc: SAVED_LRC, lrcx: SAVED_LRCX },
+    );
+    const { result } = renderDraft();
+    act(() => result.current.recoverDraft());
+    act(() => {
+      const { inlineTagging } = useLyricsStore.getState();
+      inlineTagging.populateDotsAndMarks();
+      inlineTagging.setDotCursorPosition([2, 0, 0]);
+      for (const time of [3.2, 3.45, 3.7, 4.2]) {
+        inlineTagging.setMark(time);
+        inlineTagging.moveDotCursorRight();
+      }
+      vi.runAllTimers();
+    });
+    const saved = loadLyricsDraft(localStorage, 12)?.lrcx;
+    expect(saved).toContain("[00:01.000][tags]1000,2000");
+    expect(saved).toContain("[00:03.000][tags]3000/3250,,3500,4000");
+    expect(saved).toContain("[00:03.000][tt]<0,0><500,2><1000,3>");
+  });
+
+  it("keeps the next line's dots separate when resuming after a single late mark", () => {
+    const { result } = renderDraft();
+    act(() => {
+      const state = useLyricsStore.getState();
+      state.setLrcx("ABC\n[dots]1,0,1,-1\nD\n[dots]1,-1");
+      state.parse();
+      state.inlineTagging.setDotCursorPosition([0, 2, 0]);
+      state.inlineTagging.setMark(2.2);
+      state.flushPendingEdits();
+      state.parse();
+      expect(
+        useLyricsStore.getState().lyrics?.lines[1].attachments.dots?.values,
+      ).toEqual([1, -1]);
+      state.inlineTagging.moveDotCursorRight();
+      state.inlineTagging.setMark(3.2);
+      state.flushPendingEdits();
+    });
+    expect(useLyricsStore.getState().lrcx).toContain("[tags],,2000,3000");
+    act(() => {
+      useLyricsStore.getState().inlineTagging.dropMark();
+      result.current.flushDraft();
+    });
+    const saved = loadLyricsDraft(localStorage, 12)?.lrcx;
+    expect(saved).toContain("[00:02.000][tags],,2000,");
+    expect(saved).toContain("[00:02.000][tt]<0,2>");
+  });
+
+  it("does not create gaps when backspacing over untimed dots before tagging at zero", () => {
+    renderDraft();
+    act(() => {
+      const state = useLyricsStore.getState();
+      state.setLrcx("ABC\n[dots]1,0,1,-1");
+      state.parse();
+      state.inlineTagging.setDotCursorPosition([0, 3, 0]);
+      state.inlineTagging.dropMark();
+      state.flushPendingEdits();
+      state.inlineTagging.setMark(0.1);
+      state.flushPendingEdits();
+      state.inlineTagging.moveDotCursorRight();
+      state.inlineTagging.setMark(1.2);
+      state.flushPendingEdits();
+    });
+    const { lrcx } = useLyricsStore.getState();
+    expect(lrcx).toContain("[00:00.000][tags]0,,1000");
+    expect(lrcx).toContain("[00:00.000][tt]<0,0><1000,2>");
+  });
+
   it("flushes a pending edit when the page is hidden", () => {
     renderDraft();
 

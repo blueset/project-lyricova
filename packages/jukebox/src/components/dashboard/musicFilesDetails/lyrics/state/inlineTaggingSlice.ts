@@ -5,7 +5,7 @@ import type {
   InlineTaggingSlice,
   LyricsState,
 } from "./sliceTypes";
-import { DOTS, TAGS, TIME_TAG } from "lyrics-kit/core";
+import { buildTimeTag, DOTS, TAGS, TIME_TAG } from "lyrics-kit/core";
 
 /** Apply -200ms offset to all keypresses to compensate reflection time. */
 const KEY_PRESS_OFFSET_SEC = -0.2;
@@ -375,20 +375,18 @@ export const createInlineTaggingSlice: StateCreator<
             if (!line.attachments) {
               line.attachments = {};
             }
-            if (!line.attachments[TAGS]) {
+            if (!Array.isArray(line.attachments[TAGS]?.values)) {
               line.attachments[TAGS] = {
                 type: "number_2d_array",
                 values: [],
               };
             }
-            const tags = line.attachments?.[TAGS]?.values;
-            if (!Array.isArray(tags)) {
-              line.attachments[TAGS].values = [];
-            }
-            if (!Array.isArray(tags[column])) {
-              tags[column] = [];
-            }
-            tags[column][dot] = Math.max(0, time + KEY_PRESS_OFFSET_SEC);
+            const tags = line.attachments[TAGS].values;
+            // LRCX represents skipped characters as empty columns. Immer can
+            // turn sparse array holes into undefined when copying a draft.
+            while (tags.length <= column) tags.push([]);
+            const mark = Math.max(0, time + KEY_PRESS_OFFSET_SEC);
+            tags[column][dot] = mark;
             if (dot === 0) {
               if (!line.attachments[TIME_TAG]) {
                 line.attachments[TIME_TAG] = {
@@ -399,14 +397,15 @@ export const createInlineTaggingSlice: StateCreator<
               const timeTags = line.attachments[TIME_TAG].tags;
 
               const existingTag = timeTags.find((tag) => tag.index === column);
-              const offset =
-                line.position || tags?.flat().find((s) => !!s) || 0;
+              const offset = Number.isFinite(line.position)
+                ? line.position
+                : tags.flat()[0];
               if (existingTag) {
-                existingTag.timeTag = time + KEY_PRESS_OFFSET_SEC - offset;
+                existingTag.timeTag = mark - offset;
               } else {
                 timeTags.push({
                   index: column,
-                  timeTag: time + KEY_PRESS_OFFSET_SEC - offset,
+                  timeTag: mark - offset,
                 });
                 if (
                   timeTags.length > 1 &&
@@ -439,22 +438,9 @@ export const createInlineTaggingSlice: StateCreator<
             if (!line) {
               return;
             }
-            if (!line.attachments) {
-              line.attachments = {};
-            }
-            if (!line.attachments[TAGS]) {
-              line.attachments[TAGS] = {
-                type: "number_2d_array",
-                values: [],
-              };
-            }
-            let tags = line.attachments[TAGS].values;
-            if (!Array.isArray(tags)) {
-              line.attachments[TAGS].values = [];
-              tags = line.attachments[TAGS].values;
-            }
-            tags[column] = [];
-            if (line.attachments[TIME_TAG]?.tags?.length) {
+            const tags = line.attachments?.[TAGS]?.values;
+            if (tags?.[column]) tags[column] = [];
+            if (line.attachments?.[TIME_TAG]?.tags?.length) {
               line.attachments[TIME_TAG].tags = line.attachments[
                 TIME_TAG
               ].tags.filter((tag) => tag.index !== column);
@@ -558,11 +544,22 @@ export const createInlineTaggingSlice: StateCreator<
                 return;
               }
 
-              const prevTags =
-                arr[idx - 1]?.attachments?.[TAGS]?.values?.flat();
+              const previous = arr[idx - 1];
+              const prevTags = previous?.attachments?.[TAGS]?.values?.flat();
               const prevEndTime = prevTags?.length
                 ? Math.max(...prevTags)
                 : null;
+              const firstTag = line.attachments?.[TAGS]?.values?.flat()[0];
+              // LRCX matches attachments by timestamp. A first mark alone
+              // cannot also supply the next line's start without merging them.
+              if (
+                firstTag == null &&
+                Number.isNaN(line.position) &&
+                prevEndTime != null &&
+                buildTimeTag(prevEndTime) === buildTimeTag(previous.position)
+              ) {
+                return;
+              }
               const nextTags =
                 arr[idx + 1]?.attachments?.[TAGS]?.values?.flat();
               const nextStartTime = nextTags?.length
@@ -570,7 +567,6 @@ export const createInlineTaggingSlice: StateCreator<
                 : !Number.isNaN(arr[idx + 1]?.position ?? NaN)
                   ? (arr[idx + 1]?.position ?? null)
                   : null;
-              const firstTag = line?.attachments?.[TAGS]?.values?.flat()[0];
               const fallbackStartTime =
                 isNaN(line.position) && !prevEndTime
                   ? NaN
@@ -589,7 +585,7 @@ export const createInlineTaggingSlice: StateCreator<
                             Math.min(prevEndTime, nextStartTime - 0.001)) ??
                           nextStartTime ??
                           prevEndTime);
-              const newTime = firstTag || fallbackStartTime;
+              const newTime = firstTag ?? fallbackStartTime;
               if (
                 newTime != null &&
                 !isNaN(newTime) &&
