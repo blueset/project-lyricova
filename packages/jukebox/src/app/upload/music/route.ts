@@ -1,5 +1,3 @@
-import type { NextRequest } from "next/server";
-
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -32,10 +30,7 @@ function uploadRequestHeaders(request: Request): Headers {
   return headers;
 }
 
-export async function forwardMusicUpload(
-  request: Request,
-  fetchImpl: typeof fetch = fetch,
-): Promise<Response> {
+export async function POST(request: Request): Promise<Response> {
   const uploadUrl = new URL(
     "/api/files/upload",
     process.env.API_INTERNAL_URL ?? "http://localhost:8083",
@@ -49,7 +44,7 @@ export async function forwardMusicUpload(
       signal: request.signal,
       duplex: "half",
     };
-    const response = await fetchImpl(uploadUrl, init);
+    const response = await fetch(uploadUrl, init);
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
@@ -68,8 +63,4 @@ export async function forwardMusicUpload(
       { status: 502 },
     );
   }
-}
-
-export function POST(request: NextRequest): Promise<Response> {
-  return forwardMusicUpload(request);
 }
