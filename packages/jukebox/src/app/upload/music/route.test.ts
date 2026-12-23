@@ -1,12 +1,18 @@
-import { describe, expect, it, vi } from "vitest";
-import { forwardMusicUpload } from "./route";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { POST } from "./route";
 
 interface StreamingRequestInit extends RequestInit {
   duplex: "half";
 }
 
 describe("music upload streaming route", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
   it("streams the multipart body and authentication headers to the API", async () => {
+    vi.stubEnv("API_INTERNAL_URL", undefined);
     const body = new ReadableStream({
       start(controller) {
         controller.enqueue(new TextEncoder().encode("music"));
@@ -29,17 +35,20 @@ describe("music upload streaming route", () => {
       "https://jukebox.example/upload/music",
       requestInit,
     );
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
-      Response.json({ id: 42 }, { status: 201 }),
-    );
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ id: 42 }, { status: 201 }));
 
-    const response = await forwardMusicUpload(request, fetchImpl);
+    const response = await POST(request);
 
     expect(response.status).toBe(201);
-    expect(fetchImpl).toHaveBeenCalledOnce();
-    const [url, init] = fetchImpl.mock.calls[0];
+    await expect(response.json()).resolves.toEqual({ id: 42 });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [url, init] = fetchMock.mock.calls[0];
     expect(url.toString()).toBe("http://localhost:8083/api/files/upload");
     expect(init?.body).toBe(body);
+    expect(init?.signal).toBe(request.signal);
+    expect(init?.redirect).toBe("manual");
     expect(new Headers(init?.headers).get("cookie")).toContain(
       "lyricova.session_token",
     );
@@ -49,20 +58,19 @@ describe("music upload streaming route", () => {
   });
 
   it("returns a safe gateway error when the API is unavailable", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
     const request = new Request("https://jukebox.example/upload/music", {
       method: "POST",
     });
-    const fetchImpl = vi
-      .fn<typeof fetch>()
-      .mockRejectedValue(new Error("connection refused"));
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(
+      new Error("connection refused"),
+    );
 
-    const response = await forwardMusicUpload(request, fetchImpl);
+    const response = await POST(request);
 
     expect(response.status).toBe(502);
     await expect(response.json()).resolves.toEqual({
       message: "Music upload service is unavailable.",
     });
-    consoleError.mockRestore();
   });
 });
