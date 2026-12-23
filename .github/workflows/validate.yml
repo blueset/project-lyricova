@@ -80,6 +80,9 @@ jobs:
           test "npm@$(npm --version)" = "$(node -p 'require("./package.json").packageManager')"
           npm ci
 
+      - name: Check esbuild resolution against the loader override
+        run: npm ls esbuild --all
+
       - name: Check release processing with local source maps
         run: node --test scripts/posthog-sourcemaps.test.mjs
 

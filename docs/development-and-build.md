@@ -540,6 +540,14 @@ server schema is a multi-step operation:
 `packages/api/src/drizzle/schema.ts` is the ORM **source of truth** (hand-authored,
 cross-referenced with the canonical `lyricova-schema.sql` dump).
 
+Drizzle Kit 0.31.11 still installs the deprecated `@esbuild-kit/esm-loader`.
+Its `@esbuild-kit/core-utils@3.3.2` dependency requests esbuild `~0.18.20`,
+which predates the [development server fix](https://github.com/advisories/GHSA-67mh-4wv8-2f99).
+The root override makes only that helper share esbuild 0.28 with `tsx` and
+Vite. Kit's own compiler stays on 0.25. Remove the override when Kit drops
+the legacy loader. Check `npm ls esbuild --all` after regenerating the lock:
+`npm ci` alone can accept a stale nested copy.
+
 1. Edit `src/drizzle/schema.ts`.
 2. Generate a migration:
 

@@ -25,6 +25,9 @@
     "packages/*"
   ],
   "overrides": {
+    "@esbuild-kit/core-utils@3.3.2": {
+      "esbuild": "^0.28.2"
+    },
     "graphql-config@6.0.0": {
       "minimatch": "^11.0.19"
     },
