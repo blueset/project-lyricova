@@ -67,7 +67,7 @@
     "nodemon": "^3.1.14",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "rimraf": "^6.1.5",
+    "rimraf": "^6.1.6",
     "tailwindcss": "^4.3.5",
     "tsc-alias": "^1.9.12",
     "typescript": "^6.0.3"
