@@ -7,8 +7,7 @@ import { usePlainPlayerLyricsState } from "../../../hooks/usePlainPlayerLyricsSt
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { useMediaQuery } from "../../../hooks/useMediaQuery";
 import { useResizeObserver } from "../../../hooks/useResizeObserver";
-import Scene, { SceneItem } from "scenejs";
-import { cn } from "@lyricova/components/utils";
+import { cn } from "@lyricova/components/utils/cn";
 import {
   readPlaybackSnapshot,
   useMediaClock,
@@ -16,41 +15,24 @@ import {
 import type { PlaybackSnapshot } from "../../../hooks/types";
 
 const ANIMATION_THRESHOLD = 0.25;
+const CHARACTER_DURATION_MS = 275;
+const CHARACTER_DELAY_MS = 100;
 
-const characterKeyframes = {
-  0: {
-    "stroke-dashoffset": 700,
-    "fill-opacity": 0,
+const characterKeyframes: Keyframe[] = [
+  { strokeDashoffset: "700px", fillOpacity: 0, strokeOpacity: 1 },
+  {
+    offset: 125 / CHARACTER_DURATION_MS,
+    strokeDashoffset: "350px",
+    fillOpacity: 0,
   },
-  0.125: {
-    "stroke-dashoffset": 350,
-    "fill-opacity": 0,
+  {
+    offset: 250 / CHARACTER_DURATION_MS,
+    strokeDashoffset: "0px",
+    fillOpacity: 0.5,
+    strokeOpacity: 1,
   },
-  0.25: {
-    "stroke-dashoffset": 0,
-    "fill-opacity": 0.5,
-    "stroke-opacity": 1,
-  },
-  0.275: {
-    "stroke-dashoffset": 0,
-    "fill-opacity": 1,
-    "stroke-opacity": 0,
-  },
-};
-
-export function createStrokeScene(text: SVGTextElement) {
-  const scene = new Scene();
-  text.querySelectorAll<SVGTSpanElement>(".char").forEach((element, index) => {
-    scene.setItem(
-      index,
-      new SceneItem(characterKeyframes, {
-        elements: [element],
-        delay: 0.1 * index,
-      }),
-    );
-  });
-  return scene;
-}
+  { strokeDashoffset: "0px", fillOpacity: 1, strokeOpacity: 0 },
+];
 
 /**
  * Measure line wraps in a text node.
@@ -158,37 +140,49 @@ const relayout: RelayoutFn = (wrapper, ratio = 1) => {
 
 interface LyricsLineElementProps {
   translationClassName?: string;
-  line: LyricsKitLyricsLine | null;
+  line: LyricsKitLyricsLine;
   duration: number;
   width: number;
-  onProgressorReady: (scene: Scene | null) => void;
 }
 
-/**
- * Render one measured SVG lyric line and expose its paused Scene controller.
- *
- * The scene is rebuilt when wrapping or line content changes; its parent owns
- * playback synchronization.
- */
 function LyricsLineElement({
   line,
   duration,
   translationClassName,
   width,
-  onProgressorReady,
 }: LyricsLineElementProps) {
+  const { playerRef } = useAppContext();
   const textRef = useRef<SVGTextElement>(null);
   const sizerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<SVGSVGElement>(null);
+  const animationsRef = useRef<Animation[]>([]);
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const animate = !reducedMotion && duration >= ANIMATION_THRESHOLD;
 
+  // The media clock already accounts for playback rate and the active PiP window.
+  // Keep every character paused, including while the audio is playing.
+  const synchronize = useCallback(
+    ({ currentTime, duration }: PlaybackSnapshot) => {
+      const animations = animationsRef.current;
+      if (!animations.length) return;
+      const end =
+        (animations.length - 1) * CHARACTER_DELAY_MS + CHARACTER_DURATION_MS;
+      const time =
+        currentTime >= duration
+          ? end
+          : Math.min(end, Math.max(0, (currentTime - line.position) * 1000));
+      if (animations[0].currentTime === time) return;
+      for (const animation of animations) animation.currentTime = time;
+    },
+    [line.position],
+  );
+  useMediaClock(playerRef, synchronize, { animationFrames: animate });
+
   useLayoutEffect(() => {
     if (textRef.current && sizerRef.current) {
-      if (!line) return;
       const sizerSpan = sizerRef.current.querySelector("span");
       if (!sizerSpan) return;
-      sizerSpan.innerText = line?.content ?? "";
+      sizerSpan.innerText = line.content;
       relayout(sizerSpan, 1);
       const lines = sizerSpan.firstChild
         ? extractLinesFromTextNode(sizerSpan.firstChild as Text)
@@ -225,14 +219,28 @@ function LyricsLineElement({
       }
 
       if (!animate) return;
-      const scene = createStrokeScene(textRef.current);
-      onProgressorReady(scene);
+      const animations = Array.from(
+        textRef.current.querySelectorAll(".char"),
+        (element, index) => {
+          const animation = element.animate(characterKeyframes, {
+            duration: CHARACTER_DURATION_MS,
+            delay: index * CHARACTER_DELAY_MS,
+            fill: "both",
+          });
+          animation.pause();
+          return animation;
+        },
+      );
+      animationsRef.current = animations;
+      // A resize can rebuild the SVG while the media clock is paused.
+      if (playerRef.current)
+        synchronize(readPlaybackSnapshot(playerRef.current));
       return () => {
-        onProgressorReady(null);
-        scene.clear();
+        animationsRef.current = [];
+        for (const animation of animations) animation.cancel();
       };
     }
-  }, [animate, line, onProgressorReady, width]);
+  }, [animate, line, playerRef, synchronize, width]);
 
   return (
     <div>
@@ -260,7 +268,7 @@ function LyricsLineElement({
           />
         </svg>
       </div>
-      {line?.attachments?.translation && (
+      {line.attachments.translation && (
         <div
           lang="zh"
           className={cn(
@@ -279,60 +287,12 @@ interface Props {
   lyrics: LyricsKitLyrics;
 }
 
-export function synchronizeStrokeScene(
-  scene: Scene,
-  snapshot: PlaybackSnapshot,
-  startTime: number,
-  isComplete: boolean,
-) {
-  scene.pause();
-  if (isComplete) {
-    scene.setTime("100%");
-    return;
-  }
-
-  scene.setPlaySpeed(snapshot.playbackRate);
-  scene.setTime(snapshot.currentTime - startTime);
-}
-
-/**
- * Render stroke lyrics and synchronize the active line's Scene with playback.
- */
 export function StrokeLyrics({ lyrics }: Props) {
   const { playerRef } = useAppContext();
   const { ref: measureRef, width } = useResizeObserver<HTMLDivElement>();
-  const sceneRef = useRef<Scene | null>(null);
-  const { currentFrame, currentFrameId, endTime } = usePlainPlayerLyricsState(
+  const { currentFrame, endTime } = usePlainPlayerLyricsState(
     lyrics,
     playerRef,
-  );
-  const startTime = currentFrame?.start ?? 0;
-  const isComplete = currentFrameId >= lyrics.lines.length;
-
-  const synchronize = useCallback(
-    (snapshot: PlaybackSnapshot) => {
-      if (sceneRef.current) {
-        synchronizeStrokeScene(
-          sceneRef.current,
-          snapshot,
-          startTime,
-          isComplete,
-        );
-      }
-    },
-    [startTime, isComplete],
-  );
-  useMediaClock(playerRef, synchronize);
-
-  const setScene = useCallback(
-    (scene: Scene | null) => {
-      sceneRef.current = scene;
-      // A resize can rebuild the SVG while the media clock is paused.
-      if (scene && playerRef.current) {
-        synchronize(readPlaybackSnapshot(playerRef.current));
-      }
-    },
-    [playerRef, synchronize],
   );
 
   return (
@@ -341,9 +301,8 @@ export function StrokeLyrics({ lyrics }: Props) {
         {currentFrame && (
           <LyricsLineElement
             line={currentFrame.data}
-            duration={endTime - startTime}
+            duration={endTime - currentFrame.start}
             width={width}
-            onProgressorReady={setScene}
           />
         )}
       </div>
