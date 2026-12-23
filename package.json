@@ -36,7 +36,7 @@
     },
     "postcss": "8.5.35",
     "swagger-jsdoc@6.3.0": {
-      "glob": "^15.0.8"
+      "glob": "^15.0.10"
     }
   },
   "dependencies": {
