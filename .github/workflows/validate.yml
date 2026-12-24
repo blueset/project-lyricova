@@ -73,11 +73,25 @@ jobs:
           key: ${{ hashFiles('packages/glyph-renderer/rust-toolchain.toml', 'packages/glyph-renderer/scripts/build-wasm.mjs') }}
 
       - &install-dependencies
-        name: Install dependencies
+        name: Check lockfile integrity pins and install dependencies
         run: |
           node --version
           npm --version
           test "npm@$(npm --version)" = "$(node -p 'require("./package.json").packageManager')"
+          # npm ci verifies supplied digests but also accepts missing ones.
+          node --input-type=module <<'NODE'
+          import lock from "./package-lock.json" with { type: "json" };
+
+          const sha512 = /^sha512-[A-Za-z0-9+/]{86}==$/;
+          for (const [path, pkg] of Object.entries(lock.packages)) {
+            // Workspace links and bundled children have no separate tarball.
+            if (!path.includes("node_modules/") || pkg.link || pkg.inBundle) continue;
+            if (!pkg.resolved?.startsWith("https://") || !sha512.test(pkg.integrity)) {
+              console.error(`Expected an HTTPS tarball and SHA-512 integrity for ${path}`);
+              process.exitCode = 1;
+            }
+          }
+          NODE
           npm ci
 
       - name: Check esbuild resolution against the loader override
