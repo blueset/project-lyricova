@@ -16,10 +16,30 @@ export default function GlobalError({
 
   return (
     // global-error must include html and body tags
-    <html>
+    <html lang="en">
       <body>
-        {/* `NextError` is the default Next.js error page component */}
-        <NextError statusCode={0} />
+        {error.name === "ChunkLoadError" ? (
+          <main
+            style={{
+              margin: "15vh auto",
+              maxWidth: "32rem",
+              padding: "1rem",
+              fontFamily: "system-ui, sans-serif",
+            }}
+          >
+            <h1>This page couldn’t load</h1>
+            <p>Check your connection and reload to get the latest version.</p>
+            <button
+              type="button"
+              style={{ font: "inherit", padding: "0.5rem 1rem" }}
+              onClick={() => window.location.reload()}
+            >
+              Reload page
+            </button>
+          </main>
+        ) : (
+          <NextError statusCode={0} />
+        )}
       </body>
     </html>
   );
