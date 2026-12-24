@@ -30,7 +30,7 @@ import {
   SelectValue,
 } from "@lyricova/components/components/ui/select";
 import {
-  Sheet,
+  SheetClose,
   SheetContent,
   SheetHeader,
   SheetFooter,
@@ -39,6 +39,7 @@ import {
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { AvatarField } from "../inputs/AvatarField";
+import { EntityEditorSheet } from "./EntityEditorSheet";
 
 const NEW_ARTIST_MUTATION = graphql(`
   mutation NewArtist($data: ArtistInput!) {
@@ -106,10 +107,6 @@ export function ArtistEntityDialog({
             mainPictureUrl: artistToEdit.mainPictureUrl ?? "",
             type: artistToEdit.type ?? "",
           },
-
-    resetOptions: {
-      keepDefaultValues: true,
-    },
   });
 
   const handleClose = useCallback(() => {
@@ -165,13 +162,13 @@ export function ArtistEntityDialog({
   };
 
   return (
-    <Sheet open={isOpen} onOpenChange={handleClose}>
-      <SheetContent
-        className="w-5/6 md:max-w-lg lg:max-w-2xl"
-        aria-describedby={undefined}
-        onSubmit={(event) => event.stopPropagation()}
-      >
-        <Form {...form}>
+    <Form {...form}>
+      <EntityEditorSheet open={isOpen} onClose={handleClose}>
+        <SheetContent
+          className="w-5/6 md:max-w-lg lg:max-w-2xl"
+          aria-describedby={undefined}
+          onSubmit={(event) => event.stopPropagation()}
+        >
           <form
             onSubmit={form.handleSubmit(onSubmit)}
             className="flex flex-col h-full"
@@ -249,10 +246,7 @@ export function ArtistEntityDialog({
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Type</FormLabel>
-                    <Select
-                      onValueChange={field.onChange}
-                      defaultValue={field.value}
-                    >
+                    <Select onValueChange={field.onChange} value={field.value}>
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue placeholder="Select type" />
@@ -299,9 +293,11 @@ export function ArtistEntityDialog({
               />
             </div>
             <SheetFooter className="flex-row justify-end">
-              <Button type="button" variant="outline" onClick={handleClose}>
-                Cancel
-              </Button>
+              <SheetClose asChild>
+                <Button type="button" variant="outline">
+                  Cancel
+                </Button>
+              </SheetClose>
               <ProgressButton
                 type="submit"
                 progress={form.formState.isSubmitting}
@@ -310,8 +306,8 @@ export function ArtistEntityDialog({
               </ProgressButton>
             </SheetFooter>
           </form>
-        </Form>
-      </SheetContent>
-    </Sheet>
+        </SheetContent>
+      </EntityEditorSheet>
+    </Form>
   );
 }
