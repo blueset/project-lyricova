@@ -1,8 +1,45 @@
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
 import winston from "winston";
+
+const auditDir = process.env.AUDIT_LOG_DIR;
+if (auditDir) {
+  try {
+    mkdirSync(auditDir, { recursive: true, mode: 0o700 });
+    // Winston opens asynchronously. Check both rotation and existing files
+    // before accepting requests, even when debug.log already exists.
+    const probe = join(auditDir, `.write-check-${randomUUID()}`);
+    writeFileSync(probe, "ok", { flag: "wx", mode: 0o600 });
+    unlinkSync(probe);
+    for (const entry of readdirSync(auditDir, { withFileTypes: true })) {
+      if (!/^debug\d*\.log$/.test(entry.name)) continue;
+      const path = join(auditDir, entry.name);
+      if (!entry.isFile()) throw new Error(`${path} is not a regular file`);
+      closeSync(openSync(path, "a"));
+    }
+  } catch (cause) {
+    throw new Error(
+      `Cannot write API audit logs in AUDIT_LOG_DIR=${auditDir}`,
+      {
+        cause,
+      },
+    );
+  }
+}
 
 const file = new winston.transports.File({
   filename: "debug.log",
+  dirname: auditDir,
+  options: auditDir ? { flags: "a", mode: 0o600 } : undefined,
   level: "debug",
   maxsize: 10 * 1024 * 1024, // 10MB
   maxFiles: 5,

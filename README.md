@@ -119,6 +119,11 @@ in VocaDB.net.</small>
 - Environment variables
   - Configure the environment variables in `.env` file. Refer to `.env.sample`
     for examples.
+  - **Authentication audit logs:** Compose sets `AUDIT_LOG_DIR` to
+    `/var/log/lyricova/audit` in the private `audit_logs` volume. Outside
+    Compose, leave it unset for the API working directory. **Before replacing
+    an older container**, [import its logs once](docs/container-publishing.md#persistent-api-audit-logs).
+    They contain user IDs, IP addresses and user agents.
   - **`NEXT_PUBLIC_*` are build-time, not runtime.** Next.js inlines them into
     the client bundle when the app is compiled, so with the self-contained
     Docker image they must be passed as **build args**, not container

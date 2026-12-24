@@ -52,6 +52,99 @@ lyricova` to leave MySQL alone. Check `/feed`, `/api/glyph-renderer/wasm`
 on the jukebox, and playback of a known track. Keep the previous image
 reference for an app-only rollback.
 
+## Persistent API audit logs
+
+All three app variants use the same project-scoped `audit_logs` volume,
+not the music directory, a web root or the checkout. Keep the Compose project
+name stable. **Do not use `down -v` or prune this volume.** Restrict Docker
+access and keep backups private: the JSON logs include authentication events
+with user IDs, IP addresses and user agents. This is the existing Winston log,
+including its other API messages, 10 MiB rotation and five-file limit.
+
+For a new installation no import is needed. The API creates `AUDIT_LOG_DIR`
+with mode `0700` and new files with `0600` (stock image UID:GID `0:0`).
+It checks creation, deletion and append access before serving. Outside Compose
+set this variable in the environment or API `.env` to a dedicated, private
+directory owned by the API user, outside any served tree. Unset, `debug.log`
+stays in the API working directory.
+
+### One-time upgrade from container-local logs
+
+For a checkout with an existing `docker-compose.override.yml`, use Bash in
+the deployment directory. Set `release` to the **full published merge SHA**
+containing this change. Keep the same project and both Compose files throughout.
+The base Compose file was unchanged from `bc8fbd45` through `9fca647a`.
+Do not replace the local override, `.env` or MySQL key. No migration is needed.
+
+```bash
+set -euo pipefail
+umask 077
+: "${release:?Set release to the published merge SHA}"
+dc() { docker compose -f docker-compose.yml -f docker-compose.override.yml "$@"; }
+old=$(dc ps -q lyricova)
+test -n "$old"
+previous=$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$old")
+test "${#previous}" = 40
+backup=$(mktemp -d "$HOME/lyricova-audit.XXXXXXXX")
+echo "Private backup: $backup"
+printf '%s\n' "$previous" > "$backup/previous"
+printf '%s\n' "$old" > "$backup/container"
+git diff --quiet HEAD -- docker-compose.yml
+git fetch origin master
+git merge --ff-only --no-overwrite-ignore "$release"
+test "$(git rev-parse HEAD)" = "$release"
+test "$(dc ps -q lyricova)" = "$old"
+export LYRICOVA_IMAGE="ghcr.io/blueset/project-lyricova:sha-${release:0:7}"
+dc --profile migrate config --format json | jq -e '
+  .services as $s |
+  ($s.lyricova.environment.AUDIT_LOG_DIR == "/var/log/lyricova/audit") and
+  any($s.lyricova.volumes[]; .source == "audit_logs" and
+    .target == "/var/log/lyricova" and .type == "volume" and (.read_only != true)) and
+  ([$s.lyricova, $s.migrate] | all(
+    .environment.MYSQL_SERVER_PUBLIC_KEY_FILE == "/run/lyricova/mysql-public-key.pem" and
+    any(.volumes[]?; .target == "/run/lyricova/mysql-public-key.pem" and .read_only)))'
+dc pull lyricova
+test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$LYRICOVA_IMAGE")" = "$release"
+dc run --rm -T --no-deps --pull never --entrypoint sh lyricova -ec '
+  test "$(id -u):$(id -g)" = 0:0
+  install -d -m 700 "$AUDIT_LOG_DIR"
+  test -z "$(ls -A "$AUDIT_LOG_DIR")"'
+```
+
+The preflight assumes the stock user. If an override changes it, provision
+the directory as that numeric UID:GID instead. Stop only the app so the final
+copy includes the shutdown flush. If copying fails before `up`, resume with
+`docker start "$(cat "$backup/container")"` using the printed backup path.
+Never repeat the import into a populated volume.
+
+```bash
+dc stop -t 45 lyricova
+docker diff "$old" | awk '$1 ~ /^[AC]$/ && $2 ~ /^\/app\/packages\/api\/debug[0-9]*\.log$/ {print $2}' > "$backup/files"
+test -s "$backup/files"
+while IFS= read -r path; do docker cp "$old:$path" "$backup/"; done < "$backup/files"
+chmod 600 "$backup"/debug*.log
+dc run --rm -T --no-deps --pull never -v "$backup:/import:ro" --entrypoint sh lyricova -ec '
+  test -z "$(ls -A "$AUDIT_LOG_DIR")"
+  install -m 600 /import/debug*.log "$AUDIT_LOG_DIR/"'
+dc up -d --no-deps --pull never lyricova
+dc exec -T lyricova sh -ec 'stat -c "%u:%g %a %s %n" "$AUDIT_LOG_DIR" "$AUDIT_LOG_DIR"/debug*.log'
+```
+
+Verify both sites, then sign in and out and check for new events without
+publishing log contents. Future replacements only need the usual pull and
+`up -d --no-deps`. To roll back, leave the volume and Compose files intact:
+
+```bash
+previous=$(cat "$backup/previous")
+export LYRICOVA_IMAGE="ghcr.io/blueset/project-lyricova:sha-${previous:0:7}"
+dc pull lyricova
+dc up -d --no-deps --pull never lyricova
+```
+
+The old image ignores `AUDIT_LOG_DIR` and writes to its container layer.
+Before replacing it again, stop it and copy those files to a **new** private
+backup as above. Keep that interval separately; do not overwrite the volume.
+
 ## Refreshing build inputs
 
 The devcontainer builds the `toolchain` stage. It shares the runtime's
