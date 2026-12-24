@@ -50,6 +50,53 @@ it("closes the artist editor without saving on Cancel", async () => {
   expect(mutate).not.toHaveBeenCalled();
 });
 
+it.each([
+  {
+    editor: "album",
+    name: "Album name",
+    menus: ["Roles", "Effective roles", "Categories"],
+  },
+  { editor: "song", name: "Track name", menus: ["Roles", "Categories"] },
+])(
+  "closes the open artist menu before the $editor editor on Escape",
+  async ({ editor, name, menus }) => {
+    const user = userEvent.setup();
+    const toggleOpen = vi.fn();
+    const props = {
+      isOpen: true,
+      create: true,
+      keyword: "",
+      toggleOpen,
+      setKeyword: vi.fn(),
+    };
+    render(
+      editor === "album" ? (
+        <AlbumEntityDialog {...props} setAlbum={vi.fn()} />
+      ) : (
+        <SongEntityDialog {...props} setSong={vi.fn()} />
+      ),
+    );
+    const title = screen.getByRole("textbox", { name });
+    await user.type(title, "Draft");
+    await user.click(screen.getByRole("button", { name: "Add artist" }));
+
+    for (const label of menus) {
+      const picker = screen.getByRole("combobox", { name: label });
+      await user.click(picker);
+      expect(screen.getByRole("listbox")).toBeVisible();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+      expect(toggleOpen).not.toHaveBeenCalled();
+      expect(picker).toHaveFocus();
+      expect(title).toHaveValue("Draft");
+    }
+
+    await user.keyboard("{Escape}");
+    expect(toggleOpen).toHaveBeenCalledWith(false);
+    expect(mutate).not.toHaveBeenCalled();
+  },
+);
+
 it("keeps the surviving artist and edits together when removing the preceding row", async () => {
   const user = userEvent.setup();
   const outerSubmit = vi.fn();

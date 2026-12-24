@@ -13,6 +13,16 @@ type MultiSelectProps<
   size?: "sm" | "default";
 };
 
+// Radix handles Escape during capture, before react-select can close its menu.
+function preventDismissForOpenSelect(event: KeyboardEvent) {
+  if (
+    event.target instanceof Element &&
+    event.target.matches('input[role="combobox"][aria-expanded="true"]')
+  ) {
+    event.preventDefault();
+  }
+}
+
 function MultiSelect<
   Option = unknown,
   IsMulti extends boolean = false,
@@ -100,4 +110,4 @@ function MultiSelect<
   );
 }
 
-export { MultiSelect };
+export { MultiSelect, preventDismissForOpenSelect };

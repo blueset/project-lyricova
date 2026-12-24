@@ -36,7 +36,10 @@ import {
 import { Button } from "@lyricova/components/components/ui/button";
 import { ProgressButton } from "@lyricova/components/components/ui/progress-button";
 import { Separator } from "@lyricova/components/components/ui/separator";
-import { MultiSelect } from "@lyricova/components/components/ui/multi-select";
+import {
+  MultiSelect,
+  preventDismissForOpenSelect,
+} from "@lyricova/components/components/ui/multi-select";
 import {
   Tooltip,
   TooltipTrigger,
@@ -315,6 +318,7 @@ export function AlbumEntityDialog({
       <SheetContent
         className="w-5/6 md:max-w-lg lg:max-w-2xl"
         aria-describedby={undefined}
+        onEscapeKeyDown={preventDismissForOpenSelect}
         onSubmit={(event) => event.stopPropagation()}
       >
         <Form {...form}>
