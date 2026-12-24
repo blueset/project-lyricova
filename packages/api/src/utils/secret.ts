@@ -1,18 +1,12 @@
-import { loadEnvFile } from "./loadEnv.js";
-import logger from "../utils/logger.js";
-import fs from "fs";
+import { ENVIRONMENT, hasEnvFile } from "./apiEnv.js";
+import logger from "./logger.js";
 
-export const ENVIRONMENT = process.env.NODE_ENV;
-const prod = ENVIRONMENT === "production"; // Anything else is treated as 'dev'
+export { ENVIRONMENT };
 
-if (fs.existsSync(".env")) {
-  loadEnvFile(".env");
-  if (!prod) {
+if (ENVIRONMENT !== "production") {
+  if (hasEnvFile) {
     logger.debug("Using .env file to supply config environment variables");
-  }
-} else {
-  loadEnvFile(".env.example");
-  if (!prod) {
+  } else {
     logger.warn(
       "No .env file found. Using .env.example file to supply config environment variables",
     );

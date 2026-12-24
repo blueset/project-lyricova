@@ -20,6 +20,7 @@ x-lyricova-common: &lyricova-common
   environment:
     LYRICOVA_PORT: 8001
     JUKEBOX_PORT: 8002
+    AUDIT_LOG_DIR: /var/log/lyricova/audit
     TZ: ${TZ:-UTC}
     # `mysql` is the service name below; an entry in `.env` wins over this
     # default, so pointing at an external database still works.
@@ -30,6 +31,7 @@ x-lyricova-common: &lyricova-common
     - "host.docker.internal:host-gateway"
   volumes:
     - /var/lyricova/music:/var/music/
+    - audit_logs:/var/log/lyricova
   depends_on:
     mysql:
       condition: service_healthy
@@ -150,9 +152,11 @@ services:
     volumes:
       - .:/app
       - /var/lyricova/music:/var/music/
+      - audit_logs:/var/log/lyricova
 
 volumes:
   mysql_data:
+  audit_logs:
 
 secrets:
   posthog_api_key:
