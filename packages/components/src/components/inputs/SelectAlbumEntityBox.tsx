@@ -161,7 +161,6 @@ export function SelectAlbumEntityBox<
         toggleManualDialogOpen(true);
         setOpen(false);
         setInputValue("");
-        form.setValue(fieldName, null as FieldPathValue<TFieldValues, TName>);
         return;
       }
       return;

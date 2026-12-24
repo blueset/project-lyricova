@@ -13,7 +13,7 @@ import { useFieldArray, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import {
-  Sheet,
+  SheetClose,
   SheetContent,
   SheetHeader,
   SheetFooter,
@@ -52,6 +52,7 @@ import { TrackNameAdornment } from "../adornments/TrackNameAdornment";
 import { SelectSongEntityBox } from "../inputs/SelectSongEntityBox";
 import { SelectArtistEntityBox } from "../inputs/SelectArtistEntityBox";
 import { AvatarField } from "../inputs/AvatarField";
+import { EntityEditorSheet } from "./EntityEditorSheet";
 
 interface MultiSelectOption {
   value: string;
@@ -203,9 +204,6 @@ export function AlbumEntityDialog({
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
     values: defaultValues,
-    resetOptions: {
-      keepDefaultValues: true,
-    },
     mode: "onChange",
   });
   const artists = useFieldArray({ control: form.control, name: "artists" });
@@ -314,14 +312,14 @@ export function AlbumEntityDialog({
   }
 
   return (
-    <Sheet open={isOpen} onOpenChange={handleClose}>
-      <SheetContent
-        className="w-5/6 md:max-w-lg lg:max-w-2xl"
-        aria-describedby={undefined}
-        onEscapeKeyDown={preventDismissForOpenSelect}
-        onSubmit={(event) => event.stopPropagation()}
-      >
-        <Form {...form}>
+    <Form {...form}>
+      <EntityEditorSheet open={isOpen} onClose={handleClose}>
+        <SheetContent
+          className="w-5/6 md:max-w-lg lg:max-w-2xl"
+          aria-describedby={undefined}
+          onEscapeKeyDown={preventDismissForOpenSelect}
+          onSubmit={(event) => event.stopPropagation()}
+        >
           <form
             onSubmit={form.handleSubmit(onSubmit)}
             className="flex flex-col h-full"
@@ -699,9 +697,11 @@ export function AlbumEntityDialog({
             </div>
 
             <SheetFooter className="flex-row gap-2 justify-end">
-              <Button type="button" variant="outline" onClick={handleClose}>
-                Cancel
-              </Button>
+              <SheetClose asChild>
+                <Button type="button" variant="outline">
+                  Cancel
+                </Button>
+              </SheetClose>
               <ProgressButton
                 type="submit"
                 progress={form.formState.isSubmitting}
@@ -710,8 +710,8 @@ export function AlbumEntityDialog({
               </ProgressButton>
             </SheetFooter>
           </form>
-        </Form>
-      </SheetContent>
-    </Sheet>
+        </SheetContent>
+      </EntityEditorSheet>
+    </Form>
   );
 }

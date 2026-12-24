@@ -164,7 +164,6 @@ export function SelectArtistEntityBox<
         toggleManualDialogOpen(true);
         setOpen(false);
         setInputValue("");
-        form.setValue(fieldName, null as FieldPathValue<TFieldValues, TName>);
         return;
       }
       return;
