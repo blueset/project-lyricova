@@ -26,7 +26,7 @@
   "homepage": "https://github.com/blueset/project-lyricova#readme",
   "dependencies": {
     "@apollo/client": "^4.3.12",
-    "@hookform/resolvers": "^7.0.24",
+    "@hookform/resolvers": "^7.0.27",
     "@lyricova/components": "^0.1.0",
     "@tanstack/react-table": "^9.3.7",
     "body-scroll-lock-upgrade": "^1.1.0",
