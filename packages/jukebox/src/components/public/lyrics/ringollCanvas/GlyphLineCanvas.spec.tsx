@@ -300,12 +300,19 @@ describe("GlyphLineCanvas", () => {
     expect(ctxCalls.clearRect).toBe(settled);
   });
 
-  it("survives layoutLine returning null by rendering an estimated height", () => {
+  it("shows readable text when the engine fails", () => {
+    runtime.state.status = "error";
+    renderLine();
+    expect(screen.getByText("hello")).not.toHaveClass("sr-only");
+    expect(runtime.layoutLine).not.toHaveBeenCalled();
+  });
+
+  it("allows text to wrap above the estimated height while fonts load", () => {
     runtime.layoutLine.mockReturnValue(null);
     const { onHeightChange } = renderLine();
     // 40px font, no ruby row -> round(40 * 1.2) = 48.
     expect(onHeightChange).toHaveBeenCalledWith(48);
-    expect(screen.getByTestId("glyph-line-canvas-root").style.height).toBe(
+    expect(screen.getByTestId("glyph-line-canvas-root").style.minHeight).toBe(
       "48px",
     );
     expect(screen.getByTestId("glyph-line-canvas-root").style.width).toBe(
@@ -319,11 +326,13 @@ describe("GlyphLineCanvas", () => {
     runtime.layoutLine.mockReturnValue(null);
     const { onHeightChange } = renderLine();
     expect(onHeightChange).toHaveBeenLastCalledWith(48);
+    expect(screen.getByText("hello")).not.toHaveClass("sr-only");
 
     // Fonts land: layout now resolves and the runtime notifies subscribers.
     runtime.layoutLine.mockReturnValue(MOCK_LAYOUT);
     act(() => runtime.bump());
     expect(onHeightChange).toHaveBeenLastCalledWith(40);
+    expect(screen.getByText("hello")).toHaveClass("sr-only");
     expect(screen.getByTestId("glyph-line-canvas-root").style.width).toBe(
       "100px",
     );

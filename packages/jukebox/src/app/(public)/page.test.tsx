@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { InMemoryCache } from "@apollo/client";
 import { MockedProvider } from "@apollo/client/testing/react";
 import { LyricsDocument } from "@lyricova/components/gql/graphql";
 import { configureStore } from "@reduxjs/toolkit";
@@ -18,9 +19,16 @@ vi.mock("next/font/google", () => ({
   Google_Sans_Flex: () => ({ className: "font" }),
 }));
 
-afterEach(cleanup);
+const renderCanvas = vi.hoisted(() => vi.fn(() => null));
+vi.mock("next/dynamic", () => ({ default: () => renderCanvas }));
 
-function renderPlayer(delay: number) {
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  renderCanvas.mockClear();
+});
+
+function renderPlayer(delay: number, cached = false) {
   const store = configureStore({ reducer: { playlist, display } });
   store.dispatch(
     loadTracks([
@@ -48,9 +56,11 @@ function renderPlayer(delay: number) {
   };
   const request = { query: LyricsDocument, variables: { id: 31 } };
   const result = { data: { musicFile: { lyrics } } };
+  const cache = new InMemoryCache();
+  if (cached) cache.writeQuery({ ...request, data: result.data });
   render(
     <Provider store={store}>
-      <MockedProvider mocks={[{ request, result, delay }]}>
+      <MockedProvider cache={cache} mocks={[{ request, result, delay }]}>
         <AppContext playerRef={{ current: document.createElement("audio") }}>
           <Index />
         </AppContext>
@@ -59,6 +69,21 @@ function renderPlayer(delay: number) {
   );
   return store;
 }
+
+it("defaults to Ringoll Canvas without saving a preference", () => {
+  renderPlayer(0, true);
+  expect(screen.getByRole("button", { name: "Ringoll Canvas" })).toBeVisible();
+  expect(renderCanvas).toHaveBeenCalled();
+  expect(localStorage.getItem("lyricovaPlayer.module")).toBeNull();
+});
+
+it("never mounts Canvas before restoring Focused, even with cached lyrics", () => {
+  localStorage.setItem("lyricovaPlayer.module", JSON.stringify("focused"));
+  renderPlayer(0, true);
+  expect(screen.getByRole("button", { name: "Focused (Plain)" })).toBeVisible();
+  expect(renderCanvas).not.toHaveBeenCalled();
+  expect(localStorage.getItem("lyricovaPlayer.module")).toBe('"focused"');
+});
 
 it("stops loading immediately when the last track is removed mid-request", () => {
   const store = renderPlayer(Infinity);

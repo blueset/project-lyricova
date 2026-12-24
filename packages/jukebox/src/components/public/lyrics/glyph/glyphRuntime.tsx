@@ -181,7 +181,9 @@ function errorMessage(error: unknown): string {
  * Owns the runtime. Exported for tests and for the provider; application code
  * should use {@link GlyphRuntimeProvider} + {@link useGlyphRuntime}.
  */
-export function useCreateGlyphRuntime(): GlyphRuntime {
+export function useCreateGlyphRuntime({
+  loadAllFontsOnError = true,
+} = {}): GlyphRuntime {
   const [status, setStatus] = useState<"loading" | "ready" | "error">(
     "loading",
   );
@@ -332,22 +334,19 @@ export function useCreateGlyphRuntime(): GlyphRuntime {
             selected.fontManifestIds.length > 0
               ? selected
               : await ensureBaseSelection(manager);
-        } catch {
-          // Degradation: the coverage route (or a byte fetch) failed. Rather
-          // than surfacing a hard error for a transient outage, load the whole
-          // chain so the renderer still draws with the full fallback.
-          try {
-            const escalation = await manager.escalateFallback();
-            selection = {
-              fontIds: escalation.fontIds,
-              fontManifestIds: escalation.fontManifestIds,
-            };
-          } catch (fatal) {
-            selection = null;
-            if (isCurrent()) {
-              setError(errorMessage(fatal));
-              setStatus("error");
+        } catch (cause) {
+          // The PoC needs the whole chain as a last resort. Ringoll can show
+          // DOM text instead of downloading every font on a failed request.
+          if (loadAllFontsOnError && isCurrent()) {
+            try {
+              selection = await manager.escalateFallback();
+            } catch (fatal) {
+              cause = fatal;
             }
+          }
+          if (!selection && isCurrent()) {
+            setError(errorMessage(cause));
+            setStatus("error");
           }
         } finally {
           preparingRef.current.delete(text);
@@ -361,7 +360,12 @@ export function useCreateGlyphRuntime(): GlyphRuntime {
 
       return null;
     },
-    [bumpVersion, ensureBaseSelection, invalidateLayoutForText],
+    [
+      bumpVersion,
+      ensureBaseSelection,
+      invalidateLayoutForText,
+      loadAllFontsOnError,
+    ],
   );
 
   const maybeEscalate = useCallback(
@@ -567,8 +571,14 @@ export function useCreateGlyphRuntime(): GlyphRuntime {
   );
 }
 
-export function GlyphRuntimeProvider({ children }: { children: ReactNode }) {
-  const runtime = useCreateGlyphRuntime();
+export function GlyphRuntimeProvider({
+  children,
+  loadAllFontsOnError,
+}: {
+  children: ReactNode;
+  loadAllFontsOnError?: boolean;
+}) {
+  const runtime = useCreateGlyphRuntime({ loadAllFontsOnError });
   return (
     <GlyphRuntimeContext.Provider value={runtime}>
       {children}

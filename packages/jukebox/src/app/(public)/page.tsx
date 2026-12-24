@@ -54,11 +54,28 @@ const GlyphCanvasLyrics = dynamic(
 // Ringoll's scrolling architecture with its text painted by the WASM glyph
 // engine, plus AMLL's karaoke sweep, emphasis and interlude dots. Lazily loaded
 // for the same reason as the PoC above: it pulls in the shaper and fonts.
-const RingollCanvasLyrics = dynamic(
-  () =>
-    import("@/components/public/lyrics/ringollCanvas/ringollCanvas").then(
-      (m) => m.RingollCanvasLyrics,
-    ),
+const RingollCanvasLyrics = dynamic<{
+  lyrics: LyricsKitLyrics;
+  transLangIdx: number;
+}>(
+  async () => {
+    try {
+      if (
+        typeof WebAssembly !== "undefined" &&
+        typeof Intl.Segmenter === "function" &&
+        typeof ResizeObserver === "function" &&
+        typeof Path2D === "function" &&
+        document.createElement("canvas").getContext("2d")
+      ) {
+        const canvas =
+          await import("@/components/public/lyrics/ringollCanvas/ringollCanvas");
+        return canvas.RingollCanvasLyrics;
+      }
+    } catch {
+      // A failed chunk load or unavailable canvas must not hide the lyrics.
+    }
+    return FocusedLyrics;
+  },
   { ssr: false },
 );
 
@@ -236,6 +253,7 @@ const MODULE_LIST = {
 >;
 
 type ModuleId = keyof typeof MODULE_LIST;
+const DEFAULT_MODULE: ModuleId = "ringollCanvas";
 
 const MODULE_ITEMS: MenuEntry<ModuleId>[] = (
   Object.keys(MODULE_LIST) as ModuleId[]
@@ -267,11 +285,12 @@ function resolveTranslationLanguageIdx(
 }
 
 export default function Index() {
-  const [module, setModule] = useClientPersistentState<ModuleId>(
-    "focused",
-    "module",
-    "lyricovaPlayer",
-  );
+  const [savedModule, setModule, moduleReady] =
+    useClientPersistentState<ModuleId>(
+      DEFAULT_MODULE,
+      "module",
+      "lyricovaPlayer",
+    );
   const [translationLanguagePreference, setTranslationLanguagePreference] =
     useClientPersistentState<TranslationLanguagePreference>(
       DEFAULT_TRANSLATION_LANGUAGE_PREFERENCE,
@@ -279,7 +298,9 @@ export default function Index() {
       "lyricovaPlayer",
     );
 
-  const moduleNode = (MODULE_LIST[module] ?? MODULE_LIST.focused).render;
+  const layout = Object.hasOwn(MODULE_LIST, savedModule)
+    ? savedModule
+    : DEFAULT_MODULE;
   const currentSong = useAppSelector(currentSongSelector);
   const textureUrl = useAppSelector((s) => s.display.textureUrl);
   const { playerRef } = useAppContext();
@@ -399,14 +420,14 @@ export default function Index() {
   );
 
   let node;
-  if (lyricsQuery.loading) {
+  if (lyricsQuery.loading || (lyrics && !moduleReady)) {
     node = <MessageBox>Loading...</MessageBox>;
   } else if (!fileId) {
     node = <MessageBox>No track.</MessageBox>;
   } else if (lyricsQuery.error) {
     node = <MessageBox>{`${lyricsQuery.error}`}</MessageBox>;
   } else if (lyrics) {
-    node = moduleNode(lyrics, translationLanguageIdx);
+    node = MODULE_LIST[layout].render(lyrics, translationLanguageIdx);
   } else {
     node = <MessageBox>No lyrics.</MessageBox>;
   }
@@ -446,12 +467,14 @@ export default function Index() {
         onSelectedLanguageIdxChange={handleTranslationLanguageChange}
         useNativeTooltip={presentationMode === "pictureInPicture"}
       />
-      <LyricsSwitchButton<ModuleId>
-        items={MODULE_ITEMS}
-        value={module}
-        onChange={setModule}
-        useNativeSelect={presentationMode === "pictureInPicture"}
-      />
+      {moduleReady && (
+        <LyricsSwitchButton<ModuleId>
+          items={MODULE_ITEMS}
+          value={layout}
+          onChange={setModule}
+          useNativeSelect={presentationMode === "pictureInPicture"}
+        />
+      )}
     </div>
   );
 
