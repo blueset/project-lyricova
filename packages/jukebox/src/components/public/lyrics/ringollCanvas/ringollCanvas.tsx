@@ -82,7 +82,7 @@ export function RingollCanvasLyrics({
   // shaper / font manager / layout cache around the inner component, so the many
   // per-row canvases share a single copy instead of each initializing WASM.
   return (
-    <GlyphRuntimeProvider>
+    <GlyphRuntimeProvider loadAllFontsOnError={false}>
       <RingollCanvasLyricsInner lyrics={lyrics} transLangIdx={transLangIdx} />
     </GlyphRuntimeProvider>
   );

@@ -151,6 +151,17 @@ describe("useCreateGlyphRuntime", () => {
     expect(result.current.status).toBe("ready");
   });
 
+  it("lets a text-capable renderer recover without downloading the whole chain", async () => {
+    ensureFontsFor.mockRejectedValueOnce(new Error("font unavailable"));
+    const { result } = renderHook(() =>
+      useCreateGlyphRuntime({ loadAllFontsOnError: false }),
+    );
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    result.current.selectionFor("abc");
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(escalateFallback).not.toHaveBeenCalled();
+  });
+
   it("probes for a base font when a line's coverage selection is empty", async () => {
     ensureFontsFor.mockImplementation(async (text: string) =>
       text === " "

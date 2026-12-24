@@ -130,14 +130,12 @@ export function GlyphLineCanvas({
   /** Last *reported* height, so `onHeightChange` fires only on real changes. */
   const heightRef = useRef<number>(-1);
   /** Last occupied width committed to React state. */
-  const widthRef = useRef<number>(-1);
+  const widthRef = useRef<number | null>(null);
 
   const [height, setHeight] = useState<number>(() =>
     estimateHeight(fontSize, reserveRubyRow),
   );
-  // Keep the full allocation until layout resolves so a loading line does not
-  // briefly collapse before its fonts become available.
-  const [paintedWidth, setPaintedWidth] = useState(maxWidth);
+  const [paintedWidth, setPaintedWidth] = useState<number | null>(null);
 
   const words = useMemo(
     () => buildWords(segment.timeTags, segment.content.length, segment.endTime),
@@ -164,11 +162,12 @@ export function GlyphLineCanvas({
 
       const content = segment.content;
       const hasContent = content.trim().length > 0;
-      // The runtime memoizes layout per (text, size, width, ruby) and returns
-      // `null` while this line's fonts load; a `null` layout paints an empty
-      // canvas at the estimated height rather than throwing or blanking.
+      // Keep readable text in the row until this line can actually be painted.
       const layout: RubyLayoutResult | null =
-        hasContent && cache
+        hasContent &&
+        cache &&
+        runtime.status === "ready" &&
+        !runtime.escalationError
           ? runtime.layoutLine({
               lineIndex: segment.lineIndex,
               text: content,
@@ -189,10 +188,6 @@ export function GlyphLineCanvas({
         heightRef.current = paragraphHeight;
         setHeight(paragraphHeight);
         onHeightChange?.(paragraphHeight);
-      }
-      if (widthRef.current !== paragraphWidth) {
-        widthRef.current = paragraphWidth;
-        setPaintedWidth(paragraphWidth);
       }
 
       const time = snapshot?.currentTime ?? 0;
@@ -264,6 +259,11 @@ export function GlyphLineCanvas({
       canvas.style.top = `${-margin}px`;
 
       const ctx = canvas.getContext("2d");
+      const width = ctx && layout ? paragraphWidth : null;
+      if (widthRef.current !== width) {
+        widthRef.current = width;
+        setPaintedWidth(width);
+      }
       if (!ctx) return;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -355,15 +355,22 @@ export function GlyphLineCanvas({
       data-alignment={segment.alignment}
       style={{
         position: "relative",
-        width: paintedWidth,
-        height,
+        width: paintedWidth ?? maxWidth,
+        ...(paintedWidth === null ? { minHeight: height } : { height }),
         overflow: "visible",
         // The compact box aligns itself within whichever width the row gets
         // from the lyrics and translation content.
         ...boxMargins(segment.alignment),
       }}
     >
+      <span
+        className={paintedWidth === null ? "break-words" : "sr-only"}
+        style={{ fontSize }}
+      >
+        {segment.content}
+      </span>
       <canvas
+        aria-hidden
         ref={canvasRef}
         data-testid="glyph-line-canvas"
         style={{ position: "absolute" }}

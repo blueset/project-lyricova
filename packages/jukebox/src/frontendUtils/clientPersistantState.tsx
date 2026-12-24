@@ -1,42 +1,38 @@
 import type { Dispatch, SetStateAction } from "react";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNamedState } from "../hooks/useNamedState";
 
 export function useClientPersistentState<T>(
   defaultValue: T,
   name: string,
   namespace: string,
-): [T, Dispatch<SetStateAction<T>>] {
-  // const [isMounted, toggleIsMounted] = useState(false);
+): [T, Dispatch<SetStateAction<T>>, boolean] {
   const key = `${namespace}.${name}`;
   const [value, setValue] = useNamedState(defaultValue, name);
+  const [ready, setReady] = useState(false);
 
-  // Update local storage when value changes
-  // useEffect(() => {
-  //   if (isMounted) {
-  //     window.localStorage.setItem(key, JSON.stringify(value));
-  //   }
-  // }, [isMounted, key, value]);
-
-  // Mount node and use the state.
   useEffect(() => {
-    const stickyValue = window.localStorage.getItem(key);
-
-    if (stickyValue !== null) {
-      setValue(JSON.parse(stickyValue));
+    try {
+      const saved = window.localStorage.getItem(key);
+      if (saved !== null) setValue(JSON.parse(saved));
+    } catch {
+      // Blocked storage or invalid JSON: keep the in-memory default.
     }
-
-    // toggleIsMounted(true);
+    setReady(true);
   }, [key, setValue]);
 
   const setValueWrap = useCallback(
     (v: SetStateAction<T>) => {
       const val = v instanceof Function ? v(value) : v;
       setValue(val);
-      window.localStorage.setItem(key, JSON.stringify(val));
+      try {
+        window.localStorage.setItem(key, JSON.stringify(val));
+      } catch {
+        // The selection still works for this visit.
+      }
     },
     [key, setValue, value],
   );
 
-  return [value, setValueWrap];
+  return [value, setValueWrap, ready];
 }
