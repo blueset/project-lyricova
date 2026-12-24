@@ -68,6 +68,8 @@ const config = {
   // This is required to support PostHog trailing slash API requests
   skipTrailingSlashRedirect: true,
   experimental: {
+    // A catch-all page also matches missing /_next/static files, returning HTML as 200.
+    globalNotFound: true,
     proxyTimeout: 3600_000,
   },
 };

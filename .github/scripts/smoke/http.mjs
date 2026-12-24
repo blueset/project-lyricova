@@ -1,17 +1,38 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const api = "http://127.0.0.1:59742/api";
+const blog = "http://127.0.0.1:59742";
+const api = `${blog}/api`;
 const jukebox = "http://127.0.0.1:58532";
 
-async function request(url, options = {}) {
+async function request(url, { expectedStatus = 200, ...options } = {}) {
   const response = await fetch(url, {
     signal: AbortSignal.timeout(10_000),
     ...options,
   });
-  assert.equal(response.status, 200, url);
+  assert.equal(response.status, expectedStatus, url);
   return response;
 }
+
+const login = await request(`${blog}/login`);
+const chunk = (await login.text()).match(
+  /<script[^>]* src="(\/_next\/static\/chunks\/[^"]+\.js(?:\?[^"]*)?)"/,
+)?.[1];
+assert.ok(chunk, "Expected a Next.js script on the blog login page");
+const asset = await request(new URL(chunk, blog), { method: "HEAD" });
+assert.match(asset.headers.get("content-type"), /javascript/);
+assert.match(asset.headers.get("cache-control"), /immutable/);
+
+const stale = await request(`${blog}/_next/static/chunks/missing-smoke.js`, {
+  expectedStatus: 404,
+});
+assert.match(stale.headers.get("content-type"), /^text\/plain/);
+assert.match(stale.headers.get("cache-control"), /no-store/);
+
+const notFound = await request(`${blog}/missing-smoke-page`, {
+  expectedStatus: 404,
+});
+assert.match(await notFound.text(), /Page not found – Project Lyricova/);
 
 const openapi = await request(`${api}/swagger.json`);
 const spec = await openapi.json();

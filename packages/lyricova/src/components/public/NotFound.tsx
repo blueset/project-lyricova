@@ -1,6 +1,6 @@
 "use client";
 
-import classes from "./not-found.module.scss";
+import classes from "./NotFound.module.scss";
 import gsap from "gsap";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
