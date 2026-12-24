@@ -39,8 +39,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState, useCallback } from "react";
-import _ from "lodash";
-import { fetchJson } from "../../utils/httpFetch";
+import { useEntitySearch } from "./useEntitySearch";
 import { useApolloClient } from "@apollo/client/react";
 import { VocaDBSearchAlbumDialog } from "../dialogs/VocaDBSearchAlbumDialog";
 import { UtaiteDBSearchAlbumDialog } from "../dialogs/UtaiteDBSearchAlbumDialog";
@@ -95,13 +94,22 @@ export function SelectAlbumEntityBox<
   const [open, setOpen] = useState(false);
   const [inputValue, setInputValue] = useState("");
 
-  // Separate states for different data sources
-  const [apolloResults, setApolloResults] = useState<ExtendedAlbum[]>([]);
-  const [vocaDBResults, setVocaDBResults] = useState<ExtendedAlbum[]>([]);
-  const [utaiteDBResults, setUtaiteDBResults] = useState<ExtendedAlbum[]>([]);
-  const [isApolloLoading, setIsApolloLoading] = useState(false);
-  const [isVocaDBLoading, setIsVocaDBLoading] = useState(false);
-  const [isUtaiteDBLoading, setIsUtaiteDBLoading] = useState(false);
+  const searchLocal = useCallback(
+    async (text: string) => {
+      const { data } = await apolloClient.query({
+        query: LOCAL_ALBUM_ENTITY_QUERY,
+        variables: { text },
+      });
+      return data?.searchAlbums ?? [];
+    },
+    [apolloClient],
+  );
+  const { apolloResults, vocaDBResults, utaiteDBResults, isLoading } =
+    useEntitySearch<ExtendedAlbum>(
+      open ? inputValue : "",
+      "albums",
+      searchLocal,
+    );
 
   const [importDialogKeyword, setImportDialogKeyword] = useState("");
   const [isImportDialogOpen, toggleImportDialogOpen] = useState(false);
@@ -109,119 +117,6 @@ export function SelectAlbumEntityBox<
   const [isUtaiteDBDialogOpen, toggleUtaiteDBDialogOpen] = useState(false);
   const [isManualDialogOpen, toggleManualDialogOpen] = useState(false);
   const [isManualDialogForCreate, toggleManualDialogForCreate] = useState(true);
-
-  const fetchApolloResults = useCallback(
-    _.debounce(async (searchText: string) => {
-      if (searchText === "") {
-        setApolloResults([]);
-        setIsApolloLoading(false);
-        return;
-      }
-
-      setIsApolloLoading(true);
-      try {
-        const apolloResult = await apolloClient.query({
-          query: LOCAL_ALBUM_ENTITY_QUERY,
-          variables: { text: searchText },
-        });
-
-        if (apolloResult.data?.searchAlbums) {
-          setApolloResults(apolloResult.data.searchAlbums);
-        }
-      } catch {
-        setApolloResults([]);
-      } finally {
-        setIsApolloLoading(false);
-      }
-    }, 300),
-    [apolloClient],
-  );
-
-  const fetchVocaDBResults = useCallback(
-    _.debounce(async (searchText: string) => {
-      if (searchText === "") {
-        setVocaDBResults([]);
-        setIsVocaDBLoading(false);
-        return;
-      }
-
-      setIsVocaDBLoading(true);
-      try {
-        const vocaDBResult = await fetchJson<string[]>(
-          "https://vocadb.net/api/albums/names",
-          {
-            query: searchText,
-            nameMatchMode: "Auto",
-          },
-        );
-
-        if (vocaDBResult.status === 200 && vocaDBResult.data) {
-          setVocaDBResults(
-            vocaDBResult.data.map((v) => ({
-              id: undefined,
-              name: v,
-              sortOrder: `"${v}"`,
-              vocaDBSuggestion: true,
-            })),
-          );
-        }
-      } catch {
-        setVocaDBResults([]);
-      } finally {
-        setIsVocaDBLoading(false);
-      }
-    }, 300),
-    [],
-  );
-
-  const fetchUtaiteDBResults = useCallback(
-    _.debounce(async (searchText: string) => {
-      if (searchText === "") {
-        setUtaiteDBResults([]);
-        setIsUtaiteDBLoading(false);
-        return;
-      }
-
-      setIsUtaiteDBLoading(true);
-      try {
-        const utaiteDBResult = await fetchJson<string[]>(
-          "https://utaitedb.net/api/albums/names",
-          {
-            query: searchText,
-            nameMatchMode: "Auto",
-          },
-        );
-
-        if (utaiteDBResult.status === 200 && utaiteDBResult.data) {
-          setUtaiteDBResults(
-            utaiteDBResult.data.map((v) => ({
-              id: undefined,
-              name: v,
-              sortOrder: `"${v}"`,
-              utaiteDBSuggestion: true,
-            })),
-          );
-        }
-      } catch {
-        setUtaiteDBResults([]);
-      } finally {
-        setIsUtaiteDBLoading(false);
-      }
-    }, 300),
-    [],
-  );
-
-  useEffect(() => {
-    // Run all requests in parallel
-    fetchApolloResults(inputValue);
-    fetchVocaDBResults(inputValue);
-    fetchUtaiteDBResults(inputValue);
-  }, [
-    inputValue,
-    fetchApolloResults,
-    fetchVocaDBResults,
-    fetchUtaiteDBResults,
-  ]);
 
   useEffect(() => {
     if (open && value) {
@@ -295,8 +190,6 @@ export function SelectAlbumEntityBox<
       setInputValue("");
     }
   };
-
-  const isLoading = isApolloLoading || isVocaDBLoading || isUtaiteDBLoading;
 
   return (
     <>
