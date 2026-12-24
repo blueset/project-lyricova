@@ -185,6 +185,7 @@ function RingollCanvasLyricsInner({
       <LyricsVirtualizer
         rows={lyrics.lines}
         timingSegments={presentationSegments}
+        followOnSeek
         estimatedRowHeight={20}
         containerAs={RingollContainerDiv}
         viewportClassName="p-4 px-8"

@@ -31,6 +31,7 @@ export function useLyricsVirtualizer({
   estimatedRowHeight,
   rowCount,
   activeRows = [],
+  seekTarget,
   compactActiveRange = false,
   activeRangeViewportPadding = EMPTY_LYRICS_VIEWPORT_PADDING,
 }: {
@@ -42,6 +43,7 @@ export function useLyricsVirtualizer({
   estimatedRowHeight: number;
   rowCount: number;
   activeRows?: number[];
+  seekTarget?: { timeStamp: number };
   compactActiveRange?: boolean;
   activeRangeViewportPadding?: LyricsViewportPaddingInput;
   rowRenderer: (props: VirtualizerRowRenderProps) => React.ReactNode;
@@ -121,6 +123,7 @@ export function useLyricsVirtualizer({
     ensureAutoRangeVisible: followsExactActiveRange,
     autoOverflowRow: projection.newestActiveSlot,
     autoToNaturalCoordinate: projection.toNaturalCoordinate,
+    seekTarget,
   });
 
   const naturalRows = useMemo(

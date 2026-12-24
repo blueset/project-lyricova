@@ -1,5 +1,5 @@
 import type React from "react";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@lyricova/components/utils";
 import type { LyricsKitLyricsLine } from "@lyricova/components/gql/schema";
 import {
@@ -11,7 +11,10 @@ import { useAppContext } from "../../AppContext";
 import type { VirtualizerRowRenderProps } from "./useLyricsVirtualizer";
 import { useLyricsVirtualizer } from "./useLyricsVirtualizer";
 import type { LyricsAnimationRef } from "./AnimationRef.type";
-import { readPlaybackSnapshot } from "../../../../hooks/useMediaClock";
+import {
+  findActiveKeyframeIndex,
+  readPlaybackSnapshot,
+} from "../../../../hooks/useMediaClock";
 import type { LyricsViewportPaddingInput } from "./lyricsLayoutProjection";
 
 const EMPTY_ACTIVE_ROWS: number[] = [];
@@ -50,6 +53,8 @@ export interface LyricsVirtualizerProps<
    * timestamps derived from {@link rows}.
    */
   timingSegments?: LyricsSegment[];
+  /** A row click also ends manual browsing and anchors the clicked line. */
+  followOnSeek?: boolean;
   /**
    * In compact mode, overflowing inactive rows inside the cumulative active
    * frontier are removed from layout while auto-follow is enabled. Nearby
@@ -81,6 +86,7 @@ export function LyricsVirtualizer({
   containerProps = {},
   viewportClassName,
   timingSegments,
+  followOnSeek = false,
   activeRangeMode = "continuous",
   activeRangeViewportPadding,
 }: LyricsVirtualizerProps<LyricsKitLyricsLine>) {
@@ -88,10 +94,25 @@ export function LyricsVirtualizer({
 
   const { playerRef } = useAppContext();
   const segments = useMemo(() => lyricsToSegments(rows), [rows]);
-  const { currentFrame, playerState } = useActiveLyricsSegmentRanges(
-    timingSegments ?? segments,
-    playerRef,
-  );
+  const { currentFrame, currentFrameId, startTimes, playerState } =
+    useActiveLyricsSegmentRanges(timingSegments ?? segments, playerRef);
+  const [seekTarget, setSeekTarget] = useState<{
+    index: number;
+    timeStamp: number;
+    frameId: number;
+    timeline: number[];
+  }>();
+
+  // Anchor the click before the asynchronous media event, even for a paused
+  // or already active line. Resume the normal range on the next frame change.
+  useEffect(() => {
+    if (!followOnSeek) return;
+    setSeekTarget((target) =>
+      target?.timeline === startTimes && target.frameId === currentFrameId
+        ? target
+        : undefined,
+    );
+  }, [currentFrameId, followOnSeek, startTimes]);
 
   useEffect(() => {
     const player = playerRef.current;
@@ -102,8 +123,10 @@ export function LyricsVirtualizer({
     });
   }, [currentFrame, playerRef, playerState]);
 
-  const endRow = currentFrame?.data?.rangeEnd ?? 0;
-  const startRow = currentFrame?.data?.rangeStart ?? 0;
+  const endRow = seekTarget
+    ? seekTarget.index + 1
+    : (currentFrame?.data.rangeEnd ?? 0);
+  const startRow = seekTarget?.index ?? currentFrame?.data.rangeStart ?? 0;
   const activeSegments = currentFrame?.data?.activeSegments;
   const animationRefs = useRef<(LyricsAnimationRef | null)[]>([]);
   const setRef = useCallback(
@@ -141,14 +164,31 @@ export function LyricsVirtualizer({
         isUserScrolling,
         isActive: activeSegments?.includes(index) ?? false,
         animationRef: setRef(index),
-        onClick: () => {
-          const segment = segments[index];
-          if (playerRef.current && segment?.start) {
-            playerRef.current.currentTime = segment.start;
+        onClick: (event) => {
+          const player = playerRef.current;
+          const start = segments[index]?.start;
+          if (!player || start == null || (!followOnSeek && !start)) return;
+          player.currentTime = start;
+          if (followOnSeek) {
+            setSeekTarget({
+              index,
+              timeStamp: event.timeStamp,
+              frameId: findActiveKeyframeIndex(startTimes, start),
+              timeline: startTimes,
+            });
           }
         },
       }),
-    [activeSegments, playerRef, rowRenderer, rows, segments, setRef],
+    [
+      activeSegments,
+      followOnSeek,
+      playerRef,
+      rowRenderer,
+      rows,
+      segments,
+      setRef,
+      startTimes,
+    ],
   );
 
   const {
@@ -166,7 +206,10 @@ export function LyricsVirtualizer({
     rowRenderer: virtualizerRowRender,
     estimatedRowHeight,
     rowCount: rows.length,
-    activeRows: activeSegments ?? EMPTY_ACTIVE_ROWS,
+    activeRows: seekTarget
+      ? [seekTarget.index]
+      : (activeSegments ?? EMPTY_ACTIVE_ROWS),
+    seekTarget,
     compactActiveRange: activeRangeMode === "compact",
     activeRangeViewportPadding,
   });

@@ -167,6 +167,7 @@ export function useScrollOffset({
   ensureAutoRangeVisible = false,
   autoOverflowRow = -1,
   autoToNaturalCoordinate = identityCoordinate,
+  seekTarget,
 }: {
   containerRef: RefObject<HTMLDivElement>;
   containerSize: { width: number; height: number };
@@ -184,6 +185,8 @@ export function useScrollOffset({
   ensureAutoRangeVisible?: boolean;
   autoOverflowRow?: number;
   autoToNaturalCoordinate?: (coordinate: number) => number;
+  /** Each click supplies a fresh target, including repeat seeks to one row. */
+  seekTarget?: { timeStamp: number };
 }) {
   const [activeScrollOffset, setActiveScrollOffset] = useState<
     number | undefined
@@ -249,6 +252,7 @@ export function useScrollOffset({
   const activeScrollOffsetRef = useRef(activeScrollOffset);
   activeScrollOffsetRef.current = activeScrollOffset;
   const programmaticScrollTopRef = useRef<number | undefined>(undefined);
+  const followSince = useRef<number | null>(null);
   const autoFollowTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
@@ -286,12 +290,35 @@ export function useScrollOffset({
     [],
   );
 
+  useLayoutEffect(() => {
+    if (!seekTarget) return;
+    clearTimeout(autoFollowTimerRef.current);
+    clearTimeout(scrollIdleTimerRef.current);
+    followSince.current = seekTarget.timeStamp;
+    activeScrollOffsetRef.current = undefined;
+    setActiveScrollOffset(undefined);
+    setIsUserScrolling(false);
+  }, [seekTarget]);
+
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
+    // A queued scroll (or touch inertia) can arrive after the programmatic
+    // scroll event. Keep the native position aligned until a new gesture.
+    function manualInput(event: Event) {
+      if (followSince.current === null || event.timeStamp < followSince.current)
+        return;
+      if ("momentum" in event && event.momentum) return;
+      followSince.current = null;
+    }
+
     function scrollListener() {
       const programmaticScrollTop = programmaticScrollTopRef.current;
+      if (followSince.current !== null && programmaticScrollTop !== undefined) {
+        setProgrammaticScrollTop(container, programmaticScrollTop);
+        return;
+      }
       if (
         programmaticScrollTop !== undefined &&
         Math.abs(container.scrollTop - programmaticScrollTop) < 0.5
@@ -303,11 +330,17 @@ export function useScrollOffset({
       updateFromNativeScroll(container.scrollTop);
     }
 
+    const inputs = ["wheel", "pointerdown", "touchstart", "keydown"];
+    for (const input of inputs) {
+      container.addEventListener(input, manualInput, { passive: true });
+    }
     container.addEventListener("scroll", scrollListener, { passive: true });
     return () => {
       container.removeEventListener("scroll", scrollListener);
+      for (const input of inputs)
+        container.removeEventListener(input, manualInput);
     };
-  }, [containerRef, updateFromNativeScroll]);
+  }, [containerRef, setProgrammaticScrollTop, updateFromNativeScroll]);
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -343,6 +376,7 @@ export function useScrollOffset({
     activeScrollOffset,
     containerRef,
     scrollOffsetMin,
+    seekTarget,
     setProgrammaticScrollTop,
     targetNativeScrollOffset,
   ]);
