@@ -15,6 +15,7 @@ export interface FetchJsonResult<T> {
 export async function fetchJson<T>(
   url: string,
   params?: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<FetchJsonResult<T>> {
   const u = new URL(url);
   if (params) {
@@ -24,7 +25,7 @@ export async function fetchJson<T>(
       }
     }
   }
-  const res = await fetch(u);
+  const res = await fetch(u, { signal });
   const data = (
     res.ok ? await res.json().catch(() => undefined) : undefined
   ) as T;
