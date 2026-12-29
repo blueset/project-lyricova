@@ -8,14 +8,29 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { MusicFileController } from "./MusicFileController.js";
 import { writeMusicFileCover } from "../utils/embeddedTags.js";
 
-const { findFirst, set } = vi.hoisted(() => ({
+const { findFirst, findMany, values, remove, set } = vi.hoisted(() => ({
   findFirst: vi.fn(),
+  findMany: vi.fn(),
+  values: vi.fn(),
+  remove: vi.fn(() => ({ where: vi.fn() })),
   set: vi.fn(() => ({ where: vi.fn() })),
 }));
 vi.mock("../drizzle/client.js", () => ({
-  db: { query: { MusicFiles: { findFirst } }, update: () => ({ set }) },
+  db: {
+    query: { MusicFiles: { findFirst, findMany } },
+    update: () => ({ set }),
+    insert: () => ({ values }),
+    delete: remove,
+  },
 }));
-vi.mock("../utils/secret.js", () => ({ MUSIC_FILES_PATH: "/unused" }));
+vi.mock("../utils/secret.js", () => ({
+  get MUSIC_FILES_PATH() {
+    return uploads;
+  },
+}));
+vi.mock("ffprobe-client", () => ({
+  default: async () => ({ format: { size: "5" }, streams: [] }),
+}));
 vi.mock("../utils/adminOnlyMiddleware.js", () => ({
   adminOnlyMiddleware: ((_req, _res, next) => next()) satisfies RequestHandler,
 }));
@@ -64,6 +79,54 @@ function importCover(response: Response) {
   body.append("url", "https://example.org/cover");
   return client(endpoint, { method: "PATCH", body });
 }
+
+it("keeps unchanged relative paths without deleting or reinserting tracks", async () => {
+  findMany.mockResolvedValueOnce([
+    {
+      id: 1,
+      path: "fixture.flac",
+      hash: "a5ca0b5894324f8bb54bb9fffad29d1e",
+      hasLyrics: false,
+    },
+    { id: 2, path: null },
+  ]);
+  const response = await client(new URL("/scan", endpoint));
+  expect(await response.json()).toEqual({
+    status: "ok",
+    data: { added: 0, deleted: 0, updated: 0, unchanged: 1 },
+  });
+  expect(remove).not.toHaveBeenCalled();
+  expect(values).not.toHaveBeenCalled();
+  expect(set).not.toHaveBeenCalled();
+});
+
+it("retries only missing paths after a concurrent insert into a scan batch", async () => {
+  const second = join(uploads, "second.MP3");
+  await writeFile(second, "audio");
+  try {
+    findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ path: "fixture.flac" }]);
+    values.mockRejectedValueOnce(
+      new Error("Failed query", {
+        cause: Object.assign(new Error("Duplicate entry"), {
+          code: "ER_DUP_ENTRY",
+        }),
+      }),
+    );
+    const response = await client(new URL("/scan", endpoint));
+    expect(await response.json()).toEqual({
+      status: "ok",
+      data: { added: 1, deleted: 0, updated: 0, unchanged: 1 },
+    });
+    expect(values).toHaveBeenCalledTimes(2);
+    expect(values).toHaveBeenLastCalledWith([
+      expect.objectContaining({ path: "second.MP3" }),
+    ]);
+  } finally {
+    await rm(second);
+  }
+});
 
 it("uses the remote media type and refreshes file size only after writing", async () => {
   vi.mocked(writeMusicFileCover).mockImplementationOnce(async (file, cover) => {

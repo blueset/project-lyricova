@@ -1,7 +1,13 @@
 import { eq, inArray } from "drizzle-orm";
 import { db } from "../drizzle/client.js";
 import { FileInPlaylists, MusicFiles } from "../drizzle/schema.js";
-import { fullPathOf } from "../utils/musicFileScan.js";
+import {
+  buildSongEntry as buildMusicFileEntry,
+  fullPathOf,
+  isDuplicateEntry,
+  planMusicFileScan,
+  runMusicFileScan,
+} from "../utils/musicFileScan.js";
 
 type MusicFile = typeof MusicFiles.$inferSelect;
 import type { Request, RequestHandler, Response } from "express";
@@ -29,22 +35,12 @@ import {
   isDetectedMusicFormatSupported,
   isSupportedCoverFileName,
   resolveMusicUploadDestination,
-  SUPPORTED_MUSIC_FILE_GLOB,
 } from "../utils/musicFileTypes.js";
-import { buildSongEntry as buildMusicFileEntry } from "../utils/musicFileScan.js";
 import {
   isMp3ConstantBitrate,
   normalizeMp3ConstantBitrate,
   probeMediaFile,
 } from "../utils/mp3Normalization.js";
-
-function setDifference<T>(self: Set<T>, other: Set<T>): Set<T> {
-  return new Set([...self].filter((val) => !other.has(val)));
-}
-
-function setIntersect<T>(self: Set<T>, other: Set<T>): Set<T> {
-  return new Set([...self].filter((val) => other.has(val)));
-}
 
 interface GenericMetadata {
   trackName?: string;
@@ -579,9 +575,7 @@ export class MusicFileController {
   }
 
   /** Make a new MusicFile object from file path. */
-  private async buildSongEntry(
-    path: string,
-  ): Promise<typeof MusicFiles.$inferInsert> {
+  private async buildSongEntry(path: string) {
     const md5Promise = hashFile(path, { algorithm: "md5" });
     const metadataPromise = this.getSongMetadata(path);
     const md5 = await md5Promise,
@@ -604,8 +598,8 @@ export class MusicFileController {
     entry: Pick<MusicFile, "id" | "path" | "hasLyrics" | "hash">,
   ): Promise<MusicFile | null> {
     let needUpdate = false;
-    const path = entry.path;
-    if (path === null) return null;
+    if (entry.path === null) return null;
+    const path = fullPathOf(entry.path);
     const lrcPath = path.substr(0, path.lastIndexOf(".")) + ".lrc";
     const hasLyrics = fs.existsSync(lrcPath);
     needUpdate = needUpdate || hasLyrics !== entry.hasLyrics;
@@ -708,91 +702,50 @@ export class MusicFileController {
    *         $ref: '#/components/responses/Unauthorized'
    */
   public scan = async (req: Request, res: Response) => {
-    const dryRun = false;
-    // Load
-    const databaseEntries = await db.query.MusicFiles.findMany({
-      columns: {
-        id: true,
-        path: true,
-        fileSize: true,
-        hash: true,
-        hasLyrics: true,
-      },
-    });
-    // Native fs.glob has no `nocase` option, so the audio extensions are
-    // spelled out as case-insensitive character classes (mp3/flac/aiff in any
-    // case). Results are absolute paths; order is irrelevant (used as a Set).
-    const filePaths = fs.globSync(
-      `${MUSIC_FILES_PATH}/**/*.${SUPPORTED_MUSIC_FILE_GLOB}`,
-    );
-    const knownPathsSet: Set<string> = new Set(
-      databaseEntries.flatMap((entry) =>
-        entry.path === null ? [] : [entry.path],
-      ),
-    );
-    const filePathsSet: Set<string> = new Set(filePaths);
-
-    const toAdd = setDifference(filePathsSet, knownPathsSet);
-    const toUpdate = setIntersect(knownPathsSet, filePathsSet);
-    const toDelete = setDifference(knownPathsSet, filePathsSet);
-
-    console.log(
-      `toAdd: ${toAdd.size}, toUpdate: ${toUpdate.size}, toDelete: ${toDelete.size}`,
-    );
-
-    // Remove records from database for removed files
-    if (toDelete.size && !dryRun) {
-      await db
-        .delete(MusicFiles)
-        .where(inArray(MusicFiles.path, [...toDelete]));
-    }
-
-    console.log("entries deleted.");
-
-    // Add new files to database
-    const limit = pLimit(10);
-
-    if (!dryRun) {
-      const entriesToAdd = await limit.map(toAdd, (path) =>
-        this.buildSongEntry(path),
-      );
-
-      console.log("entries_to_add done.");
-
-      for (const chunk of chunkArray(entriesToAdd)) {
-        await db.insert(MusicFiles).values(chunk);
+    const data = await runMusicFileScan(async () => {
+      const { toAdd, toUpdate, toDelete } = await planMusicFileScan();
+      if (toDelete.length) {
+        await db.delete(MusicFiles).where(inArray(MusicFiles.path, toDelete));
       }
-    }
 
-    console.log("entries added.");
-
-    // update songs into database
-    console.log("entries updated.");
-
-    const toUpdateEntries = databaseEntries.filter(
-      (entry): entry is typeof entry & { path: string } =>
-        entry.path !== null && toUpdate.has(entry.path),
-    );
-    let updateResults: (MusicFile | null)[] = [];
-    if (!dryRun) {
-      updateResults = await limit.map(toUpdateEntries, (entry) =>
+      const limit = pLimit(10);
+      const entries = await limit.map(toAdd, (path) =>
+        this.buildSongEntry(fullPathOf(path)),
+      );
+      let added = 0;
+      for (const chunk of chunkArray(entries)) {
+        let pending = chunk;
+        while (pending.length) {
+          try {
+            await db.insert(MusicFiles).values(pending);
+            added += pending.length;
+            break;
+          } catch (error) {
+            if (!isDuplicateEntry(error)) throw error;
+            // Another writer may have enrolled files since the snapshot.
+            const existing = await db.query.MusicFiles.findMany({
+              columns: { path: true },
+              where: inArray(MusicFiles.path, pending.map((row) => row.path)),
+            });
+            const paths = new Set(existing.map((row) => row.path));
+            const remaining = pending.filter((row) => !paths.has(row.path));
+            if (remaining.length === pending.length) throw error;
+            pending = remaining;
+          }
+        }
+      }
+      const results = await limit.map(toUpdate, (entry) =>
         this.updateSongEntry(entry),
       );
-    }
-
-    const updatedCount = updateResults.reduce(
-      (prev: number, curr) => prev + (curr === null ? 0 : 1),
-      0,
-    );
-    res.send({
-      status: "ok",
-      data: {
-        added: toAdd.size,
-        deleted: toDelete.size,
-        updated: updatedCount,
-        unchanged: toUpdate.size - updatedCount,
-      },
+      const updated = results.filter(Boolean).length;
+      return {
+        added,
+        deleted: toDelete.length,
+        updated,
+        unchanged: toUpdate.length - updated + toAdd.size - added,
+      };
     });
+    res.send({ status: "ok", data });
   };
 
   /**

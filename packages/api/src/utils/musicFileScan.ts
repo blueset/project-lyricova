@@ -1,6 +1,8 @@
 import fs from "fs";
 import Path from "path";
 import { hashFile } from "hasha";
+import pLimit from "p-limit";
+import { SUPPORTED_MUSIC_FILE_GLOB } from "./musicFileTypes.js";
 import { eq } from "drizzle-orm";
 import { db } from "../drizzle/client.js";
 import { MusicFiles, FileInPlaylists } from "../drizzle/schema.js";
@@ -40,6 +42,34 @@ type MusicFileRow = typeof MusicFiles.$inferSelect;
 
 export function fullPathOf(relPath: string): string {
   return Path.resolve(MUSIC_FILES_PATH!, relPath);
+}
+
+// Serialize REST and GraphQL scans from the initial snapshot through the writes.
+export const runMusicFileScan = pLimit(1);
+
+export async function planMusicFileScan() {
+  const entries = await db.query.MusicFiles.findMany({
+    columns: { id: true, path: true, hash: true, hasLyrics: true },
+  });
+  const toAdd = new Set(
+    fs.globSync(`**/*.${SUPPORTED_MUSIC_FILE_GLOB}`, { cwd: MUSIC_FILES_PATH }),
+  );
+  const toDelete: string[] = [];
+  const toUpdate: typeof entries = [];
+  for (const entry of entries) {
+    if (entry.path === null) continue;
+    if (toAdd.delete(entry.path)) toUpdate.push(entry);
+    else toDelete.push(entry.path);
+  }
+  return { toAdd, toDelete, toUpdate };
+}
+
+export function isDuplicateEntry(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const cause = error.cause ?? error;
+  return (
+    typeof cause === "object" && "code" in cause && cause.code === "ER_DUP_ENTRY"
+  );
 }
 
 async function getSongMetadata(

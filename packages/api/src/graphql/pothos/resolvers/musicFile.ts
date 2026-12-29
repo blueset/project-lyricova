@@ -17,6 +17,9 @@ import {
   writeMetadataToFile,
   replaceFilePlaylists,
   fullPathOf,
+  isDuplicateEntry,
+  planMusicFileScan,
+  runMusicFileScan,
 } from "../../../utils/musicFileScan.js";
 import Path from "path";
 import { GraphQLError } from "graphql";
@@ -33,15 +36,6 @@ import {
 } from "../types/pagination.js";
 import type { PubSubSessionPayload } from "../pubsub.js";
 import { pubsub, TOPIC_MUSIC_FILE_SCAN_PROGRESS } from "../pubsub.js";
-import { SUPPORTED_MUSIC_FILE_GLOB } from "../../../utils/musicFileTypes.js";
-
-function setDifference<T>(self: Set<T>, other: Set<T>): Set<T> {
-  return new Set([...self].filter((val) => !other.has(val)));
-}
-
-function setIntersect<T>(self: Set<T>, other: Set<T>): Set<T> {
-  return new Set([...self].filter((val) => other.has(val)));
-}
 
 function musicFilePath(path: string | null): string {
   if (path === null) {
@@ -136,142 +130,94 @@ builder.mutationField("scan", (t) =>
     type: MusicFilesScanOutcomeRef,
     authScopes: { admin: true },
     args: { sessionId: t.arg.string({ required: false }) },
-    resolve: async (_root, { sessionId }) => {
-      const publish = (
-        payload: PubSubSessionPayload<MusicFilesScanOutcomeShape>,
-      ) => pubsub.publish(TOPIC_MUSIC_FILE_SCAN_PROGRESS, payload);
-      const dryRun = false;
-      const databaseEntries = await db.query.MusicFiles.findMany({
-        columns: {
-          id: true,
-          path: true,
-          fileSize: true,
-          hash: true,
-          hasLyrics: true,
-        },
-      });
-      // Native fs.glob has no `nocase` option, so the audio extensions are
-      // spelled out as case-insensitive character classes (mp3/flac/aiff in any
-      // case). Results are absolute paths; order is irrelevant (used as a Set).
-      const filePaths = fs.globSync(
-        `${MUSIC_FILES_PATH!}**/*.${SUPPORTED_MUSIC_FILE_GLOB}`,
-      );
-      const knownPathsSet: Set<string> = new Set(
-        databaseEntries.flatMap((entry) =>
-          entry.path === null ? [] : [MUSIC_FILES_PATH! + entry.path],
-        ),
-      );
-      const filePathsSet: Set<string> = new Set(filePaths);
+    resolve: (_root, { sessionId }) =>
+      runMusicFileScan(async () => {
+        const publish = (
+          payload: PubSubSessionPayload<MusicFilesScanOutcomeShape>,
+        ) => pubsub.publish(TOPIC_MUSIC_FILE_SCAN_PROGRESS, payload);
+        const { toAdd, toUpdate, toDelete } = await planMusicFileScan();
+        const total = toAdd.size + toDelete.length + toUpdate.length;
+        const progressObj: MusicFilesScanOutcomeShape = {
+          added: 0,
+          deleted: 0,
+          updated: 0,
+          unchanged: 0,
+          total,
+        };
+        if (sessionId) await publish({ sessionId, data: progressObj });
 
-      const toAdd = setDifference(filePathsSet, knownPathsSet);
-      const toUpdate = setIntersect(knownPathsSet, filePathsSet);
-      const toDelete = setDifference(knownPathsSet, filePathsSet);
+        if (toDelete.length) {
+          await db.delete(MusicFiles).where(inArray(MusicFiles.path, toDelete));
+        }
 
-      const total = toAdd.size + toDelete.size + toUpdate.size;
-      const progressObj: MusicFilesScanOutcomeShape = {
-        added: 0,
-        deleted: 0,
-        updated: 0,
-        unchanged: 0,
-        total,
-      };
-      if (sessionId) await publish({ sessionId, data: progressObj });
+        console.log("entries deleted.");
+        progressObj.deleted = toDelete.length;
+        if (sessionId) await publish({ sessionId, data: progressObj });
 
-      console.log(
-        `toAdd: ${toAdd.size}, toUpdate: ${toUpdate.size}, toDelete: ${toDelete.size}`,
-      );
+        const limit = pLimit(10);
 
-      if (toDelete.size && !dryRun) {
-        await db.delete(MusicFiles).where(
-          inArray(
-            MusicFiles.path,
-            [...toDelete].map((p) => p.replace(MUSIC_FILES_PATH!, "")),
-          ),
-        );
-      }
+        if (toAdd.size) {
+          const entriesToAdd = await limit.map(toAdd, (filePath) =>
+            buildSongEntry(fullPathOf(filePath)),
+          );
 
-      console.log("entries deleted.");
-      progressObj.deleted = toDelete.size;
-      if (sessionId) await publish({ sessionId, data: progressObj });
+          console.log("entries_to_add done.");
 
-      const limit = pLimit(10);
+          const now = new Date();
+          const insertionResults = await limit.map(
+            entriesToAdd,
+            async (built) => {
+              const filePath = built.values.path;
+              if (typeof filePath !== "string") {
+                throw new Error("Scanned music file path is missing.");
+              }
+              let fileId: number;
+              try {
+                const inserted = await db.insert(MusicFiles).values({
+                  ...built.values,
+                  creationDate: now,
+                  updatedOn: now,
+                });
+                fileId = inserted[0].insertId;
+              } catch (error) {
+                if (!isDuplicateEntry(error)) throw error;
+                const existing = await db.query.MusicFiles.findFirst({
+                  columns: { path: true },
+                  where: eq(MusicFiles.path, filePath),
+                });
+                if (existing?.path !== filePath) throw error;
+                return false;
+              }
+              if (built.playlistSlugs.length > 0)
+                await replaceFilePlaylists(fileId, built.playlistSlugs);
+              return true;
+            },
+          );
+          const added = insertionResults.filter(Boolean).length;
+          progressObj.added += added;
+          progressObj.unchanged += insertionResults.length - added;
+        }
 
-      if (!dryRun) {
-        const entriesToAdd = await limit.map(toAdd, (filePath) =>
-          buildSongEntry(filePath),
-        );
+        console.log("entries added.");
 
-        console.log("entries_to_add done.");
-
-        const now = new Date();
-        const insertionResults = await limit.map(entriesToAdd, async (built) => {
-          const filePath = built.values.path;
-          if (typeof filePath !== "string") {
-            throw new Error("Scanned music file path is missing.");
-          }
-          let fileId: number;
-          try {
-            const inserted = await db.insert(MusicFiles).values({
-              ...built.values,
-              creationDate: now,
-              updatedOn: now,
-            });
-            fileId = inserted[0].insertId;
-          } catch (error) {
+        if (toUpdate.length) {
+          await limit.map(toUpdate, async (entry) => {
+            const updated = await updateSongEntry(entry);
+            if (!updated) progressObj.unchanged++;
+            else progressObj.updated++;
             if (
-              !(
-                error instanceof Error &&
-                "code" in error &&
-                error.code === "ER_DUP_ENTRY"
-              )
-            ) {
-              throw error;
-            }
-            const existing = await db.query.MusicFiles.findFirst({
-              columns: { id: true },
-              where: eq(MusicFiles.path, filePath),
-            });
-            if (!existing) {
-              throw new Error("Concurrent music file enrollment failed.");
-            }
-            return false;
-          }
-          if (built.playlistSlugs.length > 0)
-            await replaceFilePlaylists(fileId, built.playlistSlugs);
-          return true;
-        });
-        const added = insertionResults.filter(Boolean).length;
-        progressObj.added += added;
-        progressObj.unchanged += insertionResults.length - added;
-      }
+              sessionId &&
+              (progressObj.updated + progressObj.unchanged) % 10 === 0
+            )
+              if (sessionId) await publish({ sessionId, data: progressObj });
+          });
+        }
+        if (sessionId) await publish({ sessionId, data: progressObj });
 
-      console.log("entries added.");
+        console.log("entries updated.");
 
-      const toUpdateEntries = databaseEntries.filter(
-        (entry) =>
-          entry.path !== null && toUpdate.has(MUSIC_FILES_PATH! + entry.path),
-      );
-
-      console.log("to Update Entries", toUpdateEntries.length);
-
-      if (!dryRun) {
-        await limit.map(toUpdateEntries, async (entry) => {
-          const updated = await updateSongEntry(entry);
-          if (!updated) progressObj.unchanged++;
-          else progressObj.updated++;
-          if (
-            sessionId &&
-            (progressObj.updated + progressObj.unchanged) % 10 === 0
-          )
-            if (sessionId) await publish({ sessionId, data: progressObj });
-        });
-      }
-      if (sessionId) await publish({ sessionId, data: progressObj });
-
-      console.log("entries updated.");
-
-      return progressObj;
-    },
+        return progressObj;
+      }),
   }),
 );
 
@@ -287,36 +233,37 @@ builder.mutationField("scanByPath", (t) =>
         description: "Path to scan relative to MUSIC_DATA_PATH.",
       }),
     },
-    resolve: async (_root, { path }) => {
-      const fullPath = Path.resolve(MUSIC_FILES_PATH!, path);
-      if (fs.existsSync(fullPath)) {
-        const file = await db.query.MusicFiles.findFirst({
-          where: eq(MusicFiles.path, path),
-        });
-        let fileId: number;
-        if (!file) {
-          const built = await buildSongEntry(fullPath);
-          const now = new Date();
-          const inserted = await db.insert(MusicFiles).values({
-            ...built.values,
-            creationDate: now,
-            updatedOn: now,
+    resolve: (_root, { path }) =>
+      runMusicFileScan(async () => {
+        const fullPath = Path.resolve(MUSIC_FILES_PATH!, path);
+        if (fs.existsSync(fullPath)) {
+          const file = await db.query.MusicFiles.findFirst({
+            where: eq(MusicFiles.path, path),
           });
-          fileId = inserted[0].insertId;
-          if (built.playlistSlugs.length > 0)
-            await replaceFilePlaylists(fileId, built.playlistSlugs);
+          let fileId: number;
+          if (!file) {
+            const built = await buildSongEntry(fullPath);
+            const now = new Date();
+            const inserted = await db.insert(MusicFiles).values({
+              ...built.values,
+              creationDate: now,
+              updatedOn: now,
+            });
+            fileId = inserted[0].insertId;
+            if (built.playlistSlugs.length > 0)
+              await replaceFilePlaylists(fileId, built.playlistSlugs);
+          } else {
+            fileId = file.id;
+            await updateSongEntry(file);
+          }
+          return (await db.query.MusicFiles.findFirst({
+            where: eq(MusicFiles.id, fileId),
+          }))!;
         } else {
-          fileId = file.id;
-          await updateSongEntry(file);
+          await db.delete(MusicFiles).where(eq(MusicFiles.path, path));
+          return null;
         }
-        return (await db.query.MusicFiles.findFirst({
-          where: eq(MusicFiles.id, fileId),
-        }))!;
-      } else {
-        await db.delete(MusicFiles).where(eq(MusicFiles.path, path));
-        return null;
-      }
-    },
+      }),
   }),
 );
 
