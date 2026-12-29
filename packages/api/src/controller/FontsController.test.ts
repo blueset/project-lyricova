@@ -1,4 +1,16 @@
-import { describe, expect, it, beforeAll, afterAll, beforeEach } from "vitest";
+import {
+  describe,
+  expect,
+  it,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  vi,
+} from "vitest";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { brotliCompressSync, constants } from "node:zlib";
 import express from "express";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -6,7 +18,11 @@ import type { AddressInfo } from "node:net";
 import { FontsController } from "./FontsController.js";
 import { FONT_MANIFEST } from "../fonts/manifest.js";
 import { __clearFontCacheForTests } from "../fonts/server.js";
-import { __clearCoverageCacheForTests } from "../fonts/coverage.js";
+import {
+  __clearCoverageCacheForTests,
+  coverageRangesFromFontBuffer,
+} from "../fonts/coverage.js";
+import { SubsetCache } from "../fonts/subsetCache.js";
 
 /**
  * Spins up a real (ephemeral, localhost-only) Express server hosting just
@@ -18,12 +34,15 @@ import { __clearCoverageCacheForTests } from "../fonts/coverage.js";
  */
 let server: Server;
 let baseUrl: string;
+let directory: string;
 
 beforeAll(async () => {
   const app = express();
+  app.use(express.json());
   const apiRouter = express.Router();
   app.use("/api", apiRouter);
-  const controller = new FontsController();
+  directory = await mkdtemp(join(tmpdir(), "font-test-"));
+  const controller = new FontsController(new SubsetCache(directory));
   apiRouter.use("/fonts", controller.router);
 
   await new Promise<void>((resolve) => {
@@ -33,8 +52,9 @@ beforeAll(async () => {
   baseUrl = `http://127.0.0.1:${port}/api/fonts`;
 });
 
-afterAll(() => {
+afterAll(async () => {
   server.close();
+  await rm(directory, { recursive: true });
 });
 
 beforeEach(() => {
@@ -139,19 +159,6 @@ describe("GET /api/fonts/:fontId", () => {
     },
   );
 
-  it.each([
-    "source-han-sans-jp-vf",
-    "source-han-sans-sc-vf",
-    "source-han-sans-tc-vf",
-  ])("serves the region subset %s as a raw OTTO OTF", async (id) => {
-    const response = await fetch(`${baseUrl}/${id}`);
-    expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toBe("font/otf");
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    expect(String.fromCharCode(...bytes.subarray(0, 4))).toBe("OTTO");
-    expect(bytes.byteLength).toBeGreaterThan(1024 * 1024);
-  });
-
   it("returns 404 with a JSON error for unknown ids without leaking filesystem details", async () => {
     const response = await fetch(`${baseUrl}/does-not-exist`);
     expect(response.status).toBe(404);
@@ -217,6 +224,100 @@ describe("GET /api/fonts/:fontId", () => {
   });
 });
 
+describe("POST /api/fonts/:fontId/subset", () => {
+  const shs = "source-han-sans-vf-otf";
+  const request = (id: string, codepoints: unknown) =>
+    fetch(`${baseUrl}/${id}/subset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ codepoints }),
+    });
+
+  it("returns a cached pan-CJK subset for equivalent repertoires", async () => {
+    const before = await readdir(directory);
+    const points = [..."桜あ简體한𠢕"].map((c) => c.codePointAt(0)!);
+    const [a, b] = await Promise.all([
+      request(shs, points),
+      request(shs, [...points, ...points].reverse()),
+    ]);
+    expect(a.status).toBe(200);
+    expect(a.headers.get("content-type")).toBe("font/otf");
+    expect(a.headers.get("x-subset-revision")).toMatch(/^[a-f0-9]{64}$/);
+    const bytes = Buffer.from(await a.arrayBuffer());
+    expect(bytes.equals(Buffer.from(await b.arrayBuffer()))).toBe(true);
+    expect(await readdir(directory)).toHaveLength(before.length + 1);
+    const ranges = coverageRangesFromFontBuffer(bytes);
+    for (const cp of points)
+      expect(ranges.some(([a, b]) => cp >= a && cp <= b)).toBe(true);
+  });
+
+  it("keeps a 200-character variable subset under 150 KiB with API compression", async () => {
+    const points = [
+      ...Array.from({ length: 70 }, (_, i) => 0x3041 + i),
+      ...Array.from({ length: 130 }, (_, i) => 0x4e00 + ((i * 237) % 20990)),
+    ];
+    const response = await request(shs, points);
+    expect(response.status).toBe(200);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const ranges = coverageRangesFromFontBuffer(bytes);
+    expect(
+      points.every((cp) => ranges.some(([a, b]) => a <= cp && cp <= b)),
+    ).toBe(true);
+    const compressed = brotliCompressSync(bytes, {
+      params: { [constants.BROTLI_PARAM_QUALITY]: 4 },
+    });
+    expect(compressed.length).toBeLessThan(150 * 1024);
+  });
+
+  it.each([
+    ["plangothic-p1-regular-ttf", 0x20000],
+    ["plangothic-p2-regular-ttf", 0x30000],
+  ] as const)("subsets supplementary-plane glyphs from %s", async (id, cp) => {
+    const response = await request(id, [cp]);
+    expect(response.headers.get("content-type")).toBe("font/ttf");
+    expect(
+      coverageRangesFromFontBuffer(Buffer.from(await response.arrayBuffer())),
+    ).toEqual([[cp, cp]]);
+  });
+
+  it("rejects unapproved sources, non-scalars and empty or oversized repertoires", async () => {
+    for (const id of ["inter-variable-ttf", "missing"]) {
+      expect((await request(id, [65])).status).toBe(404);
+    }
+    for (const invalid of [
+      [],
+      "漢",
+      [0xd800],
+      [0x110000],
+      [-1],
+      [65.1],
+      [0x1f600],
+      Array(8193).fill(65),
+    ]) {
+      expect((await request(shs, invalid)).status).toBe(400);
+    }
+  });
+
+  it("coalesces cold generation and evicts by bytes across memory and disk", async () => {
+    const dir = join(directory, "lru");
+    const cache = new SubsetCache(dir, 4, 8);
+    const generate = vi.fn(async () => Buffer.alloc(4));
+    const [a, b, c] = ["a", "b", "c"].map((k) => k.repeat(64));
+    await Promise.all([cache.get(a, generate), cache.get(a, generate)]);
+    await cache.get(a, generate);
+    expect(generate).toHaveBeenCalledTimes(1);
+    await cache.get(b, generate);
+    await cache.get(a, generate);
+    await cache.get(c, generate);
+    expect(generate).toHaveBeenCalledTimes(3);
+    const restarted = new SubsetCache(dir, 4, 8);
+    await restarted.get(a, generate);
+    expect(generate).toHaveBeenCalledTimes(3);
+    await restarted.get(b, generate);
+    expect(generate).toHaveBeenCalledTimes(4);
+  });
+});
+
 describe("GET /api/fonts/coverage", () => {
   it("returns per-font coverage ranges with a revalidating ETag, not a 404", async () => {
     const response = await fetch(`${baseUrl}/coverage`);
@@ -239,29 +340,6 @@ describe("GET /api/fonts/coverage", () => {
         expect(start).toBeGreaterThan(previousEnd + 1);
         previousEnd = end;
       }
-    }
-  });
-
-  it("reports the region subsets' representative characters", async () => {
-    const response = await fetch(`${baseUrl}/coverage`);
-    const body = (await response.json()) as {
-      fonts: Array<{ id: string; ranges: Array<[number, number]> }>;
-    };
-    const rangesFor = (id: string) =>
-      body.fonts.find((f) => f.id === id)!.ranges;
-    const covers = (id: string, ch: string) =>
-      rangesFor(id).some(
-        ([s, e]) => ch.codePointAt(0)! >= s && ch.codePointAt(0)! <= e,
-      );
-
-    for (const ch of "桜あア") {
-      expect(covers("source-han-sans-jp-vf", ch)).toBe(true);
-    }
-    for (const ch of "简体汉") {
-      expect(covers("source-han-sans-sc-vf", ch)).toBe(true);
-    }
-    for (const ch of "繁體漢") {
-      expect(covers("source-han-sans-tc-vf", ch)).toBe(true);
     }
   });
 

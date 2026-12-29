@@ -125,18 +125,26 @@ function getFontManager(): GlyphFontManager {
 }
 
 /**
- * Resolves the minimal coverage-driven font selection for `text` through the
- * real {@link GlyphFontManager}, fetching (once) only the fonts that text
- * needs. Returns the selected manifest ids in fallback order.
+ * Treat each sample as a document and shape with its actual subset IDs.
  */
-export async function prepareText(
-  text: string,
-): Promise<{ fontManifestIds: string[]; fontIds: number[] }> {
+export async function prepareText(text: string) {
   await ensureRuntime();
-  const selection = await getFontManager().ensureFontsFor(text);
+  const manager = getFontManager();
+  await manager.prepareDocument(text);
+  const selection = await manager.ensureFontsFor(text);
+  const shaper = getShaper();
+  const layout = shaper.layoutParagraph({
+    text,
+    fontIds: selection.fontIds,
+    fontSize: 40,
+    features: ["palt=1"],
+    variations: ["wght=600", "opsz=40"],
+  });
   return {
-    fontManifestIds: [...selection.fontManifestIds],
-    fontIds: [...selection.fontIds],
+    ...selection,
+    fontCount: shaper.fontCount(),
+    missing: layout.missingFontRanges,
+    clusters: layout.lines.flatMap((line) => line.clusters).length,
   };
 }
 

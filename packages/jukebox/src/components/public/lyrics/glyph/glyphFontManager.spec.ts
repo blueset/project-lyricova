@@ -5,7 +5,7 @@ import {
   type FontCoverageResponse,
   type FontRegisteringShaper,
 } from "./glyphFontManager";
-import { GlyphFontLoadError } from "./fontLoader";
+import { GlyphFontLoadError, SUBSET_FONT_IDS } from "./fontLoader";
 
 // ---------------------------------------------------------------------------
 // Fakes: no network, no WASM.
@@ -13,6 +13,7 @@ import { GlyphFontLoadError } from "./fontLoader";
 
 /** A fake shaper that hands out incremental, stable ids and counts registrations. */
 class FakeShaper implements FontRegisteringShaper {
+  removeFont = vi.fn(() => true);
   readonly registered: Uint8Array[] = [];
   failFor = new Set<Uint8Array>();
 
@@ -118,6 +119,107 @@ function makeHarness(
 // ---------------------------------------------------------------------------
 // Selection
 // ---------------------------------------------------------------------------
+
+describe("GlyphFontManager document subsets", () => {
+  const [han, p1, p2] = SUBSET_FONT_IDS;
+  function setup() {
+    const shaper = new FakeShaper();
+    const fetchBytes = vi.fn(async () => new Uint8Array([1]));
+    const response = () =>
+      new Response(new Uint8Array([2]), {
+        headers: { "X-Subset-Revision": "current" },
+      });
+    const fetchImpl = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) => response(),
+    );
+    const manager = new GlyphFontManager({
+      shaper,
+      fontManifestIds: [LATIN, ...SUBSET_FONT_IDS],
+      fetchCoverage: async () => ({
+        fonts: [
+          { id: LATIN, ranges: [[0x20, 0x7e]] },
+          {
+            id: han,
+            ranges: [
+              [0x3040, 0x309f],
+              [0x4e00, 0x9fff],
+            ],
+            subsetRevision: "current",
+          },
+          {
+            id: p1,
+            ranges: [
+              [0x4e00, 0x9fff],
+              [0x20000, 0x20000],
+            ],
+            subsetRevision: "current",
+          },
+          { id: p2, ranges: [[0x30000, 0x30000]], subsetRevision: "current" },
+        ],
+      }),
+      fetchBytes,
+      fetchImpl,
+    });
+    return { manager, shaper, fetchImpl, fetchBytes, response };
+  }
+
+  it("requests one sorted repertoire per needed face, preserving IVS and composed kana", async () => {
+    const { manager, fetchImpl, fetchBytes, shaper } = setup();
+    await manager.prepareDocument("A桜桜\nか\u3099\n葛\u{e0100}\n𰀀");
+    expect(
+      fetchImpl.mock.calls.map(([url, init]) => [
+        url,
+        JSON.parse(String(init?.body)).codepoints,
+      ]),
+    ).toEqual([
+      [
+        `/api/fonts/${han}/subset`,
+        [0x304b, 0x304c, 0x3099, 0x685c, 0x845b, 0xe0100],
+      ],
+      [`/api/fonts/${p2}/subset`, [0x30000]],
+    ]);
+    const first = await manager.ensureFontsFor("A桜");
+    await manager.ensureFontsFor("桜");
+    await manager.escalateFallback();
+    expect(fetchBytes.mock.calls).toEqual([[LATIN]]);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    await manager.prepareDocument("ABC😀");
+    expect(shaper.removeFont).toHaveBeenCalledTimes(2);
+    expect((await manager.ensureFontsFor("A")).fontIds).toEqual([
+      first.fontIds[0],
+    ]);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("never registers a late subset on a different song", async () => {
+    const { manager, fetchImpl, response, shaper } = setup();
+    const delayed = Promise.withResolvers<Response>();
+    fetchImpl.mockReturnValueOnce(delayed.promise);
+    const old = manager.prepareDocument("桜");
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+    await manager.prepareDocument("夜");
+    delayed.resolve(response());
+    await expect(old).rejects.toMatchObject({ name: "AbortError" });
+    expect(shaper.registered).toHaveLength(1);
+    expect((await manager.ensureFontsFor("夜")).fontIds).toEqual([1]);
+  });
+
+  it("rejects a stale subset revision without falling back to the full font", async () => {
+    const { manager, fetchImpl, fetchBytes, shaper } = setup();
+    fetchImpl.mockResolvedValueOnce(
+      new Response(new Uint8Array([2]), {
+        headers: { "X-Subset-Revision": "previous" },
+      }),
+    );
+    await expect(manager.prepareDocument("桜")).rejects.toBeInstanceOf(
+      GlyphFontLoadError,
+    );
+    expect(shaper.registered).toHaveLength(0);
+    expect(fetchBytes).not.toHaveBeenCalled();
+    await manager.prepareDocument("夜");
+    expect(shaper.registered).toHaveLength(1);
+  });
+});
 
 describe("GlyphFontManager.ensureFontsFor selection", () => {
   it("selects only the Latin fallback for Latin-only text", async () => {

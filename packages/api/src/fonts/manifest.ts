@@ -38,9 +38,9 @@ export interface FontManifestEntry {
     | "lao"
     | "devanagari"
     | "hebrew"
-    | "arabic"
-    | "simplified-chinese"
-    | "traditional-chinese";
+    | "arabic";
+  /** SHA-256 of an approved subset source. Checked against the binary in tests. */
+  subsetSha256?: string;
   /**
    * True for formats every consumer, including the WASM glyph renderer,
    * can read directly. OTF/TTF are `true`; WOFF2 is `false`.
@@ -103,11 +103,13 @@ export const FONT_MANIFEST = [
     eagerFetch: true,
   },
   {
-    // Full Source Han Sans variable OTF, decompressed from the repository's
-    // WOFF2 copy so the glyph renderer can consume the raw SFNT bytes.
+    // Adobe 2.005R, Variable/OTF/SourceHanSans-VF.otf (Japanese default,
+    // pan-CJK coverage and localized forms). Separate from the CSS WOFF2s.
     // Licensed under the SIL Open Font License 1.1; see SourceHanSans-OFL.txt.
     id: "source-han-sans-vf-otf",
     fileName: "SourceHanSans-VF.otf",
+    subsetSha256:
+      "64dce85b299aa9cdbf03b2cbb9fb75472035498ef37bbb7e3285ea579f831f85",
     contentType: "font/otf",
     family: "Source Han Sans VF",
     script: "japanese",
@@ -121,6 +123,8 @@ export const FONT_MANIFEST = [
     // Plangothic-OFL.txt.
     id: "plangothic-p1-regular-ttf",
     fileName: "PlangothicP1-Regular.ttf",
+    subsetSha256:
+      "550b5d0775b15405946b18f4843df439a51e69508d7e6778d94c1f7a53dc5ad6",
     contentType: "font/ttf",
     family: "PlanGothic P1",
     script: "han-latin",
@@ -134,6 +138,8 @@ export const FONT_MANIFEST = [
     // Plangothic-OFL.txt.
     id: "plangothic-p2-regular-ttf",
     fileName: "PlangothicP2-Regular.ttf",
+    subsetSha256:
+      "681933370adfe0fc7253f77735275a82fea09fe4f8adba907bdeb46c110daf8f",
     contentType: "font/ttf",
     family: "PlanGothic P2",
     script: "han-latin",
@@ -197,44 +203,6 @@ export const FONT_MANIFEST = [
     script: "arabic",
     rawSfnt: true,
     eagerFetch: true,
-  },
-  {
-    // Adobe's *official* region-specific subset variable font (Japan), taken
-    // verbatim from the source-han-sans `release` branch
-    // (Variable/OTF/Subset/SourceHanSansJP-VF.otf, Fonts Version 2.005R) so a
-    // client can lazily fetch only the region font a run of text needs
-    // instead of the ~30 MB full VF. Raw SFNT with the wght axis and the
-    // OpenType features the renderer relies on (incl. palt). Licensed under
-    // the SIL Open Font License 1.1; see SourceHanSans-OFL.txt.
-    id: "source-han-sans-jp-vf",
-    fileName: "SourceHanSansJP-VF.otf",
-    contentType: "font/otf",
-    family: "Source Han Sans JP VF",
-    script: "japanese",
-    rawSfnt: true,
-    eagerFetch: false,
-  },
-  {
-    // Adobe's official region-specific subset variable font for Simplified
-    // Chinese (CN). See the JP entry above for provenance/licensing.
-    id: "source-han-sans-sc-vf",
-    fileName: "SourceHanSansCN-VF.otf",
-    contentType: "font/otf",
-    family: "Source Han Sans CN VF",
-    script: "simplified-chinese",
-    rawSfnt: true,
-    eagerFetch: false,
-  },
-  {
-    // Adobe's official region-specific subset variable font for Traditional
-    // Chinese (TW). See the JP entry above for provenance/licensing.
-    id: "source-han-sans-tc-vf",
-    fileName: "SourceHanSansTW-VF.otf",
-    contentType: "font/otf",
-    family: "Source Han Sans TW VF",
-    script: "traditional-chinese",
-    rawSfnt: true,
-    eagerFetch: false,
   },
 ] as const satisfies readonly FontManifestEntry[];
 

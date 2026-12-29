@@ -55,7 +55,7 @@ const latinFontPath = resolve(
 );
 const productionJapaneseFontPath = resolve(
   glyphRendererDir,
-  "../api/src/fonts/SourceHanSansJP-VF.otf",
+  "../api/src/fonts/SourceHanSans-VF.otf",
 );
 
 describe.skipIf(SKIP_WASM_INTEGRATION)(

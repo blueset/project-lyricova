@@ -37,11 +37,11 @@ export function createGlyphShaper(): GlyphShaper {
 /**
  * The deterministic base + ruby font fallback chain, in first-match-wins
  * order. Selection is coverage-driven ({@link GlyphFontManager}): a font is
- * only fetched when a line's text actually needs it, so the multi-megabyte
- * Source Han members below are downloaded lazily (often never), not on mount.
+ * only fetched when needed. CJK subsets cover the entire song, other fonts
+ * load lazily per line.
  *
  * The order is Latin → Thai → Lao → Devanagari → Hebrew → Arabic → the Source
- * Han region subsets (JP, SC, TC) → full Source Han → PlanGothic P1 →
+ * Han subset for the document → PlanGothic P1 →
  * PlanGothic P2:
  *
  * 1. `inter-variable-ttf` — Latin/Greek/Cyrillic variable fallback (~859 KiB);
@@ -60,24 +60,20 @@ export function createGlyphShaper(): GlyphShaper {
  * 6. `noto-sans-arabic-vf-ttf` — Arabic shaping and outlines (~825 KiB).
  *    These script fallbacks are coverage-selected, so their relative positions
  *    are functionally neutral for script-specific glyphs.
- * 7. `source-han-sans-jp-vf` — Adobe's official Japanese region subset of
- *    Source Han Sans (~8.0 MiB).
- * 8. `source-han-sans-sc-vf` — official Simplified Chinese (CN) region subset
- *    (~14.9 MiB).
- * 9. `source-han-sans-tc-vf` — official Traditional Chinese (TW) region subset
- *    (~10.0 MiB).
- * 10. `source-han-sans-vf-otf` — full Source Han Sans variable OTF (~29.3 MiB),
- *    the broad Han/kana/Hangul fallback for codepoints the region subsets miss.
- * 11. `plangothic-p1-regular-ttf` — PlanGothic Plane 1 static TTF
- *     (~19.5 MiB), extending Han coverage beyond Source Han.
- * 12. `plangothic-p2-regular-ttf` — PlanGothic Plane 2 static TTF
- *     (~11.9 MiB), the terminal fallback for later supplementary-plane Han.
+ * 7–9. The pan-CJK Source Han Sans VF and two PlanGothic faces are
+ *    subset on demand, never fetched whole by the lyrics renderers.
  *
  * The renderer shapes every member with OpenType `palt=1`, `wght=600` and an
  * `opsz` that tracks the rendered size (see `fontVariations.ts`). Axis ranges
  * differ per face - Inter's `opsz` is 14-32, Mona's was 0-100 - so the real
  * size is passed and each face clamps it to its own range.
  */
+export const SUBSET_FONT_IDS = [
+  "source-han-sans-vf-otf",
+  "plangothic-p1-regular-ttf",
+  "plangothic-p2-regular-ttf",
+] as const;
+
 export const GLYPH_FONT_MANIFEST_IDS = [
   "inter-variable-ttf",
   "noto-sans-thai-looped-vf-ttf",
@@ -85,12 +81,7 @@ export const GLYPH_FONT_MANIFEST_IDS = [
   "noto-sans-devanagari-vf-ttf",
   "noto-sans-hebrew-vf-ttf",
   "noto-sans-arabic-vf-ttf",
-  "source-han-sans-jp-vf",
-  "source-han-sans-sc-vf",
-  "source-han-sans-tc-vf",
-  "source-han-sans-vf-otf",
-  "plangothic-p1-regular-ttf",
-  "plangothic-p2-regular-ttf",
+  ...SUBSET_FONT_IDS,
 ] as const;
 
 export type GlyphFontManifestId = (typeof GLYPH_FONT_MANIFEST_IDS)[number];

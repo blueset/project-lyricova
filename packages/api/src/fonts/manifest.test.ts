@@ -17,9 +17,6 @@ describe("FONT_MANIFEST", () => {
         "plangothic-p1-regular-ttf",
         "plangothic-p2-regular-ttf",
         "source-han-sans-vf-otf",
-        "source-han-sans-jp-vf",
-        "source-han-sans-sc-vf",
-        "source-han-sans-tc-vf",
       ].sort(),
     );
   });
@@ -52,9 +49,6 @@ describe("FONT_MANIFEST", () => {
       "plangothic-p1-regular-ttf": false,
       "plangothic-p2-regular-ttf": false,
       "source-han-sans-vf-otf": false,
-      "source-han-sans-jp-vf": false,
-      "source-han-sans-sc-vf": false,
-      "source-han-sans-tc-vf": false,
     });
   });
 
@@ -67,7 +61,7 @@ describe("FONT_MANIFEST", () => {
           contentType: expect.any(String),
           family: expect.any(String),
           script: expect.stringMatching(
-            /^(latin|japanese|han-latin|thai|lao|devanagari|hebrew|arabic|simplified-chinese|traditional-chinese)$/,
+            /^(latin|japanese|han-latin|thai|lao|devanagari|hebrew|arabic)$/,
           ),
           rawSfnt: expect.any(Boolean),
           eagerFetch: expect.any(Boolean),

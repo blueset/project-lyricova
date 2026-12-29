@@ -142,7 +142,7 @@ export function GlyphCanvasLyrics(props: Props) {
   // host one <GlyphRuntimeProvider> around many rows and render the inner
   // component directly, so the runtime is shared across rows.
   return (
-    <GlyphRuntimeProvider>
+    <GlyphRuntimeProvider lyrics={props.lyrics}>
       <GlyphCanvasLyricsInner {...props} />
     </GlyphRuntimeProvider>
   );
@@ -355,11 +355,7 @@ function GlyphCanvasLyricsInner({ lyrics, transLangIdx }: Props) {
     draw(snapshotRef.current);
   }, [runtimeVersion, draw]);
 
-  // New lyrics / new language: drop the local translation measurement cache, and
-  // tell the runtime this is a new document. Registered fonts and their coverage
-  // stay (content-addressed and expensive to refetch), but the escalation
-  // attempts, the non-fatal escalation error and the document-level ruby anchors
-  // all belong to the *previous* document and must not leak into this one.
+  // Reset measurements independently of the document's font repertoire.
   useEffect(() => {
     translationCacheRef.current.clear();
     resetDocument();
@@ -405,7 +401,11 @@ function GlyphCanvasLyricsInner({ lyrics, transLangIdx }: Props) {
       data-testid="glyph-canvas-root"
       data-status={status}
     >
-      <canvas ref={canvasRef} className="absolute inset-0 size-full" />
+      <canvas
+        ref={canvasRef}
+        hidden={status !== "ready"}
+        className="absolute inset-0 size-full"
+      />
       {status === "loading" && (
         <Overlay testId="glyph-canvas-loading">Loading glyph renderer…</Overlay>
       )}

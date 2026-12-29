@@ -82,7 +82,7 @@ export function RingollCanvasLyrics({
   // shaper / font manager / layout cache around the inner component, so the many
   // per-row canvases share a single copy instead of each initializing WASM.
   return (
-    <GlyphRuntimeProvider loadAllFontsOnError={false}>
+    <GlyphRuntimeProvider lyrics={lyrics} loadAllFontsOnError={false}>
       <RingollCanvasLyricsInner lyrics={lyrics} transLangIdx={transLangIdx} />
     </GlyphRuntimeProvider>
   );
@@ -108,9 +108,7 @@ function RingollCanvasLyricsInner({
     [segments],
   );
 
-  // New document: drop the runtime's per-document derived state (escalation
-  // attempts, the document-level ruby anchors, the layout cache). The
-  // content-addressed fonts and their coverage stay registered.
+  // Reset layout state even for edits that leave the font repertoire intact.
   const { resetDocument } = runtime;
   useEffect(() => {
     resetDocument();

@@ -3,6 +3,7 @@ import { open } from "node:fs/promises";
 
 import { FONT_MANIFEST } from "./manifest.js";
 import { resolveFontFilePath } from "./server.js";
+import { subsetRevision, subsetToolVersion } from "./subset.js";
 
 /**
  * Server-only cmap parser + coverage index backing
@@ -31,6 +32,7 @@ export type CodepointRange = [number, number];
 export interface FontCoverage {
   id: string;
   ranges: CodepointRange[];
+  subsetRevision?: string;
 }
 
 export interface CoveragePayload {
@@ -280,9 +282,17 @@ export async function getFontCoverage(): Promise<CoverageResult> {
 
   const load = (async () => {
     const fonts: FontCoverage[] = [];
+    const version = await subsetToolVersion().catch((error) => {
+      // A missing subsetter must not prevent Latin and other whole-font loads.
+      console.error("CJK font subsetting unavailable", error);
+    });
     for (const entry of FONT_MANIFEST) {
       const ranges = await readFontCoverageRanges(resolveFontFilePath(entry));
-      fonts.push({ id: entry.id, ranges });
+      const font: FontCoverage = { id: entry.id, ranges };
+      if (version && "subsetSha256" in entry) {
+        font.subsetRevision = subsetRevision(entry.subsetSha256, version);
+      }
+      fonts.push(font);
     }
     const payload: CoveragePayload = { fonts };
     const json = JSON.stringify(payload);

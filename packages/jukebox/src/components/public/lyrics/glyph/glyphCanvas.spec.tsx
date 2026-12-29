@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // below (which is hoisted above imports) can wire them into every constructed
 // instance while each test still drives them directly.
 const managerMocks = vi.hoisted(() => ({
+  prepareDocument: vi.fn(async (_text: string) => {}),
   ensureFontsFor: vi.fn(),
   escalateFallback: vi.fn(),
   hasUnregisteredCoverageFor: vi.fn(),
@@ -19,9 +20,6 @@ const DEMO_CHAIN = [
   "noto-sans-devanagari-vf-ttf",
   "noto-sans-hebrew-vf-ttf",
   "noto-sans-arabic-vf-ttf",
-  "source-han-sans-jp-vf",
-  "source-han-sans-sc-vf",
-  "source-han-sans-tc-vf",
   "source-han-sans-vf-otf",
   "plangothic-p1-regular-ttf",
   "plangothic-p2-regular-ttf",
@@ -38,6 +36,8 @@ vi.mock("./fontLoader", () => ({
 
 vi.mock("./glyphFontManager", () => ({
   GlyphFontManager: class {
+    prepareDocument = managerMocks.prepareDocument;
+    dispose = vi.fn();
     chain = DEMO_CHAIN;
     ensureFontsFor = managerMocks.ensureFontsFor;
     escalateFallback = managerMocks.escalateFallback;
@@ -153,6 +153,7 @@ function status(): string | null {
 }
 
 beforeEach(() => {
+  managerMocks.prepareDocument.mockClear();
   managerMocks.ensureFontsFor.mockReset();
   managerMocks.escalateFallback.mockReset();
   managerMocks.hasUnregisteredCoverageFor.mockReset();
@@ -204,6 +205,37 @@ describe("GlyphCanvasLyrics lifecycle", () => {
 });
 
 describe("GlyphCanvasLyrics lazy readiness", () => {
+  it("prepares every line and reading, but not translations or timing changes", async () => {
+    const lyrics = makeLyrics("A");
+    const last = makeLyrics("𠀀").lines[0];
+    last.attachments.minor = true;
+    last.attachments.furigana = [
+      { content: "かな", leftIndex: 0, rightIndex: 2 },
+    ];
+    last.attachments.translation = "翻訳";
+    lyrics.lines.push({ ...last, position: 9 });
+    const playerRef = { current: document.createElement("audio") };
+    const view = (document: LyricsKitLyrics) => (
+      <AppContext playerRef={playerRef}>
+        <GlyphCanvasLyrics lyrics={document} />
+      </AppContext>
+    );
+    const { rerender } = render(view(lyrics));
+    await waitFor(() => expect(status()).toBe("ready"));
+    expect(managerMocks.prepareDocument).toHaveBeenCalledWith("A\n𠀀\nかな");
+    rerender(
+      view({
+        ...lyrics,
+        lines: lyrics.lines.map((line) => ({
+          ...line,
+          position: line.position + 1,
+          attachments: { ...line.attachments, translation: "译" },
+        })),
+      }),
+    );
+    expect(managerMocks.prepareDocument).toHaveBeenCalledTimes(1);
+  });
+
   it("reaches ready from just the runtime + manager, without prefetching the chain", async () => {
     // ensureFontsFor never resolves: readiness must not depend on any font.
     managerMocks.ensureFontsFor.mockReturnValue(new Promise(() => {}));
@@ -226,7 +258,7 @@ describe("GlyphCanvasLyrics per-text preparation", () => {
   it("prepares each line's fonts once and lays it out with the returned selection", async () => {
     managerMocks.ensureFontsFor.mockResolvedValue({
       fontIds: [3],
-      fontManifestIds: ["source-han-sans-jp-vf"],
+      fontManifestIds: ["source-han-sans-vf-otf"],
     });
 
     renderWithPlayer();

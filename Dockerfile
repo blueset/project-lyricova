@@ -58,7 +58,7 @@ RUN apt-get update && \
     apt-get install -y \
     mecab=${MECAB_VERSION} libmecab-dev=${MECAB_VERSION} \
     mecab-ipadic-utf8=${IPADIC_VERSION} ffmpeg=${FFMPEG_VERSION} \
-    make curl xz-utils file python3 python3-venv \
+    make curl xz-utils file python3 python3-venv libharfbuzz-bin \
     && rm -rf /var/lib/apt/lists/*
 
 # Seed the expected IPADIC archive and omit -n: that flag updates to git HEAD.
@@ -218,7 +218,7 @@ RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade \
       '?and(?installed,?upgradable,?codename(^trixie-security$))' && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates libatomic1 libstdc++6 procps python3 tzdata \
+      ca-certificates libatomic1 libstdc++6 procps python3 tzdata libharfbuzz-bin \
       mecab=${MECAB_VERSION} mecab-ipadic-utf8=${IPADIC_VERSION} ffmpeg=${FFMPEG_VERSION} && \
     rm -rf /var/lib/apt/lists/*
 

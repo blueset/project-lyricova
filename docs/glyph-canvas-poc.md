@@ -79,9 +79,9 @@ flowchart TD
   subgraph Server["Server-side delivery"]
     WasmRoute["Jukebox Next route<br/>GET /api/glyph-renderer/wasm"]
     ApiProxy["Jukebox /api proxy"]
-    FontRoute["API Express routes<br/>GET /api/fonts/:fontId"]
+    FontRoute["API Express routes<br/>GET /api/fonts/:fontId<br/>POST /api/fonts/:fontId/subset"]
     CoverageRoute["API coverage contract<br/>GET /api/fonts/coverage"]
-    FontFiles["Whitelisted API-owned OTF files"]
+    FontFiles["Whitelisted API-owned OTF/TTF files"]
 
     Bindings --> WasmRoute
     ApiProxy --> FontRoute --> FontFiles
@@ -92,7 +92,7 @@ flowchart TD
     Select["Lyrics module dropdown"]
     Dynamic["Lazy GlyphCanvasLyrics import"]
     Loader["fontLoader.ts"]
-    Manager["glyphFontManager.ts<br/>coverage-driven per-line selection + escalation"]
+    Manager["glyphFontManager.ts<br/>song subsets + per-line selection"]
     Shaper["GlyphShaper WASM instance"]
     Input["Lyrics text + UTF-16 timing/ruby ranges<br/>viewport width + font options"]
     Budoux["BudouX phrase segmentation<br/>JA / zh-Hans / zh-Hant / Thai"]
@@ -108,7 +108,7 @@ flowchart TD
     Loader --> Shaper
     Loader --> Manager
     Manager -->|"fetch coverage once through /api"| ApiProxy
-    Manager -->|"lazily fetch only the fonts a line needs"| ApiProxy
+    Manager -->|"CJK subsets per song, other fonts per line"| ApiProxy
     Manager --> Shaper
     Input --> Budoux --> Layout
     Shaper --> Layout --> Clusters
@@ -152,32 +152,14 @@ order:
    (218,660 bytes).
 3. `noto-sans-lao-looped-vf-ttf` — looped Lao variable font, ~226 KiB
    (231,556 bytes).
-4. `noto-sans-hebrew-vf-ttf` — Hebrew variable font, ~110 KiB
-   (112,640 bytes).
-5. `noto-sans-arabic-vf-ttf` — Arabic variable font, ~825 KiB
-   (844,676 bytes). The script-specific fonts are distributed under the SIL
-   Open Font License 1.1 and selected by coverage.
-6. `source-han-sans-jp-vf` — Adobe's official Japanese (JP) region-specific
-   subset variable font, **~8.0 MiB** (8,423,476 bytes).
-7. `source-han-sans-sc-vf` — official Simplified Chinese (CN) region subset,
-   **~14.9 MiB** (15,636,088 bytes).
-8. `source-han-sans-tc-vf` — official Traditional Chinese (TW) region subset,
-   **~10.0 MiB** (10,495,320 bytes).
-9. `source-han-sans-vf-otf` — full raw Source Han Sans variable OTF, the broad
-   Han/kana/Hangul fallback, **~29.3 MiB** (30,767,092 bytes).
-10. `plangothic-p1-regular-ttf` — PlanGothic P1 static TTF for additional BMP
-    and supplementary-plane Han, **~19.5 MiB** (20,410,664 bytes).
-11. `plangothic-p2-regular-ttf` — PlanGothic P2 static TTF, the terminal
-    fallback for later supplementary-plane Han, **~11.9 MiB** (12,459,248
-    bytes).
-
-The three region subsets are taken verbatim from the
-[Source Han Sans `release` branch](https://github.com/adobe-fonts/source-han-sans/tree/release#region-specific-subset-variable-fonts)
-(`Variable/OTF/Subset/`, Fonts Version 2.005R) rather than generated in-tree,
-so they match Adobe's own region builds. They share a large common Han
-repertoire and differ mainly in region-specific glyph forms; Hangul appears in
-none of them, which is precisely the case the loader escalates to the full VF
-for.
+4. `noto-sans-devanagari-vf-ttf` — Devanagari variable font, ~632 KiB.
+5. `noto-sans-hebrew-vf-ttf` — Hebrew variable font, ~110 KiB.
+6. `noto-sans-arabic-vf-ttf` — Arabic variable font, ~825 KiB.
+7. `source-han-sans-vf-otf` — pan-CJK Source Han Sans variable OTF
+   ([Adobe 2.005R](https://github.com/adobe-fonts/source-han-sans/releases/tag/2.005R),
+   `Variable/OTF/SourceHanSans-VF.otf`).
+8. `plangothic-p1-regular-ttf` — additional BMP and supplementary-plane Han.
+9. `plangothic-p2-regular-ttf` — terminal fallback for later Han extensions.
 
 All Source Han and PlanGothic members are marked `eagerFetch: false`. The
 renderer requests OpenType `palt=1` and variation `wght=600`; static PlanGothic
@@ -185,15 +167,22 @@ faces ignore the unsupported variation request.
 
 ### Lazy, coverage-driven loading
 
-The renderer never eagerly downloads this chain. On mount it only initializes
-the WASM runtime and creates an empty `GlyphShaper` plus a coverage-aware
-`GlyphFontManager` (`glyphFontManager.ts`); it reaches `ready` as soon as those
-exist. Fonts are then fetched **per lyric line**:
-
 - The manager fetches `GET /api/fonts/coverage` **once**. That contract
   declares, per font, the exact UTF-32 codepoint ranges its real `cmap` covers
   (derived server-side by reading only each font's sfnt directory + `cmap`
   table — never the multi-megabyte body).
+- Before layout, `prepareDocument` resolves every grapheme in the song's base
+  lines and furigana, including off-screen and minor lines. It collects the
+  original scalars (including variation selectors) and NFC equivalents for the
+  selected CJK face, without changing the text or its timing offsets. A Latin
+  song needs no CJK request; a mixed Japanese/Chinese/Korean song typically
+  needs one; only missing extensions select PlanGothic P1 and/or P2.
+- The manager requests each needed subset in parallel using
+  `POST /api/fonts/:fontId/subset` with `{ "codepoints": [12354, 26716] }`.
+  The API accepts 1–8192 Unicode scalar values per face, invokes `hb-subset`
+  with bounded concurrency and returns raw SFNT with normal HTTP compression.
+  The subset preserves variable outlines, localized forms and proportional
+  spacing. The renderer still shapes with Japanese as the default language.
 - For each line, `GlyphFontManager.ensureFontsFor(text)` walks the chain and
   fetches only the minimal ordered subset whose declared coverage the line's
   codepoints actually need. Because `draw` is synchronous and media-clock
@@ -204,11 +193,17 @@ exist. Fonts are then fetched **per lyric line**:
   text); on completion the selection is cached, the line's layout is
   invalidated, and the current snapshot is repainted.
 
-The upshot: a Latin-only line downloads only the ~859 KiB Latin font and never
-touches the multi-megabyte CJK members; a Japanese line pulls just the ~8.0 MiB
-JP subset, not the ~29.3 MiB full VF or PlanGothic. Han extensions missing from
-Source Han select only P1 or P2. This is exercised end-to-end by
-`tests/browser/specs/glyph-lazy-fonts.spec.ts`.
+### Subset caching
+
+The source SHA-256, HarfBuzz version and subset options determine each
+`subsetRevision` in coverage. Update the corresponding `subsetSha256` in the
+API manifest when replacing a source binary; tests check the digest. The
+revision and sorted unique code points identify each subset, so timing and
+translation edits do not require new subsets. Neither song IDs nor lyrics
+text appear in URLs. The server coalesces concurrent misses and keeps a
+64 MiB memory cache and a 1 GiB disk cache. Each browser origin uses up to
+128 MiB of Cache Storage when available (HTTPS or localhost). If storage is
+unavailable, the player can still request the subset from the API.
 
 ### Escalation rule
 
@@ -218,13 +213,13 @@ usually means "no chain font can render this" (an emoji, a private-use glyph,
 non-empty `missingFontRanges`, the integration layer escalates **only when it
 is worthwhile**: it consults `GlyphFontManager.hasUnregisteredCoverageFor(text)`
 and, only if that is `true` (some chain font declares coverage but is not yet
-registered), calls `escalateFallback()` to load the remaining chain, then
+registered), calls `escalateFallback()` to load the remaining small faces, then
 re-lays-out. Each text is considered at most once, so escalation can never
 loop, and genuinely uncoverable characters (e.g. emoji) are left as tofu rather
-than triggering a pointless multi-megabyte download. If the coverage route
-itself is unavailable, a line's preparation degrades to loading the whole chain
-so the renderer still draws; the fatal error overlay is surfaced only if that
-fallback also fails. If a _worthwhile_ escalation itself fails to load the
+than triggering a pointless multi-megabyte download. No escalation loads
+a whole CJK font. If coverage or a required subset fails, Glyph Canvas shows
+its error overlay and Ringoll Canvas keeps readable DOM text.
+If a _worthwhile_ escalation itself fails to load the
 broader fallback, the affected line stays as tofu and is not retried (preserving
 the one-attempt-per-text invariant), but the failure is made observable through
 a non-fatal warning banner rather than the fatal overlay — an unrenderable mark
@@ -401,23 +396,10 @@ Jukebox integration layer (`src/components/public/lyrics/glyph/`):
 ### Measured numbers (December 2026, Linux)
 
 - `cargo test`: 90 passing (56 layout + 7 metrics + 10 outline + 17 shaping).
-- Playwright: 83 glyph cases across Chromium, Firefox and emulated mobile Chromium.
+- Playwright: 85 glyph cases across Chromium, Firefox and emulated mobile Chromium.
 - Served WASM binary: 1,150,771 bytes (477,748 gzip), up from 901,659 bytes
   (367,979 gzip). The separate Skrifa scaler trial took 569,268 bytes gzip,
   with identical paths to the shared unhinted outliner in the comparison.
-- Font payloads (all Source Han and PlanGothic members are `eagerFetch: false`
-  and fetched lazily, per line, only when a line's coverage needs them):
-  `inter-variable-ttf` 879,708 bytes,
-  `noto-sans-thai-looped-vf-ttf` 218,660 bytes,
-  `noto-sans-lao-looped-vf-ttf` 231,556 bytes,
-  `noto-sans-hebrew-vf-ttf` 112,640 bytes,
-  `noto-sans-arabic-vf-ttf` 844,676 bytes,
-  `source-han-sans-jp-vf` 8,423,476 bytes (~8.0 MiB),
-  `source-han-sans-sc-vf` 15,636,088 bytes (~14.9 MiB),
-  `source-han-sans-tc-vf` 10,495,320 bytes (~10.0 MiB), and
-  `source-han-sans-vf-otf` 30,767,092 bytes (~29.3 MiB),
-  `plangothic-p1-regular-ttf` 20,410,664 bytes (~19.5 MiB), and
-  `plangothic-p2-regular-ttf` 12,459,248 bytes (~11.9 MiB).
 - Playwright `@smoke` perf budget (`glyph-smoke.spec.ts`, desktop Chromium):
   150 frames, one shaping pass (`shapeCalls === 1`), avg **~0.12 ms/frame**
   (max ~3.3 ms), against a generous 8 ms/frame budget — outline-cache misses

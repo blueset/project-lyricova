@@ -47,11 +47,15 @@ With a canvas per row there is no single "repaint everything" entry point to pus
 The PoC (`glyph/glyphCanvas.tsx`) was migrated onto the same runtime, so there is one
 copy rather than two that drift.
 
-`resetDocument()` clears escalation attempts, the non-fatal escalation error and the
-ruby anchors when the lyrics document changes — registered fonts and their coverage
-survive, since they are content-addressed and expensive to refetch. The provider's
-cleanup calls `shaper.free()`; without it the module's linear memory keeps whole font
-buffers (up to ~30 MB) alive after unmount.
+Before rows are painted, the provider prepares [per-song CJK subsets](./glyph-canvas-poc.md#lazy-coverage-driven-loading)
+from every base line and ruby reading. DOM translations do not participate.
+While loading or after a preparation failure, the row's DOM text stays visible.
+Changes to timing, translation or viewport do not request new subsets.
+
+`resetDocument()` clears layout, escalation and ruby measurement state. When
+the shaped text changes, the provider also discards old subset registrations,
+selections and outline paths and ignores late results. Whole non-CJK
+registrations and coverage survive. Unmounting frees the WASM shaper.
 
 ## Ported AMLL behaviour
 

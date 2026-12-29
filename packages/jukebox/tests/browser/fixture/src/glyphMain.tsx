@@ -593,6 +593,31 @@ const GLYPH_API = {
   },
   payloads,
   prepareText,
+  shapeWithOutlines: async (
+    text: string,
+    language: string,
+    source: string | number,
+  ) => {
+    const fontId =
+      typeof source === "string" ? (await ensureFonts([source]))[0] : source;
+    const shaper = getShaper();
+    const settings = { fontSize: 40, variations: ["wght=600", "opsz=40"] };
+    const result = shaper.shape({
+      text,
+      language,
+      fontIds: [fontId],
+      features: ["palt=1"],
+      ...settings,
+    });
+    return {
+      metrics: shaper.fontMetrics(fontId),
+      missing: result.missingFontRanges,
+      glyphs: result.glyphs.map(({ glyphId, fontId, ...position }) => ({
+        ...position,
+        outline: shaper.glyphOutline({ fontId, glyphId, ...settings }),
+      })),
+    };
+  },
   autoPhrase: (text: string, language?: string | null) =>
     autoPhraseRanges(text, { language }),
   wrapTranslation,

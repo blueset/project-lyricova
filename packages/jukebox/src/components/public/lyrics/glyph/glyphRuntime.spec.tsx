@@ -5,6 +5,7 @@ const initGlyphRuntime = vi.fn(async (..._args: unknown[]) => undefined);
 const createGlyphShaper = vi.fn();
 const layoutRubyParagraph = vi.fn();
 const ensureFontsFor = vi.fn();
+const prepareDocument = vi.fn(async (_text: string) => {});
 const escalateFallback = vi.fn();
 const hasUnregisteredCoverageFor = vi.fn();
 let freeShaper = vi.fn();
@@ -15,6 +16,8 @@ vi.mock("./fontLoader", () => ({
 }));
 vi.mock("./glyphFontManager", () => ({
   GlyphFontManager: class {
+    prepareDocument = prepareDocument;
+    dispose = vi.fn();
     ensureFontsFor = ensureFontsFor;
     escalateFallback = escalateFallback;
     hasUnregisteredCoverageFor = hasUnregisteredCoverageFor;
@@ -215,7 +218,7 @@ describe("useCreateGlyphRuntime", () => {
     );
     // Selection must cover base + every reading, or the ruby renders as tofu.
     await waitFor(() =>
-      expect(ensureFontsFor).toHaveBeenCalledWith("\u5c71\u3084\u307e"),
+      expect(ensureFontsFor).toHaveBeenCalledWith("\u5c71\n\u3084\u307e"),
     );
   });
 
@@ -363,6 +366,54 @@ describe("useCreateGlyphRuntime", () => {
 });
 
 describe("runtime lifecycle and document scope", () => {
+  it("blocks stale selections while replacing a song and ignores late results", async () => {
+    const { result, rerender } = renderHook(
+      (documentText: string) => useCreateGlyphRuntime({ documentText }),
+      { initialProps: "桜" },
+    );
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    const old = Promise.withResolvers<{
+      fontIds: number[];
+      fontManifestIds: string[];
+    }>();
+    ensureFontsFor.mockReturnValueOnce(old.promise);
+    result.current.selectionFor("桜");
+    const next = Promise.withResolvers<void>();
+    prepareDocument.mockReturnValueOnce(next.promise);
+    rerender("桜夜");
+    expect(result.current.status).toBe("loading");
+    expect(result.current.pathCache).toBeNull();
+    await act(async () => next.resolve());
+    ensureFontsFor.mockResolvedValueOnce({
+      fontIds: [2],
+      fontManifestIds: ["han"],
+    });
+    result.current.selectionFor("桜");
+    await waitFor(() =>
+      expect(result.current.selectionFor("桜")?.fontIds).toEqual([2]),
+    );
+    await act(async () =>
+      old.resolve({ fontIds: [1], fontManifestIds: ["han"] }),
+    );
+    expect(result.current.selectionFor("桜")?.fontIds).toEqual([2]);
+  });
+
+  it("does not escalate a failed subset and recovers on the next document", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    prepareDocument.mockRejectedValueOnce(new Error("subset unavailable"));
+    const { result, rerender } = renderHook(
+      (documentText: string) => useCreateGlyphRuntime({ documentText }),
+      { initialProps: "桜" },
+    );
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.error).toBe("subset unavailable");
+    expect(escalateFallback).not.toHaveBeenCalled();
+    rerender("Hello");
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(result.current.error).toBeNull();
+    warn.mockRestore();
+  });
+
   it("frees the WASM shaper on unmount so font buffers are not leaked", async () => {
     const { unmount } = await readyRuntime();
     expect(freeShaper).not.toHaveBeenCalled();

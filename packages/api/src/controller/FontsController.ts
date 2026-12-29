@@ -1,13 +1,15 @@
 import type { Request, Response } from "express";
 import { Router } from "express";
 
-import { FONT_MANIFEST } from "../fonts/manifest.js";
+import { FONT_MANIFEST, getFontManifestEntry } from "../fonts/manifest.js";
 import {
   loadFontById,
   matchesIfNoneMatch,
   statFontById,
 } from "../fonts/server.js";
 import { getFontCoverage } from "../fonts/coverage.js";
+import { getFontSubset, subsetBody } from "../fonts/subset.js";
+import { SubsetBusyError, SubsetCache } from "../fonts/subsetCache.js";
 
 /**
  * Serves the whitelisted raw-OTF glyph font chain that this API package
@@ -36,11 +38,12 @@ const REVALIDATE_CACHE_CONTROL = "public, no-cache, must-revalidate";
 export class FontsController {
   public router: Router;
 
-  constructor() {
+  constructor(private readonly cache = new SubsetCache()) {
     this.router = Router();
     this.router.get("/", this.listFonts);
     // Must be registered before "/:fontId" so it isn't captured as a font id.
     this.router.get("/coverage", this.getCoverage);
+    this.router.post("/:fontId/subset", this.getSubset);
     this.router.get("/:fontId", this.getFont);
   }
 
@@ -82,7 +85,7 @@ export class FontsController {
    *                         example: Mona Sans
    *                       script:
    *                         type: string
-   *                         enum: [latin, japanese, han-latin, thai, simplified-chinese, traditional-chinese]
+   *                         enum: [latin, japanese, han-latin, thai, lao, devanagari, hebrew, arabic]
    *                       rawSfnt:
    *                         type: boolean
    *                       eagerFetch:
@@ -150,7 +153,10 @@ export class FontsController {
    *                     properties:
    *                       id:
    *                         type: string
-   *                         example: source-han-sans-jp-vf
+   *                         example: source-han-sans-vf-otf
+   *                       subsetRevision:
+   *                         type: string
+   *                         description: Revision of the source, subsetter and settings for subset-capable fonts.
    *                       ranges:
    *                         type: array
    *                         description: >
@@ -187,6 +193,105 @@ export class FontsController {
       ETag: coverage.etag,
     });
     res.status(200).send(coverage.json);
+  };
+
+  /**
+   * @openapi
+   * /fonts/{fontId}/subset:
+   *   post:
+   *     summary: Subset Source Han Sans or PlanGothic for a lyrics document
+   *     tags: [Fonts]
+   *     parameters:
+   *       - in: path
+   *         name: fontId
+   *         required: true
+   *         schema:
+   *           type: string
+   *           enum: [source-han-sans-vf-otf, plangothic-p1-regular-ttf, plangothic-p2-regular-ttf]
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             additionalProperties: false
+   *             required: [codepoints]
+   *             properties:
+   *               codepoints:
+   *                 type: array
+   *                 minItems: 1
+   *                 maxItems: 8192
+   *                 items:
+   *                   type: integer
+   *                   minimum: 0
+   *                   maximum: 1114111
+   *                   description: Unicode scalar value (excluding surrogates).
+   *     responses:
+   *       200:
+   *         description: Subset font bytes
+   *         headers:
+   *           X-Subset-Revision:
+   *             schema: { type: string }
+   *         content:
+   *           font/otf:
+   *             schema: { type: string, format: binary }
+   *           font/ttf:
+   *             schema: { type: string, format: binary }
+   *       400:
+   *         description: Invalid or empty repertoire
+   *       404:
+   *         description: Unknown or unsupported font
+   *       503:
+   *         description: Subsetter unavailable or busy
+   */
+  private getSubset = async (req: Request, res: Response) => {
+    const entry = getFontManifestEntry(req.params.fontId as string);
+    if (!entry?.subsetSha256) {
+      res.status(404).json({ error: "Unknown font subset source" });
+      return;
+    }
+    const input = subsetBody.safeParse(req.body);
+    if (!input.success) {
+      res.status(400).json({ error: "Expected 1-8192 Unicode scalar values" });
+      return;
+    }
+    const { payload } = await getFontCoverage();
+    const font = payload.fonts.find((f) => f.id === entry.id);
+    if (!font?.subsetRevision) {
+      res.status(503).json({ error: "Font subsetting unavailable" });
+      return;
+    }
+    const { codepoints } = input.data;
+    // Both lists are sorted. Extra scalars such as variation selectors need
+    // not appear in the nominal cmap, but at least one base glyph must.
+    let index = 0;
+    const covered = font.ranges.some(([start, end]) => {
+      while (index < codepoints.length && codepoints[index] < start) index++;
+      return index < codepoints.length && codepoints[index] <= end;
+    });
+    if (!covered) {
+      res.status(400).json({ error: "No characters covered by this font" });
+      return;
+    }
+    try {
+      const bytes = await getFontSubset(
+        entry,
+        font.subsetRevision,
+        codepoints,
+        this.cache,
+      );
+      res.set({
+        "Content-Type": entry.contentType,
+        "Cache-Control": "private, no-store",
+        "X-Subset-Revision": font.subsetRevision,
+      });
+      res.send(bytes);
+    } catch (error) {
+      if (!(error instanceof SubsetBusyError)) {
+        console.error(`Failed to subset ${entry.id}`, error);
+      }
+      res.status(503).json({ error: "Font subsetting unavailable or busy" });
+    }
   };
 
   /**

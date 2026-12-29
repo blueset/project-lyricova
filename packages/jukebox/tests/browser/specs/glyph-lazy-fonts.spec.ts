@@ -1,66 +1,75 @@
 import { expect, test } from "@playwright/test";
 
-/**
- * Proves the coverage-aware lazy font path (`GlyphFontManager` +
- * `GET /test-fonts/coverage`): a line downloads only the font(s) its own text
- * needs, so a Latin-only line never fetches the multi-megabyte Source Han
- * subsets, while a Japanese line lazily pulls just the JP subset — not the
- * ~29 MiB full variable OTF or either terminal PlanGothic fallback.
- *
- * `window.__glyph.prepareText` drives the real production manager against the
- * fixture's byte + coverage routes; `payloads().loadedFonts` reports which
- * fonts were actually downloaded (its injected `fetchBytes` records them).
- */
-
-const CJK_SUBSETS = [
-  "source-han-sans-jp-vf",
-  "source-han-sans-sc-vf",
-  "source-han-sans-tc-vf",
-];
 const FULL_VF = "source-han-sans-vf-otf";
-const PLANGOTHIC = ["plangothic-p1-regular-ttf", "plangothic-p2-regular-ttf"];
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/glyph.html");
   await page.waitForFunction(() => Boolean(window.__glyph));
 });
 
-test("downloads only the fonts each line needs (Latin vs Japanese)", async ({
+test("subsets the entire CJK repertoire only when needed and caches it across reloads", async ({
   page,
 }) => {
-  // A Latin-only line selects — and fetches — only the small Latin font.
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (/\/test-fonts\/(source-han|plangothic)/.test(path)) {
+      requests.push(`${request.method()} ${path}`);
+    }
+  });
   const latin = await page.evaluate(() =>
     window.__glyph.prepareText("Hello world"),
   );
   expect(latin.fontManifestIds).toEqual(["inter-variable-ttf"]);
-
-  let loaded = (
-    await page.evaluate(() => window.__glyph.payloads())
-  ).loadedFonts.map((f) => f.id);
-  expect(loaded).toContain("inter-variable-ttf");
-  // None of the Han members were touched by a Latin-only line.
-  for (const cjk of [...CJK_SUBSETS, FULL_VF, ...PLANGOTHIC]) {
-    expect(loaded).not.toContain(cjk);
-  }
-
-  // A Japanese line (kanji + kana) then lazily pulls just the JP subset.
+  expect(requests).toEqual([]);
   const japanese = await page.evaluate(() =>
-    window.__glyph.prepareText("桜あア"),
+    window.__glyph.prepareText("桜あア\n简體한"),
   );
-  expect(japanese.fontManifestIds).toEqual(["source-han-sans-jp-vf"]);
-  // The full ~29 MiB VF is never selected for coverable Japanese.
-  expect(japanese.fontManifestIds).not.toContain(FULL_VF);
+  expect(japanese.fontManifestIds).toEqual([FULL_VF]);
+  expect(japanese.missing).toEqual([]);
+  expect(requests).toEqual([`POST /test-fonts/${FULL_VF}/subset`]);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async () =>
+          (await (await caches.open("lyricova-glyph-subsets-v1")).keys())
+            .length,
+      ),
+    )
+    .toBe(1);
 
-  loaded = (
-    await page.evaluate(() => window.__glyph.payloads())
-  ).loadedFonts.map((f) => f.id);
-  expect(loaded).toContain("source-han-sans-jp-vf");
-  expect(loaded).not.toContain(FULL_VF);
-  // The other-region subsets stay untouched too.
-  expect(loaded).not.toContain("source-han-sans-sc-vf");
-  expect(loaded).not.toContain("source-han-sans-tc-vf");
-  for (const fallback of PLANGOTHIC) {
-    expect(loaded).not.toContain(fallback);
+  await page.reload();
+  await page.waitForFunction(() => Boolean(window.__glyph));
+  const replay = await page.evaluate(() =>
+    window.__glyph.prepareText("한體简アあ桜桜"),
+  );
+  expect(replay.missing).toEqual([]);
+  expect(requests).toHaveLength(1);
+  const changed = await page.evaluate(() => window.__glyph.prepareText("桜夜"));
+  expect(changed.missing).toEqual([]);
+  expect(changed.fontCount).toBe(replay.fontCount);
+  expect(requests).toHaveLength(2);
+});
+
+test("matches full-font metrics, positioning and outlines after glyph renumbering", async ({
+  page,
+}) => {
+  const text = "か\u3099한骨直令海桜あア简體한𠢕倦\u{e0100}";
+  const subset = await page.evaluate(
+    (value) => window.__glyph.prepareText(value),
+    text,
+  );
+  expect(subset.fontManifestIds).toEqual([FULL_VF]);
+  for (const language of ["ja", "zh-Hans", "zh-Hant", "ko"]) {
+    const shape = (source: string | number) =>
+      page.evaluate(
+        ({ text, language, source }) =>
+          window.__glyph.shapeWithOutlines(text, language, source),
+        { text, language, source },
+      );
+    const actual = await shape(subset.fontIds[0]);
+    expect(actual.missing).toEqual([]);
+    expect(actual).toEqual(await shape(FULL_VF));
   }
 });
 
@@ -104,17 +113,7 @@ test("uses PlanGothic only for Han extensions Source Han misses", async ({
     );
     expect(selection.fontManifestIds).toEqual([expectedFont]);
 
-    const layout = await page.evaluate(
-      ({ value, font }) =>
-        window.__glyph.layout(value, {
-          fontChain: [font],
-          maxWidth: 180,
-          features: ["palt=1"],
-          variations: ["wght=600", "opsz=40"],
-        }),
-      { value: text, font: expectedFont },
-    );
-    expect(layout.missing).toEqual([]);
-    expect(layout.clusters.length).toBeGreaterThan(0);
+    expect(selection.missing).toEqual([]);
+    expect(selection.clusters).toBeGreaterThan(0);
   }
 });

@@ -2,9 +2,13 @@ import type { FontId } from "@lyricova/glyph-renderer";
 import {
   DEFAULT_FONT_BASE_URL,
   DEFAULT_GLYPH_FONT_CHAIN,
+  SUBSET_FONT_IDS,
   GlyphFontLoadError,
   fetchFontBytes,
 } from "./fontLoader";
+import { registerSubset } from "./fontSubset";
+
+const subsetIds: ReadonlySet<string> = new Set(SUBSET_FONT_IDS);
 
 /**
  * Coverage-aware *lazy* font manager for the Glyph Canvas renderer.
@@ -19,14 +23,9 @@ import {
  *
  * Design/lifetime guarantees:
  *
- * - Registrations are cached per manifest id and never duplicated. Concurrent
- *   callers requesting the same font dedupe onto a single in-flight fetch +
- *   `registerFont`.
- * - Font ids are **stable for the lifetime of the shaper**: this manager never
- *   calls `removeFont`. This is deliberate — downstream renderers cache glyph
- *   outline paths keyed by `fontId`, so unregistering a font out from under
- *   those caches would silently corrupt already-drawn glyphs. Reclaiming font
- *   memory is therefore out of scope here; drop the whole shaper instead.
+ * - Whole-font registrations survive song changes. A CJK registration belongs
+ *   to one document; the runtime clears its selection, layout and outline
+ *   caches when changing documents. New bytes always get a new font id.
  * - The coverage document is fetched at most once and memoized. Concurrent
  *   callers dedupe onto one request; a failure clears the memo so a later call
  *   can retry.
@@ -51,6 +50,7 @@ export type FontCoverageRange = [number, number];
 export interface FontCoverageEntry {
   id: string;
   ranges: FontCoverageRange[];
+  subsetRevision?: string;
 }
 
 /** The shape of the `GET /api/fonts/coverage` response body. */
@@ -77,6 +77,7 @@ export class GlyphFontCoverageLoadError extends Error {
 /** Minimal shaper surface this manager needs: incremental, stable-id registration. */
 export interface FontRegisteringShaper {
   registerFont(bytes: Uint8Array, faceIndex?: number): FontId;
+  removeFont(fontId: FontId): boolean;
 }
 
 /** An ordered font selection to hand to `ShapeRequest.fontIds`/`ParagraphRequest.fontIds`. */
@@ -289,6 +290,12 @@ export class GlyphFontManager {
   private readonly chainSet: ReadonlySet<string>;
   private readonly fetchBytes: (fontManifestId: string) => Promise<Uint8Array>;
   private readonly fetchCoverage: () => Promise<FontCoverageResponse>;
+  private readonly baseUrl: string;
+  private readonly fetchImpl: typeof fetch;
+  private readonly revisions = new Map<string, string>();
+  private readonly subsetFonts = new Set<FontId>();
+  private generation = 0;
+  private disposed = false;
 
   /** Per-manifest-id registration cache (also dedupes concurrent callers). */
   private readonly registrations = new Map<string, Promise<FontId>>();
@@ -325,6 +332,8 @@ export class GlyphFontManager {
     }
 
     this.shaper = shaper;
+    this.baseUrl = baseUrl;
+    this.fetchImpl = fetchImpl;
     this.fontManifestIds = [...fontManifestIds];
     this.chainSet = new Set(this.fontManifestIds);
     this.fetchBytes =
@@ -355,7 +364,13 @@ export class GlyphFontManager {
 
     const attempt = (async () => {
       const raw = await this.fetchCoverage();
-      return parseCoverage(raw, this.chainSet);
+      const coverage = parseCoverage(raw, this.chainSet);
+      for (const entry of raw.fonts) {
+        if (typeof entry.subsetRevision === "string" && entry.subsetRevision) {
+          this.revisions.set(entry.id, entry.subsetRevision);
+        }
+      }
+      return coverage;
     })();
 
     const tracked = attempt.catch((error) => {
@@ -368,28 +383,81 @@ export class GlyphFontManager {
     return tracked;
   }
 
-  /**
-   * Fetches + registers one chain font, caching the result per manifest id.
-   * Concurrent callers dedupe onto the same in-flight promise; a failure clears
-   * the cache entry so a retry can succeed. Ids are stable for the shaper's
-   * lifetime (never unregistered).
-   */
+  /** Plan all CJK faces before any virtualized row can request a selection. */
+  async prepareDocument(text: string): Promise<void> {
+    const generation = ++this.generation;
+    for (const id of this.subsetFonts) this.shaper.removeFont(id);
+    this.subsetFonts.clear();
+    for (const id of subsetIds) this.registrations.delete(id);
+    this.clusterDecisionCache.clear();
+    if (!text) return;
+
+    const coverage = await this.ensureCoverage();
+    if (generation !== this.generation) return;
+    const plan = new Map<string, Set<number>>();
+    for (const { segment } of graphemeSegmenter.segment(text)) {
+      const id = this.resolveClusterFont(segment, coverage);
+      if (!id || !subsetIds.has(id)) continue;
+      let points = plan.get(id);
+      if (!points) {
+        points = new Set();
+        plan.set(id, points);
+      }
+      // HarfRust can compose kana + dakuten or Hangul jamo before shaping.
+      // Retain both representations without changing lyric/ruby indices or IVS.
+      for (const ch of segment + segment.normalize("NFC"))
+        points.add(ch.codePointAt(0)!);
+    }
+    await Promise.all(
+      Array.from(plan, async ([id, points]) => {
+        const revision = this.revisions.get(id);
+        if (!revision)
+          throw new GlyphFontLoadError(id, `No subset revision for "${id}".`);
+        const registration = registerSubset(
+          this.baseUrl,
+          id,
+          revision,
+          [...points].sort((a, b) => a - b),
+          this.fetchImpl,
+          (bytes) => {
+            if (generation !== this.generation)
+              throw new DOMException("Document changed", "AbortError");
+            const fontId = this.shaper.registerFont(bytes);
+            this.subsetFonts.add(fontId);
+            return fontId;
+          },
+        );
+        this.registrations.set(id, registration);
+        await registration;
+      }),
+    );
+  }
+
+  /** Stop late completions before the runtime frees the underlying shaper. */
+  dispose() {
+    this.disposed = true;
+    this.generation++;
+  }
+
+  /** Only whole fonts may be fetched on a per-line miss. */
   private ensureRegistered(fontManifestId: string): Promise<FontId> {
     const existing = this.registrations.get(fontManifestId);
     if (existing) return existing;
 
-    if (!this.chainSet.has(fontManifestId)) {
+    if (!this.chainSet.has(fontManifestId) || subsetIds.has(fontManifestId)) {
       // Never issue a byte request for an id outside the configured chain.
       return Promise.reject(
         new GlyphFontLoadError(
           fontManifestId,
-          `Font id "${fontManifestId}" is not in the configured fallback chain.`,
+          `Font id "${fontManifestId}" is not available in the prepared fallback chain.`,
         ),
       );
     }
 
     const attempt = (async () => {
       const bytes = await this.fetchBytes(fontManifestId);
+      if (this.disposed)
+        throw new DOMException("Runtime disposed", "AbortError");
       try {
         return this.shaper.registerFont(bytes);
       } catch (cause) {
@@ -515,10 +583,8 @@ export class GlyphFontManager {
    *
    * With exact cmap-derived coverage, a `missingFontRanges` report usually
    * means "no chain font can render this" (an emoji, a private-use glyph, a
-   * combining mark no single font shares with its base, …). Escalating there
-   * would download the entire remaining chain — including the multi-megabyte
-   * Source Han base — for characters no font could ever cover, defeating the
-   * size goal. This predicate returns `false` for such genuinely uncoverable
+   * combining mark no single font shares with its base, …). This predicate
+   * returns `false` for such genuinely uncoverable
    * text so the caller skips the pointless download and lets the characters
    * render as tofu.
    *
@@ -548,9 +614,8 @@ export class GlyphFontManager {
 
   /**
    * Escalation path for when a layout still reports `missingFontRanges` despite
-   * the coverage-selected chain: loads every chain member that is not yet
-   * registered (in order), so a broad fallback font can rescue characters no
-   * declared subset covered. Returns the full registered chain in order plus
+   * the coverage-selected chain: loads the remaining small fonts alongside
+   * already prepared CJK subsets. Returns the registered chain in order plus
    * `newlyLoaded` (empty when nothing was left to load).
    *
    * Idempotent and cheap once the whole chain is loaded: a second call fetches
@@ -558,16 +623,14 @@ export class GlyphFontManager {
    * re-layout would be pointless.
    */
   async escalateFallback(): Promise<GlyphFontEscalation> {
-    const newlyLoaded = this.fontManifestIds.filter(
+    // Escalation must never fetch a full CJK source or an unneeded subset.
+    const fontManifestIds = this.fontManifestIds.filter(
+      (id) => !subsetIds.has(id) || this.registrations.has(id),
+    );
+    const newlyLoaded = fontManifestIds.filter(
       (id) => !this.registrations.has(id),
     );
 
-    // Kick off (deduped) registration for every not-yet-loaded chain member.
-    await Promise.all(newlyLoaded.map((id) => this.ensureRegistered(id)));
-
-    // Return the full chain in order. Every member is now registered (or was
-    // already), so awaiting the cached promises is cheap.
-    const fontManifestIds = [...this.fontManifestIds];
     const fontIds = await Promise.all(
       fontManifestIds.map((id) => this.ensureRegistered(id)),
     );

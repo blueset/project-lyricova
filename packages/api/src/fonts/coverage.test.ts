@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach } from "vitest";
+import { createHash } from "node:crypto";
 
 import { FONT_MANIFEST } from "./manifest.js";
 import { __clearFontCacheForTests, loadFontById } from "./server.js";
@@ -27,13 +28,8 @@ function coverageFor(
   return font.ranges;
 }
 
-const REGION_SAMPLES: Record<string, string> = {
-  "source-han-sans-jp-vf": "桜あア",
-  "source-han-sans-sc-vf": "简体汉",
-  "source-han-sans-tc-vf": "繁體漢",
-};
-
 const SCRIPT_SAMPLES: Record<string, string> = {
+  "source-han-sans-vf-otf": "桜あア简体汉繁體漢한ㆼ䶶𠢕",
   "noto-sans-thai-looped-vf-ttf": "วันนี้อากาศดี",
   "noto-sans-lao-looped-vf-ttf": "ສະບາຍດີ",
   "noto-sans-devanagari-vf-ttf": "नमस्ते",
@@ -45,18 +41,6 @@ const PLANGOTHIC_SAMPLES: Record<string, string> = {
   "plangothic-p1-regular-ttf": "𠀀",
   "plangothic-p2-regular-ttf": "𰀀",
 };
-
-describe("region subset binaries", () => {
-  it("ships each region subset as a raw CFF OpenType (OTTO) SFNT", async () => {
-    for (const id of Object.keys(REGION_SAMPLES)) {
-      const loaded = await loadFontById(id);
-      expect(loaded).toBeDefined();
-      expect(loaded!.entry.contentType).toBe("font/otf");
-      expect(loaded!.entry.rawSfnt).toBe(true);
-      expect(loaded!.buffer.subarray(0, 4).toString("latin1")).toBe("OTTO");
-    }
-  });
-});
 
 describe("getFontCoverage", () => {
   it("reports coverage for every whitelisted font, in manifest order", async () => {
@@ -91,12 +75,20 @@ describe("getFontCoverage", () => {
     }
   });
 
-  it("covers the representative characters of each region subset", async () => {
+  it("versions only subset sources and pins their actual binary digests", async () => {
     const { payload } = await getFontCoverage();
-    for (const [id, samples] of Object.entries(REGION_SAMPLES)) {
-      const ranges = coverageFor(id, payload.fonts);
-      for (const ch of samples) {
-        expect(inRanges(ranges, ch.codePointAt(0)!)).toBe(true);
+    for (const entry of FONT_MANIFEST) {
+      const revision = payload.fonts.find(
+        (f) => f.id === entry.id,
+      )?.subsetRevision;
+      if ("subsetSha256" in entry) {
+        const loaded = await loadFontById(entry.id);
+        expect(createHash("sha256").update(loaded!.buffer).digest("hex")).toBe(
+          entry.subsetSha256,
+        );
+        expect(revision).toMatch(/^[a-f0-9]{64}$/);
+      } else {
+        expect(revision).toBeUndefined();
       }
     }
   });
@@ -113,12 +105,7 @@ describe("getFontCoverage", () => {
 
   it("covers Han extensions missing from every earlier CJK fallback", async () => {
     const { payload } = await getFontCoverage();
-    const earlierCjk = [
-      "source-han-sans-jp-vf",
-      "source-han-sans-sc-vf",
-      "source-han-sans-tc-vf",
-      "source-han-sans-vf-otf",
-    ].map((id) => coverageFor(id, payload.fonts));
+    const full = coverageFor("source-han-sans-vf-otf", payload.fonts);
     const p1 = coverageFor("plangothic-p1-regular-ttf", payload.fonts);
 
     for (const [id, samples] of Object.entries(PLANGOTHIC_SAMPLES)) {
@@ -126,57 +113,11 @@ describe("getFontCoverage", () => {
       for (const ch of samples) {
         const codepoint = ch.codePointAt(0)!;
         expect(inRanges(ranges, codepoint)).toBe(true);
-        for (const earlierRanges of earlierCjk) {
-          expect(inRanges(earlierRanges, codepoint)).toBe(false);
-        }
+        expect(inRanges(full, codepoint)).toBe(false);
         if (id === "plangothic-p2-regular-ttf") {
           expect(inRanges(p1, codepoint)).toBe(false);
         }
       }
-    }
-  });
-
-  it("distinguishes the region subsets by their real coverage differences", async () => {
-    const { payload } = await getFontCoverage();
-    const jp = coverageFor("source-han-sans-jp-vf", payload.fonts);
-    const sc = coverageFor("source-han-sans-sc-vf", payload.fonts);
-    const tc = coverageFor("source-han-sans-tc-vf", payload.fonts);
-    const full = coverageFor("source-han-sans-vf-otf", payload.fonts);
-
-    // Adobe's official region subsets share a large common Han repertoire and
-    // differ mainly in region-specific glyph *forms*, so coverage is only
-    // partially exclusive. These are genuine differences in the shipped files.
-
-    // 简 (U+7B80) is a simplified-only form: CN yes, JP/TW no.
-    expect(inRanges(sc, 0x7b80)).toBe(true);
-    expect(inRanges(jp, 0x7b80)).toBe(false);
-    expect(inRanges(tc, 0x7b80)).toBe(false);
-
-    // 桜 (U+685C) is the Japanese form of 櫻: JP yes, TW no.
-    expect(inRanges(jp, 0x685c)).toBe(true);
-    expect(inRanges(tc, 0x685c)).toBe(false);
-
-    // 汉 (U+6C49): CN/TW yes, JP no.
-    expect(inRanges(sc, 0x6c49)).toBe(true);
-    expect(inRanges(tc, 0x6c49)).toBe(true);
-    expect(inRanges(jp, 0x6c49)).toBe(false);
-
-    // Hangul is in none of the three region subsets, only the full VF — this
-    // is exactly the case the lazy loader escalates to the full font for.
-    for (const ranges of [jp, sc, tc]) {
-      expect(inRanges(ranges, 0xd55c)).toBe(false); // 한
-    }
-    expect(inRanges(full, 0xd55c)).toBe(true);
-  });
-
-  it("includes the shared Latin/kana core in every region subset", async () => {
-    const { payload } = await getFontCoverage();
-    for (const id of Object.keys(REGION_SAMPLES)) {
-      const ranges = coverageFor(id, payload.fonts);
-      expect(inRanges(ranges, 0x41)).toBe(true); // 'A'
-      expect(inRanges(ranges, 0x3042)).toBe(true); // 'あ'
-      expect(inRanges(ranges, 0x30a2)).toBe(true); // 'ア'
-      expect(inRanges(ranges, 0x3000)).toBe(true); // ideographic space
     }
   });
 

@@ -54,10 +54,10 @@ jobs:
             "$(node -p 'require("./package.json").packageManager')"
           echo "$RUNNER_TEMP/npm/bin" >> "$GITHUB_PATH"
 
-      - name: Install MeCab for API Japanese romanization tests
+      - name: Install MeCab and HarfBuzz for API and canvas tests
         run: |
           sudo apt-get update
-          sudo apt-get install --yes mecab mecab-ipadic-utf8
+          sudo apt-get install --yes mecab mecab-ipadic-utf8 libharfbuzz-bin
 
       - &install-rust
         name: Install the pinned Rust toolchain and WASM target
@@ -193,6 +193,9 @@ jobs:
       - *install-rust
       - *cache-rust
       - *install-dependencies
+
+      - name: Install HarfBuzz for the font subset fixture
+        run: sudo apt-get update && sudo apt-get install --yes libharfbuzz-bin
 
       # glyph-renderer is a jukebox dependency (imported for paragraph layout /
       # canvas rendering and served at /api/glyph-renderer/wasm), and the browser

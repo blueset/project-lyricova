@@ -21,6 +21,7 @@ x-lyricova-common: &lyricova-common
     LYRICOVA_PORT: 8001
     JUKEBOX_PORT: 8002
     AUDIT_LOG_DIR: /var/log/lyricova/audit
+    FONT_SUBSET_CACHE_DIR: /var/cache/lyricova/font-subsets
     TZ: ${TZ:-UTC}
     # `mysql` is the service name below; an entry in `.env` wins over this
     # default, so pointing at an external database still works.
@@ -32,6 +33,7 @@ x-lyricova-common: &lyricova-common
   volumes:
     - /var/lyricova/music:/var/music/
     - audit_logs:/var/log/lyricova
+    - font_subsets:/var/cache/lyricova/font-subsets
   depends_on:
     mysql:
       condition: service_healthy
@@ -153,10 +155,12 @@ services:
       - .:/app
       - /var/lyricova/music:/var/music/
       - audit_logs:/var/log/lyricova
+      - font_subsets:/var/cache/lyricova/font-subsets
 
 volumes:
   mysql_data:
   audit_logs:
+  font_subsets:
 
 secrets:
   posthog_api_key:

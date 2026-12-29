@@ -59,6 +59,12 @@ git-ignored), so some changes require a regeneration step before types line up.
   when LinkeDOM updates; `npm ls htmlparser2 domutils --all` should show
   only `domutils` 4.1.0 or newer.
 - System `tar` for the API documentation viewer and the glyph build.
+- HarfBuzz `hb-subset` on `PATH` for the API's per-song CJK fonts and
+  the glyph browser fixture (`libharfbuzz-bin` on Debian/Ubuntu). The
+  runtime and devcontainer include it. `FONT_SUBSET_CACHE_DIR` overrides
+  the default `$XDG_CACHE_HOME/lyricova/font-subsets` (under `~/.cache`
+  by default). Compose uses the `font_subsets` volume. The cache is
+  disposable and is populated on demand, not by the library scan.
 - Cover art and embedded lyric edits use Mutagen from the same Python environment as
   yt-dlp in Docker and the devcontainer. For a standalone API, install
   `mutagen==1.48.1` in a Python 3 virtual environment and set `MUTAGEN_PYTHON`

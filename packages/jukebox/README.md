@@ -24,6 +24,8 @@ pip install yt-dlp
 - [MeCab](https://taku910.github.io/mecab/)
 - [MeCab IPADic NeologD](https://github.com/neologd/mecab-ipadic-neologd) @
   `/usr/local/lib/mecab/dic/mecab-ipadic-neologd`
+- HarfBuzz `hb-subset` (`libharfbuzz-bin` on Debian/Ubuntu) on the API
+  server and for browser tests.
 
 ## Config
 
@@ -39,8 +41,10 @@ is only ever used as a lookup key, never concatenated into a filesystem
 path). This exists so browser-side glyph shaping (e.g. a WASM glyph
 renderer) can fetch the API package's existing raw SFNT bytes without
 duplicating multi-megabyte binaries. Jukebox reaches these endpoints through
-its normal `/api/:path*` backend proxy. The renderer that consumes this is the
-"Glyph Canvas (PoC)" lyrics module — see
+its normal `/api/:path*` backend proxy. Ringoll Canvas and Glyph Canvas use
+`GET /api/fonts/coverage` to select fonts and `POST /api/fonts/:fontId/subset`
+to request Source Han Sans and PlanGothic only for the characters each song
+needs. Other fonts load whole as needed. See
 [`docs/glyph-canvas-poc.md`](../../docs/glyph-canvas-poc.md) at the repo root
 for the platform research, architecture, and known limitations behind it.
 
@@ -51,8 +55,8 @@ for the platform research, architecture, and known limitations behind it.
   `next/font` WOFF2 assets remain private build inputs and are not API assets.
 - The isolated Vite fixture (`tests/browser`) cannot reach a running Next.js
   server, so `tests/browser/vite.config.mts` registers dev-server middleware
-  that mirrors the same whitelist at `/test-fonts` and `/test-fonts/:fontId`
-  using the API package's manifest/server modules — no font bytes are copied
+  that mounts the API's actual font controller at `/test-fonts`
+  including the subset route — no font bytes are copied
   into the fixture. Fixture/spec code should resolve font URLs
   through `tests/browser/fixture/src/testFonts.ts#resolveTestFontUrl`, which
   defaults to `/test-fonts/:fontId` but honors a `VITE_FONT_BASE_URL`

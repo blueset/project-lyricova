@@ -1,6 +1,7 @@
 "use client";
 
 import type { GlyphShaper } from "@lyricova/glyph-renderer";
+import type { LyricsKitLyrics } from "@lyricova/components/gql/schema";
 import {
   createContext,
   useCallback,
@@ -111,10 +112,8 @@ export interface GlyphRuntime {
   /**
    * Clears the per-document derived state: escalation attempts, the non-fatal
    * escalation error, and the document-level ruby anchors. Call when the lyrics
-   * document changes - the registered fonts and their coverage stay valid (they
-   * are content-addressed and expensive to refetch), but "we already tried
-   * escalating this text" and "the widest ruby box seen so far" are properties
-   * of the *document* and must not leak into the next one.
+   * document changes. The provider separately prepares new CJK registrations
+   * when the text or readings change, not when timing or translations change.
    */
   resetDocument(): void;
   subscribe(listener: () => void): () => void;
@@ -183,15 +182,18 @@ function errorMessage(error: unknown): string {
  */
 export function useCreateGlyphRuntime({
   loadAllFontsOnError = true,
+  documentText = "",
 } = {}): GlyphRuntime {
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(
-    "loading",
-  );
+  const [phase, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [manager, setManager] = useState<GlyphFontManager | null>(null);
+  const [preparedText, setPreparedText] = useState<string | null>(null);
+  const status = manager && preparedText !== documentText ? "loading" : phase;
   const [error, setError] = useState<string | null>(null);
   const [escalationError, setEscalationError] = useState<string | null>(null);
 
   const shaperRef = useRef<GlyphShaper | null>(null);
   const managerRef = useRef<GlyphFontManager | null>(null);
+  const documentGeneration = useRef(0);
   const pathCacheRef = useRef<GlyphPathCache | null>(null);
 
   const selectionCacheRef = useRef(new Map<string, GlyphFontSelection>());
@@ -221,6 +223,7 @@ export function useCreateGlyphRuntime({
 
   useEffect(() => {
     let cancelled = false;
+    let owner: GlyphFontManager | undefined;
     const controller = new AbortController();
     const selectionCache = selectionCacheRef.current;
     const preparing = preparingRef.current;
@@ -234,7 +237,7 @@ export function useCreateGlyphRuntime({
         if (cancelled) return;
         const shaper = createGlyphShaper();
         shaperRef.current = shaper;
-        managerRef.current = new GlyphFontManager({ shaper });
+        owner = new GlyphFontManager({ shaper });
         pathCacheRef.current = new GlyphPathCache({
           lookup: (fontId, glyphId, fontSize, variations) =>
             shaper.glyphOutline({
@@ -244,15 +247,7 @@ export function useCreateGlyphRuntime({
               variations: [...variations],
             }),
         });
-        layoutCache.clear();
-        layoutKeys.clear();
-        selectionCache.clear();
-        preparing.clear();
-        escalated.clear();
-        baseSelectionRef.current = null;
-        rubyMetricsRef.current = null;
-        setStatus("ready");
-        bumpVersion();
+        setManager(owner);
       } catch (err) {
         if (cancelled) return;
         setError(errorMessage(err));
@@ -263,9 +258,7 @@ export function useCreateGlyphRuntime({
     return () => {
       cancelled = true;
       controller.abort();
-      // Release the WASM-side shaper and every font registered in it. Without
-      // this the module's linear memory keeps whole font buffers (up to ~30 MB
-      // for the full Source Han face) alive after unmount.
+      owner?.dispose();
       shaperRef.current?.free();
       shaperRef.current = null;
       managerRef.current = null;
@@ -278,7 +271,45 @@ export function useCreateGlyphRuntime({
       baseSelectionRef.current = null;
       rubyMetricsRef.current = null;
     };
-  }, [bumpVersion]);
+  }, []);
+
+  useEffect(() => {
+    if (!manager) return;
+    const generation = ++documentGeneration.current;
+    managerRef.current = null;
+    setPreparedText(null);
+    setError(null);
+    setEscalationError(null);
+    selectionCacheRef.current.clear();
+    preparingRef.current.clear();
+    escalatedRef.current.clear();
+    baseSelectionRef.current = null;
+    layoutCacheRef.current.clear();
+    layoutKeysByTextRef.current.clear();
+    pathCacheRef.current?.clear();
+    rubyMetricsRef.current = null;
+
+    void manager.prepareDocument(documentText).then(
+      () => {
+        if (generation !== documentGeneration.current) return;
+        managerRef.current = manager;
+        setPreparedText(documentText);
+        setStatus("ready");
+        bumpVersion();
+      },
+      (cause) => {
+        if (generation !== documentGeneration.current) return;
+        console.warn("[GlyphRuntime] Font preparation failed", cause);
+        setPreparedText(documentText);
+        setError(errorMessage(cause));
+        setStatus("error");
+      },
+    );
+    return () => {
+      documentGeneration.current = generation + 1;
+      managerRef.current = null;
+    };
+  }, [manager, documentText, bumpVersion]);
 
   /** Drops every cached layout produced for `text` (its font selection changed). */
   const invalidateLayoutForText = useCallback((text: string) => {
@@ -324,7 +355,10 @@ export function useCreateGlyphRuntime({
       if (preparingRef.current.has(text)) return null;
       preparingRef.current.add(text);
 
-      const isCurrent = () => managerRef.current === manager;
+      const generation = documentGeneration.current;
+      const isCurrent = () =>
+        managerRef.current === manager &&
+        generation === documentGeneration.current;
 
       void (async () => {
         let selection: GlyphFontSelection | null = null;
@@ -335,8 +369,7 @@ export function useCreateGlyphRuntime({
               ? selected
               : await ensureBaseSelection(manager);
         } catch (cause) {
-          // The PoC needs the whole chain as a last resort. Ringoll can show
-          // DOM text instead of downloading every font on a failed request.
+          // The PoC can try the other small faces and already prepared subsets.
           if (loadAllFontsOnError && isCurrent()) {
             try {
               selection = await manager.escalateFallback();
@@ -349,7 +382,7 @@ export function useCreateGlyphRuntime({
             setStatus("error");
           }
         } finally {
-          preparingRef.current.delete(text);
+          if (isCurrent()) preparingRef.current.delete(text);
         }
 
         if (!selection || !isCurrent()) return;
@@ -374,7 +407,10 @@ export function useCreateGlyphRuntime({
       if (!manager) return;
       if (escalatedRef.current.has(text)) return;
       escalatedRef.current.add(text);
-      const isCurrent = () => managerRef.current === manager;
+      const generation = documentGeneration.current;
+      const isCurrent = () =>
+        managerRef.current === manager &&
+        generation === documentGeneration.current;
 
       void (async () => {
         let worthwhile = false;
@@ -422,14 +458,16 @@ export function useCreateGlyphRuntime({
 
       // Font selection must cover the base text *and* every ruby reading, since
       // both are shaped with the same chain.
-      const shapeText =
-        request.text + request.furigana.map((f) => f.content).join("");
+      const shapeText = [
+        request.text,
+        ...request.furigana.map((f) => f.content),
+      ].join("\n");
       const selection = selectionFor(shapeText);
       if (!selection) return null;
 
       const key = [
         request.lineIndex,
-        request.text,
+        shapeText,
         request.fontSize,
         request.maxWidth ?? "-",
         selection.fontManifestIds.join(","),
@@ -549,7 +587,7 @@ export function useCreateGlyphRuntime({
       error,
       escalationError,
       shaper: shaperRef.current,
-      pathCache: pathCacheRef.current,
+      pathCache: status === "ready" ? pathCacheRef.current : null,
       selectionFor,
       layoutLine,
       maybeEscalate,
@@ -573,12 +611,26 @@ export function useCreateGlyphRuntime({
 
 export function GlyphRuntimeProvider({
   children,
+  lyrics,
   loadAllFontsOnError,
 }: {
   children: ReactNode;
+  lyrics: LyricsKitLyrics;
   loadAllFontsOnError?: boolean;
 }) {
-  const runtime = useCreateGlyphRuntime({ loadAllFontsOnError });
+  // Keep grapheme boundaries between lines and independently shaped readings.
+  // This primitive is stable across edits to timing, translations and roles.
+  const documentText = useMemo(
+    () =>
+      (lyrics.lines ?? [])
+        .flatMap((line) => [
+          line.content,
+          ...(line.attachments.furigana ?? []).map((f) => f.content),
+        ])
+        .join("\n"),
+    [lyrics.lines],
+  );
+  const runtime = useCreateGlyphRuntime({ loadAllFontsOnError, documentText });
   return (
     <GlyphRuntimeContext.Provider value={runtime}>
       {children}

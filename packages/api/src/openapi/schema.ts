@@ -350,7 +350,7 @@ export interface paths {
                                 /** @example Mona Sans */
                                 family?: string;
                                 /** @enum {string} */
-                                script?: "latin" | "japanese" | "han-latin" | "thai" | "simplified-chinese" | "traditional-chinese";
+                                script?: "latin" | "japanese" | "han-latin" | "thai" | "lao" | "devanagari" | "hebrew" | "arabic";
                                 rawSfnt?: boolean;
                                 eagerFetch?: boolean;
                                 sizeBytes?: number | null;
@@ -399,8 +399,10 @@ export interface paths {
                     content: {
                         "application/json": {
                             fonts?: {
-                                /** @example source-han-sans-jp-vf */
+                                /** @example source-han-sans-vf-otf */
                                 id?: string;
+                                /** @description Revision of the source, subsetter and settings for subset-capable fonts. */
+                                subsetRevision?: string;
                                 /** @description Inclusive `[startCodepoint, endCodepoint]` UTF-32 ranges, ascending and non-overlapping. */
                                 ranges?: number[][];
                             }[];
@@ -418,6 +420,73 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fonts/{fontId}/subset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Subset Source Han Sans or PlanGothic for a lyrics document */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    fontId: "source-han-sans-vf-otf" | "plangothic-p1-regular-ttf" | "plangothic-p2-regular-ttf";
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        codepoints: number[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Subset font bytes */
+                200: {
+                    headers: {
+                        "X-Subset-Revision"?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "font/otf": string;
+                        "font/ttf": string;
+                    };
+                };
+                /** @description Invalid or empty repertoire */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unknown or unsupported font */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Subsetter unavailable or busy */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -2494,6 +2563,7 @@ export interface components {
         EntryThumbForApiContract: {
             mime?: string | null;
             name?: string | null;
+            source?: string | null;
             urlOriginal?: string | null;
             urlSmallThumb?: string | null;
             urlThumb?: string | null;
