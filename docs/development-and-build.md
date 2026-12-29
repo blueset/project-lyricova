@@ -76,6 +76,40 @@ git-ignored), so some changes require a regeneration step before types line up.
   [`docs/glyph-canvas-poc.md`](./glyph-canvas-poc.md) for the feature this
   unlocks.
 
+### Agents in the devcontainer (T3 Code)
+
+The devcontainer installs the [T3 Code](https://t3.codes) CLI and starts its
+server whenever the container starts (`.devcontainer/t3-start`). The server
+listens only on the container's loopback, and the container runs as root.
+T3's home and the Copilot CLI's `~/.copilot` live in the `t3_home` and
+`copilot_home` volumes, so sign-ins, the T3 environment ID, threads and T3
+worktrees survive rebuilds. A rebuild therefore does not register another
+T3 Connect host. Removing these volumes signs both tools out.
+
+To reach the container from the T3 Code mobile or desktop app, run once in a
+container terminal. Accept the relay client download, then approve the
+printed link with your T3 account:
+
+```bash
+copilot login                # agent sign-in, if not already signed in
+t3 connect link --headless   # register this container with T3 Connect
+t3-start --restart           # the link takes effect on the next start
+```
+
+The container appears as `lyricova-devcontainer` on every device signed in
+to that account, with `/workspaces` as a project. `t3 up` and
+`t3 service` need systemd, which the container does not have; use
+`t3-start --restart` after `t3 update` too. The server log is
+`~/.t3/devcontainer/serve.log`. It contains pairing details, so do not share
+it.
+
+- T3's browser runs without Chrome's sandbox (`T3CODE_SERVER_BROWSER_SANDBOX=0`),
+  relying on the container instead. After its first use, run
+  `t3 browser setup` if it reports missing libraries. Rebuilds rerun it.
+- T3 worktrees live in the volume, not the checkout. Their Git metadata in
+  `.git/worktrees` is owned by root and points at container paths, so manage
+  them from the container.
+
 ---
 
 ## 2. Repository / build topology

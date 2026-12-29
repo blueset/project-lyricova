@@ -1,0 +1,27 @@
+#!/bin/sh
+# Installs the T3 Code CLI so T3 Code apps, including mobile, can run agents in
+# this container. T3's home (runtime, T3 Connect sign-in, environment ID,
+# threads and worktrees) lives in the t3_home volume, so a rebuild reuses it
+# rather than downloading T3 again or registering another T3 Connect host.
+set -eu
+
+workspace="${1:?usage: t3-setup <workspace>}"
+t3_home="${T3CODE_HOME:-$HOME/.t3}"
+# Keep the launcher in the volume: `t3 update` rewrites it in place.
+bin_dir="$t3_home/devcontainer/bin"
+
+# Install only into a volume without a working t3. Reinstalling would undo
+# `t3 update`, and an older t3 cannot open a database a newer one migrated.
+if ! "$bin_dir/t3" --version >/dev/null 2>&1; then
+	curl -fsSL https://t3.codes/install.sh | T3CODE_INSTALL_BIN_DIR="$bin_dir" sh
+fi
+ln -sfn "$bin_dir/t3" /usr/local/bin/t3
+
+# Once T3 has downloaded its browser into the volume, this installs the
+# libraries it needs; before that it only checks the sandbox setting.
+t3 browser setup </dev/null ||
+	echo "t3-setup: T3's browser is not set up; run \`t3 browser setup\` to retry." >&2
+
+# Agents run as root, but the bind-mounted checkout belongs to the host user.
+git config --global --get-all safe.directory 2>/dev/null | grep -qxF "$workspace" ||
+	git config --global --add safe.directory "$workspace"

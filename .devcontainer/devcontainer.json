@@ -57,9 +57,12 @@
   // "shutdownAction": "none",
 
   // Dev-only CLI tooling; intentionally not in the prod Dockerfile.
-  "onCreateCommand": "apt-get update && apt-get install -y --no-install-recommends ripgrep xxd && install -Dm644 '${containerWorkspaceFolder}/.devcontainer/zellij/config.kdl' \"$HOME/.config/zellij/config.kdl\" && install -Dm755 '${containerWorkspaceFolder}/.devcontainer/devshell' \"$HOME/.local/bin/devshell\"",
+  "onCreateCommand": "apt-get update && apt-get install -y --no-install-recommends ripgrep xxd && install -Dm644 '${containerWorkspaceFolder}/.devcontainer/zellij/config.kdl' \"$HOME/.config/zellij/config.kdl\" && install -Dm755 '${containerWorkspaceFolder}/.devcontainer/devshell' \"$HOME/.local/bin/devshell\" && install -Dm755 '${containerWorkspaceFolder}/.devcontainer/t3-start' \"$HOME/.local/bin/t3-start\" && sh '${containerWorkspaceFolder}/.devcontainer/t3-setup' '${containerWorkspaceFolder}'",
 
   "postCreateCommand": "npm ci && npm run build -w lyrics-kit && npm run build:ts -w @lyricova/api && npm run codegen -w @lyricova/components",
+
+  // Runs T3 Code for remote agent sessions; see docs/development-and-build.md.
+  "postStartCommand": "\"$HOME/.local/bin/t3-start\" '${containerWorkspaceFolder}'",
 
   // Configure tool-specific properties.
   "customizations": {

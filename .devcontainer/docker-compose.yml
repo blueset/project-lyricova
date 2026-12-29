@@ -11,10 +11,15 @@ services:
       context: ..
       dockerfile: ./Dockerfile
       target: toolchain
+    # T3 Code shows this as the environment name on other devices.
+    hostname: lyricova-devcontainer
     environment:
       NODE_ENV: development
       DB_URI: mysql://lyricova:lyricova@mysql/lyricova?ssl=false&allowPublicKeyRetrieval=true
       MUSIC_FILES_PATH: /var/music/
+      # T3 Code runs as root here, where Chrome's own sandbox cannot start.
+      # Its browser relies on the container for isolation instead.
+      T3CODE_SERVER_BROWSER_SANDBOX: "0"
     env_file: []
     ports: []
     extra_hosts:
@@ -27,6 +32,9 @@ services:
       # Update this to wherever you want VS Code to mount the folder of your project
       - ..:/workspaces:cached
       - lyricova_music:/var/music
+      # Sign-ins and agent state survive rebuilds (see .devcontainer/t3-setup).
+      - t3_home:/root/.t3
+      - copilot_home:/root/.copilot
 
     # Uncomment the next four lines if you will use a ptrace-based debugger like C++, Go, and Rust.
     # cap_add:
@@ -64,4 +72,8 @@ volumes:
   mysql_data:
     external: false
   lyricova_music:
+    external: false
+  t3_home:
+    external: false
+  copilot_home:
     external: false

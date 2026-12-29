@@ -1,0 +1,57 @@
+#!/bin/sh
+# Starts the T3 Code server in the background: without systemd, `t3 up` and
+# `t3 service` cannot run it here. It listens on loopback only; other devices
+# reach it through T3 Connect once `t3 connect link --headless` has run.
+# Pass --restart to apply a new link or a `t3 update`.
+set -eu
+
+restart=false
+if [ "${1:-}" = --restart ]; then
+	restart=true
+	shift
+fi
+workspace="${1:-/workspaces}"
+t3_home="${T3CODE_HOME:-$HOME/.t3}"
+state="$t3_home/devcontainer"
+log="$state/serve.log"
+url="http://127.0.0.1:${T3CODE_PORT:-3773}/"
+# The launcher execs the versioned binary, so this matches only the server.
+server="^$t3_home/runtime/versions/[^ ]*/t3 serve( |\$)"
+
+if "$restart"; then
+	for pid in $(pgrep -f "$server" || true); do
+		kill "$pid" 2>/dev/null || true
+		tries=0
+		while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 30 ]; do
+			tries=$((tries + 1))
+			sleep 1
+		done
+	done
+fi
+
+if pgrep -f "$server" >/dev/null; then
+	echo "T3 Code is already running. Use --restart to restart it."
+else
+	# The log includes pairing details, so keep it private.
+	umask 077
+	mkdir -p "$state"
+	(cd "$workspace" && setsid -f t3 serve "$workspace" >"$log" 2>&1 </dev/null)
+fi
+
+tries=0
+until curl -fs -o /dev/null "$url"; do
+	tries=$((tries + 1))
+	if [ "$tries" -ge 60 ]; then
+		echo "t3-start: T3 Code did not start; see $log" >&2
+		exit 1
+	fi
+	sleep 1
+done
+echo "T3 Code is listening on $url (log: $log)."
+
+# Add the checkout once, so removing it in T3 Code later sticks.
+if [ ! -e "$state/project-added" ]; then
+	t3 project add --title project-lyricova "$workspace" ||
+		echo "t3-start: add $workspace as a project in T3 Code instead." >&2
+	touch "$state/project-added"
+fi
