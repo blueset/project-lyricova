@@ -85,7 +85,7 @@ describe.skipIf(SKIP_WASM_INTEGRATION)(
     });
 
     it("shapes and places real Japanese furigana without relying on shaper internals", () => {
-      // Same base/ruby pair used by furiganaHighlights.ts's contextual rules.
+      // Both kanji share one reading.
       const text = "明日は晴れ";
       const furigana: FuriganaAnnotationInput[] = [
         { content: "あした", leftIndex: 0, rightIndex: 2 },

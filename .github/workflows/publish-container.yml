@@ -41,6 +41,8 @@ on:
       - packages/api/src/auth/password.ts
       - packages/api/src/utils/loadEnv.ts
       - packages/api/src/utils/secret.ts
+      - packages/api/src/utils/transliterate.ts
+      - packages/api/src/utils/furigana/jaFurigana.ts
       - packages/api/src/utils/embeddedTags.ts
       - packages/api/src/utils/ffmetadata.ts
       - packages/api/src/utils/musicFileTypes.ts
@@ -131,7 +133,8 @@ jobs:
 
       # Single-platform (linux/amd64) on purpose. `platforms` selects the
       # architecture of the IMAGE — the Node base plus every native binary in
-      # it (Node itself, mecab, ffmpeg, yt-dlp, @node-rs/argon2, @resvg/resvg-js)
+      # it (Node itself, mecab, ja-furigana, ffmpeg, yt-dlp, @node-rs/argon2,
+      # @resvg/resvg-js)
       # — NOT the Rust target. The crate always compiles to
       # wasm32-unknown-unknown, whose output is architecture-independent.
       # Adding linux/arm64 would make the entire builder stage (npm ci, tsc,
