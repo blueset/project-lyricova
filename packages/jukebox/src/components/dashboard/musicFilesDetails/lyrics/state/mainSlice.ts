@@ -10,6 +10,16 @@ export const createMainSlice: StateCreator<
   [],
   MainSlice
 > = (set, get, _api) => {
+  let projection: LyricsState["lyrics"];
+  let undo: Pick<MainSlice, "lrc" | "lrcx"> | undefined;
+  let nextRow = 0;
+  let parsedSource: string | undefined;
+  const remember = (label: string) => {
+    get().flushPendingEdits();
+    const { lrc, lrcx } = get();
+    undo = { lrc, lrcx };
+    set({ undoLabel: label });
+  };
   const initialState: Pick<MainSlice, "lrcx" | "lrc" | "setLrcx" | "setLrc"> = {
     lrcx: "",
     lrc: "",
@@ -18,6 +28,9 @@ export const createMainSlice: StateCreator<
       debouncedGenerate.cancel();
       set(
         (state) => {
+          if (state.lrcx === lrcx) return;
+          state.stamp.revision++;
+          state.undoLabel = undefined;
           state.lrcx = lrcx;
         },
         false,
@@ -28,6 +41,9 @@ export const createMainSlice: StateCreator<
     setLrc: (lrc: string) =>
       set(
         (state) => {
+          if (state.lrc === lrc) return;
+          state.stamp.revision++;
+          state.undoLabel = undefined;
           state.lrc = lrc;
         },
         false,
@@ -42,9 +58,18 @@ export const createMainSlice: StateCreator<
       (state) => {
         const { lrcx, lrc } = state;
         state.tagging.extrapolateTags = [];
+        if (parsedSource !== lrcx) {
+          state.role.selectedLines = [];
+          state.furigana.selectedLine = undefined;
+          state.inlineTagging.cursorPosition = [0, 0];
+          state.inlineTagging.dotCursorPosition = [0, 0, 0];
+          state.rowIds = [];
+        }
         try {
           const lyrics = new Lyrics(lrcx || lrc);
           state.lyrics = lyrics.toJSON();
+          if (!state.rowIds.length)
+            state.rowIds = lyrics.lines.map(() => String(++nextRow));
           state.parseError = undefined;
 
           // Set translation states.
@@ -80,8 +105,11 @@ export const createMainSlice: StateCreator<
       false,
       "parse",
     );
+    projection = get().lyrics;
+    parsedSource = get().lrcx;
   };
   const generateImpl = () => {
+    if (get().lyrics === projection) return get().lrcx;
     // update timetags
     get().inlineTagging.updateTimeTags();
 
@@ -91,11 +119,15 @@ export const createMainSlice: StateCreator<
         if (!lyrics) return;
 
         const lrcx = Lyrics.fromJSON(lyrics).toString();
+        state.stamp.revision++;
+        state.undoLabel = undefined;
         state.lrcx = lrcx;
       },
       false,
       "generate",
     );
+    projection = get().lyrics;
+    parsedSource = get().lrcx;
     return get().lrcx;
   };
 
@@ -104,6 +136,62 @@ export const createMainSlice: StateCreator<
 
   return {
     ...initialState,
+    stamp: { fileId: 0, session: 0, revision: 0 },
+    saved: { lrc: null, lrcx: null },
+    rowIds: [],
+    openDocument(fileId, saved) {
+      debouncedParse.cancel();
+      debouncedGenerate.cancel();
+      undo = undefined;
+      parsedSource = undefined;
+      set({
+        stamp: { fileId, session: get().stamp.session + 1, revision: 0 },
+        saved,
+        lrc: saved.lrc ?? "",
+        lrcx: saved.lrcx ?? saved.lrc ?? "",
+        undoLabel: undefined,
+      });
+      parseImpl();
+    },
+    isCurrent(stamp) {
+      const current = get().stamp;
+      return (
+        stamp.fileId === current.fileId &&
+        stamp.session === current.session &&
+        stamp.revision === current.revision
+      );
+    },
+    acceptProjection() {
+      projection = get().lyrics;
+    },
+    commitEdit(label, mutate) {
+      remember(label);
+      set((state) => {
+        if (!state.lyrics) throw new Error("Cannot change invalid lyrics");
+        mutate(state.lyrics);
+      });
+      generateImpl();
+      set({ undoLabel: label });
+    },
+    commitSource(label, format, text) {
+      remember(label);
+      if (format === "lrcx") get().setLrcx(text);
+      else get().setLrc(text);
+      get().flushPendingEdits();
+      set({ undoLabel: label });
+    },
+    undoEdit() {
+      if (!undo || !get().undoLabel) return;
+      debouncedGenerate.cancel();
+      debouncedParse.cancel();
+      set({
+        ...undo,
+        undoLabel: undefined,
+        stamp: { ...get().stamp, revision: get().stamp.revision + 1 },
+      });
+      undo = undefined;
+      parseImpl();
+    },
     parse() {
       debouncedParse.cancel();
       parseImpl();

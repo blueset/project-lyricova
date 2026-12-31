@@ -116,11 +116,16 @@ export function useLyricsDraft({
     setIsReady(false);
 
     if (!isOpen) {
-      replaceEditorContent({ lrc: "", lrcx: "" });
+      useLyricsStore.getState().openDocument(fileId, { lrc: null, lrcx: null });
       return;
     }
 
-    replaceEditorContent(base);
+    useLyricsStore
+      .getState()
+      .openDocument(fileId, {
+        lrc: initialLrc ?? null,
+        lrcx: initialLrcx ?? null,
+      });
 
     try {
       const draft = loadLyricsDraft(window.localStorage, fileId);
@@ -134,7 +139,15 @@ export function useLyricsDraft({
 
     activeRef.current = true;
     setIsReady(true);
-  }, [base, clearTimer, fileId, isOpen, reportStorageError]);
+  }, [
+    base,
+    clearTimer,
+    fileId,
+    initialLrc,
+    initialLrcx,
+    isOpen,
+    reportStorageError,
+  ]);
 
   useEffect(() => {
     if (!isOpen || !isReady) return;

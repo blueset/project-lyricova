@@ -108,10 +108,12 @@ export default function LyricsEditDialog({
   duration,
   songId,
 }: Props) {
-  const { hasLrc, hasLrcx } = useLyricsStore(
+  const { hasLrc, hasLrcx, undoLabel, undoEdit } = useLyricsStore(
     useShallow((s) => ({
       hasLrc: !!s.lrc,
       hasLrcx: !!s.lrcx,
+      undoLabel: s.undoLabel,
+      undoEdit: s.undoEdit,
     })),
   );
 
@@ -326,6 +328,11 @@ export default function LyricsEditDialog({
             </div>
           </Tabs>
           <DialogFooter className="flex-row justify-end m-4">
+            {undoLabel && (
+              <Button variant="outline" onClick={undoEdit}>
+                Undo {undoLabel}
+              </Button>
+            )}
             <Button
               disabled={!isReady}
               onClick={handleCloseRequest}

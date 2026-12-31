@@ -2,7 +2,22 @@ import type { FuriganaWord } from "@lyricova/components/gql/schema";
 import type { LyricsJSON } from "lyrics-kit";
 import type { ComparedPart } from "../furigana/romajiMatching";
 
+export type Format = "lrc" | "lrcx";
+export type Stamp = { fileId: number; session: number; revision: number };
+export type RowId = string;
+export type SavedLyrics = Record<Format, string | null>;
+
 export interface MainSlice {
+  stamp: Stamp;
+  saved: SavedLyrics;
+  rowIds: RowId[];
+  undoLabel?: string;
+  openDocument(fileId: number, saved: SavedLyrics): void;
+  isCurrent(stamp: Stamp): boolean;
+  commitEdit(label: string, mutate: (draft: LyricsJSON) => void): void;
+  commitSource(label: string, format: Format, text: string): void;
+  undoEdit(): void;
+  acceptProjection(): void;
   lrcx: string;
   lrc: string;
   parseError?: string;

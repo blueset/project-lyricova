@@ -467,6 +467,7 @@ export const createInlineTaggingSlice: StateCreator<
         get().debouncedGenerate();
       },
       populateDotsAndMarks() {
+        get().flushPendingEdits();
         set(
           (state) => {
             state.lyrics?.lines.forEach((line) => {
@@ -531,6 +532,7 @@ export const createInlineTaggingSlice: StateCreator<
           false,
           "inlineTagging/populateDotsAndMarks",
         );
+        get().acceptProjection();
       },
       updateTimeTags() {
         set(
