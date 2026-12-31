@@ -3,7 +3,7 @@
 # Project Lyricova image, built in stages:
 #
 #   manifests  - unmodified workspace manifests for both npm installs.
-#   media-build - compile the dictionary and install the yt-dlp environment.
+#   media-build - compile the MeCab dictionary; install ja-furigana and yt-dlp.
 #   toolchain  - pinned Rust/WASM tools; also the devcontainer base.
 #   builder    - full npm install + Rust/wasm toolchain; compiles every package.
 #   prod-deps  - production dependency graph from the same lockfile.
@@ -29,6 +29,25 @@ ADD --checksum=sha256:65335eea9ba75cdcf9707b0a4727db95df1b359073377674939fb27a7c
     https://codeload.github.com/neologd/mecab-ipadic-neologd/tar.gz/abc61e33d8be3d0ead202e6b1df064c72d5ccf11 /neologd.tar.gz
 ADD --checksum=sha256:b62f527d881c504576baed9c6ef6561554658b175ce6ae0096a60307e49e3523 \
     https://deb.debian.org/debian/pool/main/m/mecab-ipadic/mecab-ipadic_2.7.0-20070801+main.orig.tar.gz /ipadic.tar.gz
+
+# ja-furigana reads furigana, with MeCab as a second opinion. Its releases have a
+# program for each architecture and a separate dictionary.
+FROM scratch AS ja-furigana-amd64
+ADD --checksum=sha256:93cd317b22b884b4702e11abf2e9752be511c109e1a0865a585ecb48e08a0a93 \
+    https://github.com/RyuuNeko1107/ja-furigana/releases/download/v0.7.0/furigana-v0.7.0-x86_64-unknown-linux-gnu.tar.gz /program.tar.gz
+
+FROM scratch AS ja-furigana-arm64
+ADD --checksum=sha256:32bea45e29990e20c313949602ddba5859bafb6c4a5ae5167f35189261774744 \
+    https://github.com/RyuuNeko1107/ja-furigana/releases/download/v0.7.0/furigana-v0.7.0-aarch64-unknown-linux-gnu.tar.gz /program.tar.gz
+
+FROM ja-furigana-${TARGETARCH} AS ja-furigana-sources
+ADD --checksum=sha256:5d475b180112a80f6ae81443273d50b05455c2d032eca6ef415cd1bbe85f1603 \
+    https://github.com/RyuuNeko1107/ja-furigana-dict/releases/download/v2026.12.28.1/furigana-dict-v2026.12.28.1.tar.gz /dictionary.tar.gz
+# The dictionary has the same license, and brings the notices of its sources.
+ADD --checksum=sha256:65e659cdc62cfab96fdfcd3cdeba3de1a7f1a97b8f261e4de66c7c1059a92a9e \
+    https://raw.githubusercontent.com/RyuuNeko1107/ja-furigana/v0.7.0/LICENSE /LICENSE
+ADD --checksum=sha256:228bd5a3e6a32d822394911d948f4a971623513510e459b0fbc6fd940a14c92f \
+    https://raw.githubusercontent.com/RyuuNeko1107/ja-furigana/v0.7.0/NOTICE.md /NOTICE.md
 
 FROM node:26.15.1-trixie@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21 AS node-base
 WORKDIR /app
@@ -69,6 +88,19 @@ RUN --network=none --mount=type=bind,from=dictionary-sources,target=/mnt/dicts \
     /tmp/neologd/bin/install-mecab-ipadic-neologd -a -y -u -p /usr/local/share/mecab-ipadic-neologd && \
     test -s /usr/local/share/mecab-ipadic-neologd/sys.dic && \
     rm -rf /tmp/neologd
+
+# The program looks for its dictionary in data/ next to itself. Only speech needs
+# the accent tables, but the notices with them also cover other entries. The last
+# command fails if the dictionary isn't found, as the first word is in no other.
+RUN --network=none --mount=type=bind,from=ja-furigana-sources,target=/mnt/ja-furigana \
+    mkdir -p /opt/ja-furigana/data && \
+    cd /opt/ja-furigana && \
+    install -m 644 /mnt/ja-furigana/LICENSE /mnt/ja-furigana/NOTICE.md . && \
+    tar -xzf /mnt/ja-furigana/program.tar.gz --no-same-owner && \
+    tar -xzf /mnt/ja-furigana/dictionary.tar.gz --no-same-owner \
+      --strip-components=1 --exclude="core/accent/*.toml" -C data && \
+    ln -s /opt/ja-furigana/furigana /usr/local/bin/furigana && \
+    echo "灰桜の道" | furigana lookup --batch --mode ruby | grep -Fx "{灰桜|はいざくら}の{道|みち}"
 
 COPY --from=deno /deno /usr/local/bin/deno
 RUN --mount=type=bind,source=docker/requirements.txt,target=/tmp/requirements.txt \
@@ -228,7 +260,8 @@ COPY --from=node-base /usr/local/LICENSE /usr/local/share/doc/node/LICENSE
 COPY --from=node-base /usr/local/bin/docker-entrypoint.sh /usr/local/bin/
 COPY --from=deno /deno /usr/local/bin/deno
 COPY --from=media-build /opt/yt-dlp /opt/yt-dlp
-RUN ln -s /opt/yt-dlp/bin/yt-dlp /usr/local/bin/yt-dlp
+COPY --from=media-build /opt/ja-furigana /opt/ja-furigana
+RUN ln -s /opt/yt-dlp/bin/yt-dlp /opt/ja-furigana/furigana /usr/local/bin/
 COPY --from=media-build /usr/local/share/mecab-ipadic-neologd /usr/local/share/mecab-ipadic-neologd
 COPY --from=media-build /etc/mecabrc /etc/
 COPY --from=media-build /app/packages/api/mecabUserDict/ /app/packages/api/mecabUserDict/

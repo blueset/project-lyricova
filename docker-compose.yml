@@ -73,6 +73,7 @@ services:
   lyricova:
     image: ${LYRICOVA_IMAGE:-ghcr.io/blueset/project-lyricova:nightly}
     pull_policy: ${LYRICOVA_PULL_POLICY:-always}
+    restart: unless-stopped
     <<: *lyricova-common
 
   # OPT-IN, one-shot: apply Drizzle migrations using the SAME image that is

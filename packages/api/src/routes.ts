@@ -9,7 +9,7 @@ import {
 } from "./utils/transliterate.js";
 import { LyricsProvidersController } from "./controller/LyricsProvidersController.js";
 import { PlaylistController } from "./controller/PlaylistController.js";
-import { convertMonoruby } from "./utils/monoruby.js";
+import { resolveRuby } from "./utils/furigana/library.js";
 import { SongController } from "./controller/SongController.js";
 import { LLMController } from "./controller/LLMController.js";
 import { LyricovaAdminApiController } from "./controller/LyricovaAdminController.js";
@@ -73,7 +73,7 @@ export default (app: express.Express) => {
       const result = await segmentedTransliteration(text, {
         language: req.query.lang as SegmentedTransliterationOptions["language"],
         type: req.query.type as SegmentedTransliterationOptions["type"],
-        convertMonoruby,
+        resolveRuby,
       });
       res.json(result);
     } catch (e) {

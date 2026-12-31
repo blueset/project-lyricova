@@ -1,4 +1,6 @@
+import type { FuriganaWord } from "@lyricova/components/gql/schema";
 import type { LyricsJSON } from "lyrics-kit";
+import type { ComparedPart } from "../furigana/romajiMatching";
 
 export interface MainSlice {
   lrcx: string;
@@ -50,24 +52,30 @@ export interface TranslationSlice {
   };
 }
 
+/** Text with its furigana, or text that needs none. */
+export type FuriganaGroup = string | [text: string, furigana: string];
+
 export interface FuriganaSlice {
   furigana: {
     selectedLine?: number;
     autoApplyIdentical: boolean;
-    romajiMatching: [number, string][][];
-    vocaDbFuriganaLines: string[];
+    romajiMatching: ComparedPart[][];
+    vocaDbRomaji: string;
+    /** The words in each line that get furigana, as the API finds them. */
+    words: FuriganaWord[][];
     setSelectedLine: (line: number) => void;
     setAutoApplyIdentical: (value: boolean) => void;
-    setVocaDbFuriganaLines: (lines: string[]) => void;
+    setVocaDbRomaji: (romaji: string) => void;
+    setWords: (words: FuriganaWord[][]) => void;
     refreshRomajiMatching: () => void;
     setFurigana: (data: [string, string][][]) => void;
     applyIdenticalFurigana: (sourceIndex: number) => void;
-    addFuriganaToSelectedLine: (
-      start: number,
-      end: number,
-      furigana: string,
+    /** Give a part of a line this furigana, in place of all it has now. */
+    replaceFurigana: (
+      lineIndex: number,
+      range: [start: number, end: number],
+      groups: FuriganaGroup[],
     ) => void;
-    removeFuriganaFromSelectedLine: (start: number, end: number) => void;
     applyPatternToAllLines: (base: string, furigana: string) => void;
   };
 }

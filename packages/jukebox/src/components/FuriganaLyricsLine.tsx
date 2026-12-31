@@ -7,12 +7,6 @@ interface Props {
   lyricsKitJsonLine?: LyricsLineJSON;
   graphQLSourceLine?: LyricsKitLyricsLine;
   transliterationLine?: [string, string][];
-  rubyStyles?: (
-    base: string,
-    ruby: string,
-    groupings: (string | [string, string])[],
-  ) => string | undefined;
-  textStyles?: (text: string) => [string, string | undefined][];
 }
 
 export default function FuriganaLyricsLine({
@@ -20,8 +14,6 @@ export default function FuriganaLyricsLine({
   lyricsKitLine,
   graphQLSourceLine,
   transliterationLine,
-  rubyStyles,
-  textStyles,
 }: Props) {
   if (lyricsKitJsonLine || lyricsKitLine || graphQLSourceLine) {
     const groupings: (string | [string, string])[] = [];
@@ -66,21 +58,10 @@ export default function FuriganaLyricsLine({
       <>
         {groupings.map((v, k) => {
           if (typeof v === "string") {
-            if (textStyles) {
-              return (
-                <span key={k}>
-                  {textStyles(v).map(([seg, cls], i) => (
-                    <span key={i} className={cls}>
-                      {seg}
-                    </span>
-                  ))}
-                </span>
-              );
-            }
             return <span key={k}>{v}</span>;
           } else {
             return (
-              <ruby key={k} className={rubyStyles?.(v[0], v[1], groupings)}>
+              <ruby key={k}>
                 {v[0]}
                 <rp>(</rp>
                 <rt>{v[1]}</rt>

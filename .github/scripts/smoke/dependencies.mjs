@@ -7,12 +7,24 @@ import "mysql2/promise";
 import Segment from "novel-segment";
 import { hash } from "@node-rs/argon2";
 import { hashPassword, verifyPassword } from "./dist/auth/password.js";
+import { findRubyRuns } from "./dist/utils/transliterate.js";
 import { Resvg } from "@resvg/resvg-js";
 import sharp from "sharp";
 
 const segment = new Segment();
 segment.useDefault();
 assert.deepEqual(segment.doSegment("荷蘭", { simple: true }), ["荷蘭"]);
+
+// The first word is only in ja-furigana's own dictionary.
+const [words] = await findRubyRuns(["灰桜の散る道"]);
+assert.deepEqual(
+  words.map(({ text, reading }) => [text, reading]),
+  [
+    ["灰桜", "はいざくら"],
+    ["散", "ち"],
+    ["道", "みち"],
+  ],
+);
 
 const fromArgon2 = createRequire(import.meta.resolve("@node-rs/argon2"));
 const binding = "@node-rs/argon2-linux-x64-gnu";

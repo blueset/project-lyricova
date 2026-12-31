@@ -6,6 +6,7 @@ test "$(node --version)" = "$EXPECTED_NODE"
 ./node_modules/.bin/concurrently --version
 deno --version
 "$YTDLP_PATH" --version
+furigana --version
 dpkg-query -W ffmpeg mecab mecab-ipadic-utf8 python3 libc6
 for tool in npm npx corepack yarn rustc cargo wasm-pack gcc make; do
   if command -v "$tool"; then
