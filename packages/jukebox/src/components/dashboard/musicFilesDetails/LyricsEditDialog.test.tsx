@@ -134,6 +134,46 @@ it("does not overwrite an external change after a lost response", async () => {
   expect(state().lrc).toBe("submitted");
   expect(mutate).toHaveBeenCalledTimes(1);
 });
+it("never interprets a reverted create as permission to remove a file", async () => {
+  setup();
+  mutate.mockRejectedValueOnce(new Error("Connection lost"));
+  act(() => state().setLrcx("created"));
+  save();
+  await screen.findByRole("alert");
+  act(() => state().setLrcx("Old"));
+  query.mockResolvedValueOnce({
+    data: { musicFile: { lyricsText: "created" } },
+  });
+  save();
+  await waitFor(() => expect(state().saved.lrcx).toBe("created"));
+  expect(mutate).toHaveBeenCalledTimes(1);
+  expect(state().lrcx).toBe("Old");
+});
+it("verifies both formats when separate requests lose their responses", async () => {
+  setup("Rich");
+  mutate
+    .mockRejectedValueOnce(new Error("Lost X"))
+    .mockRejectedValueOnce(new Error("Lost plain"));
+  act(() => state().setLrcx("new X"));
+  save();
+  await screen.findByText(/Lost X/);
+  act(() => state().setLrc("new plain"));
+  save();
+  await screen.findByText(/Lost plain/);
+  query.mockImplementation(({ variables }) =>
+    Promise.resolve({
+      data: {
+        musicFile: {
+          lyricsText: variables.ext === "lrc" ? "new plain" : "external X",
+        },
+      },
+    }),
+  );
+  save();
+  await screen.findByText(/changed outside/);
+  expect(mutate).toHaveBeenCalledTimes(2);
+  expect(state().saved.lrc).toBe("new plain");
+});
 it("retries the failed format only", async () => {
   const { close } = setup("Rich");
   mutate

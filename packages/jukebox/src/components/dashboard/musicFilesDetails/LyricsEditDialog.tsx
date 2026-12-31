@@ -152,11 +152,9 @@ export default function LyricsEditDialog({
   const [saveError, setSaveError] = useNamedState("", "saveError");
 
   const apolloClient = useApolloClient();
-  const uncertain = useRef<{
-    session: number;
-    format: Format;
-    text: string | null;
-  } | null>(null);
+  const uncertain = useRef<
+    Partial<Record<Format, { session: number; text: string | null }>>
+  >({});
 
   const [submitting, toggleSubmitting] = useNamedState(false, "submitting");
   const [confirmDiscard, setConfirmDiscard] = useNamedState(
@@ -215,10 +213,12 @@ export default function LyricsEditDialog({
       const { stamp, lyrics } = snapshot;
       if (Object.keys(snapshot.pendingTranslations).length)
         throw new Error("Resolve unmatched translation rows before saving.");
-      const prior =
-        uncertain.current?.session === session ? uncertain.current : null;
       const pending = fileChanges(snapshot)
-        .filter((c) => c.action !== "keep" || prior?.format === c.format)
+        .filter(
+          (c) =>
+            c.action !== "keep" ||
+            uncertain.current[c.format]?.session === session,
+        )
         .sort(
           (a, b) =>
             Number(a.action === "remove") - Number(b.action === "remove"),
@@ -246,9 +246,10 @@ export default function LyricsEditDialog({
         return;
       const written: Partial<SavedLyrics> = {};
       try {
-        for (const { format, text } of pending) {
+        for (const { format, text, action } of pending) {
           if (state().stamp.session !== session) return;
-          if (prior?.format === format) {
+          const prior = uncertain.current[format];
+          if (prior?.session === session) {
             const result = await apolloClient.query({
               query: VERIFY_SIDECAR,
               fetchPolicy: "no-cache",
@@ -258,17 +259,21 @@ export default function LyricsEditDialog({
             const actual = result.data?.musicFile?.lyricsText;
             if (actual === undefined)
               throw new Error("Unable to verify the previous write.");
-            if (actual === text) {
-              uncertain.current = null;
-              written[format] = text;
+            if (
+              actual === text ||
+              (action === "keep" && actual === prior.text)
+            ) {
+              delete uncertain.current[format];
+              written[format] = actual;
               continue;
             }
             if (actual !== prior.text && actual !== snapshot.saved[format])
               throw new Error(
                 `${format.toUpperCase()} changed outside the editor. Review the stored file before retrying.`,
               );
-            uncertain.current = null;
+            delete uncertain.current[format];
           }
+          if (action === "keep") continue;
           let confirmed;
           try {
             confirmed =
@@ -289,11 +294,15 @@ export default function LyricsEditDialog({
                     })
                   ).data?.writeLyrics;
           } catch (error) {
-            if (!CombinedGraphQLErrors.is(error))
-              uncertain.current = { session, format, text };
+            if (
+              state().stamp.session === session &&
+              !CombinedGraphQLErrors.is(error)
+            )
+              uncertain.current[format] = { session, text };
             throw error;
           }
-          if (confirmed == null) uncertain.current = { session, format, text };
+          if (confirmed == null && state().stamp.session === session)
+            uncertain.current[format] = { session, text };
           if (confirmed !== true)
             throw new Error(
               `Could not confirm ${format.toUpperCase()} write. Retry the remaining changes.`,
