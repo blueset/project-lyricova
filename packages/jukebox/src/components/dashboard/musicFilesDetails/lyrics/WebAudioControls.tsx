@@ -11,6 +11,7 @@ import { Play, Pause, FastForward, Rewind, Gauge } from "lucide-react";
 import { useNamedState } from "../../../../hooks/useNamedState";
 import type { WebAudioPlayerState } from "../../../../hooks/types";
 import { memo, useCallback } from "react";
+import { jumpTarget } from "@/hooks/webAudioPresentationClock";
 
 export interface WebAudioControlsProps {
   audioBuffer?: AudioBuffer;
@@ -27,7 +28,10 @@ function Rewind5({
   audioBuffer,
   seek,
   getProgress,
-}: Pick<WebAudioControlsProps, "audioBuffer" | "seek" | "getProgress">) {
+  rate,
+}: Pick<WebAudioControlsProps, "audioBuffer" | "seek" | "getProgress"> & {
+  rate: number;
+}) {
   return (
     <TooltipProvider>
       <Tooltip>
@@ -36,13 +40,18 @@ function Rewind5({
             variant="ghost"
             size="icon"
             disabled={!audioBuffer}
-            onClick={() => seek(Math.max(0, getProgress() - 5))}
+            aria-label="Rewind 5 listening seconds"
+            onClick={() =>
+              seek(
+                jumpTarget(getProgress(), -5, rate, audioBuffer?.duration ?? 0),
+              )
+            }
           >
             <Rewind />
           </Button>
         </TooltipTrigger>
         <TooltipContent>
-          <p>Rewind 5 seconds</p>
+          <p>Rewind 5 listening seconds ({(5 * rate).toFixed(2)} s of audio)</p>
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>
@@ -50,6 +59,7 @@ function Rewind5({
 }
 const Rewind5Memo = memo(Rewind5, (prevProps, nextProps) => {
   return (
+    prevProps.rate === nextProps.rate &&
     prevProps.audioBuffer === nextProps.audioBuffer &&
     prevProps.getProgress === nextProps.getProgress &&
     prevProps.seek === nextProps.seek
@@ -102,7 +112,10 @@ function Forward5({
   audioBuffer,
   seek,
   getProgress,
-}: Pick<WebAudioControlsProps, "audioBuffer" | "seek" | "getProgress">) {
+  rate,
+}: Pick<WebAudioControlsProps, "audioBuffer" | "seek" | "getProgress"> & {
+  rate: number;
+}) {
   return (
     <TooltipProvider>
       <Tooltip>
@@ -111,9 +124,10 @@ function Forward5({
             variant="ghost"
             size="icon"
             disabled={!audioBuffer}
+            aria-label="Forward 5 listening seconds"
             onClick={() =>
               seek(
-                Math.min(audioBuffer?.duration ?? Infinity, getProgress() + 5),
+                jumpTarget(getProgress(), 5, rate, audioBuffer?.duration ?? 0),
               )
             }
           >
@@ -121,7 +135,9 @@ function Forward5({
           </Button>
         </TooltipTrigger>
         <TooltipContent>
-          <p>Forward 5 seconds</p>
+          <p>
+            Forward 5 listening seconds ({(5 * rate).toFixed(2)} s of audio)
+          </p>
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>
@@ -129,6 +145,7 @@ function Forward5({
 }
 const Forward5Memo = memo(Forward5, (prevProps, nextProps) => {
   return (
+    prevProps.rate === nextProps.rate &&
     prevProps.audioBuffer === nextProps.audioBuffer &&
     prevProps.getProgress === nextProps.getProgress &&
     prevProps.seek === nextProps.seek
@@ -273,6 +290,7 @@ export function WebAudioControls({
     <>
       <div className="flex flex-row items-center justify-center">
         <Rewind5Memo
+          rate={playerStatus.rate}
           audioBuffer={audioBuffer}
           getProgress={getProgress}
           seek={seek}
@@ -284,6 +302,7 @@ export function WebAudioControls({
           pause={pause}
         />
         <Forward5Memo
+          rate={playerStatus.rate}
           audioBuffer={audioBuffer}
           getProgress={getProgress}
           seek={seek}

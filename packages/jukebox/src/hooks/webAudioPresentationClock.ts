@@ -1,3 +1,12 @@
+export function jumpTarget(
+  position: number,
+  delta: number,
+  rate: number,
+  duration: number,
+) {
+  return Math.max(0, Math.min(duration, position + delta * rate));
+}
+
 export interface WebAudioPlaybackSegment {
   contextTime: number;
   progress: number;

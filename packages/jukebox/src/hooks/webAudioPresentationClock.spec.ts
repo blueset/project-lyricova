@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  jumpTarget,
   outputContextTimeAtPerformanceTime,
   playbackProgressAtContextTime,
   type WebAudioPlaybackSegment,
 } from "./webAudioPresentationClock";
+
+it("scales listening intervals and clamps but never scales absolute positions", () => {
+  expect(jumpTarget(20, -5, 0.5, 30)).toBe(17.5);
+  expect(jumpTarget(7.5, -3, 0.5, 30)).toBe(6);
+  expect(jumpTarget(29, 5, 2, 30)).toBe(30);
+});
 
 describe("outputContextTimeAtPerformanceTime", () => {
   it("maps a performance-clock instant onto the output context clock", () => {

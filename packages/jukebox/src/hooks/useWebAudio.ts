@@ -1,6 +1,7 @@
 import { useMemo, useState, useEffect, useRef, useCallback } from "react";
 import type { WebAudioPlayerState } from "./types";
 import {
+  jumpTarget,
   outputContextTimeAtPerformanceTime,
   playbackProgressAtContextTime,
   type WebAudioPlaybackSegment,
@@ -55,22 +56,11 @@ export function useWebAudio(mediaUrl: string) {
     (window.requestIdleCallback ?? window.setTimeout)(load);
     return () => {
       active = false;
-      const ps = playerStatusRef.current;
-      console.log("unmount: %o", ps, ps.state);
-      if (ps.state === "playing" && ps.bufferSource) {
-        ps.bufferSource?.stop();
-        ps.bufferSource?.disconnect();
-        playerStatusRef.current = {
-          state: "paused",
-          rate: ps.rate,
-          progress: 0,
-        };
-      }
-      bufferSourceRef.current?.stop();
-      bufferSourceRef.current?.disconnect();
+      stopSource();
     };
 
     async function load() {
+      if (!active) return;
       playbackSegmentsRef.current = [];
       setPlayerStatus((ps) => {
         if (ps.state === "playing" && ps.bufferSource) {
@@ -105,6 +95,16 @@ export function useWebAudio(mediaUrl: string) {
   playerStatusRef.current = playerStatus;
   const bufferSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const playbackSegmentsRef = useRef<WebAudioPlaybackSegment[]>([]);
+  const [transportEpoch, bumpEpoch] = useState(0);
+  function stopSource() {
+    const source = bufferSourceRef.current;
+    bufferSourceRef.current = null;
+    if (source) {
+      source.onended = null;
+      source.stop();
+      source.disconnect();
+    }
+  }
 
   const getBufferSource = useCallback(() => {
     const bufferSource = audioContext.createBufferSource();
@@ -113,6 +113,24 @@ export function useWebAudio(mediaUrl: string) {
     bufferSource.connect(audioGain);
     bufferSource.playbackRate.value = playerStatus.rate;
     bufferSourceRef.current = bufferSource;
+    bufferSource.onended = () => {
+      if (bufferSourceRef.current !== bufferSource || !audioBuffer) return;
+      bufferSourceRef.current = null;
+      bufferSource.disconnect();
+      const segments = playbackSegmentsRef.current;
+      const last = segments.at(-1);
+      if (last)
+        closeActivePlaybackSegment(
+          segments,
+          last.contextTime + (audioBuffer.duration - last.progress) / last.rate,
+        );
+      bumpEpoch((n) => n + 1);
+      setPlayerStatus({
+        state: "paused",
+        rate: playerStatusRef.current.rate,
+        progress: audioBuffer.duration,
+      });
+    };
     return bufferSource;
   }, [audioContext, audioBuffer, audioGain]);
 
@@ -121,15 +139,18 @@ export function useWebAudio(mediaUrl: string) {
     const playerStatus = playerStatusRef.current;
     if (playerStatus.state === "playing") return;
     const currentTime = audioContext.currentTime;
-    const startingOffset =
-      currentTime - playerStatus.progress / playerStatus.rate;
+    const progress =
+      playerStatus.progress >= audioBuffer.duration ? 0 : playerStatus.progress;
+    const startingOffset = currentTime - progress / playerStatus.rate;
     const bufferSource = getBufferSource();
-    bufferSource.start(currentTime, playerStatus.progress);
-    playbackSegmentsRef.current.push({
-      contextTime: currentTime,
-      progress: playerStatus.progress,
-      rate: playerStatus.rate,
-    });
+    bufferSource.start(currentTime, progress);
+    playbackSegmentsRef.current = [
+      {
+        contextTime: currentTime,
+        progress,
+        rate: playerStatus.rate,
+      },
+    ];
     setPlayerStatus({
       state: "playing",
       rate: playerStatus.rate,
@@ -143,49 +164,45 @@ export function useWebAudio(mediaUrl: string) {
     const playerStatus = playerStatusRef.current;
     if (playerStatus.state === "paused") return;
     const currentTime = audioContext.currentTime;
-    const progress =
-      (currentTime - playerStatus.startingOffset) * playerStatus.rate;
+    const progress = Math.min(
+      audioBuffer?.duration ?? Infinity,
+      (currentTime - playerStatus.startingOffset) * playerStatus.rate,
+    );
     closeActivePlaybackSegment(playbackSegmentsRef.current, currentTime);
-    setPlayerStatus((ps) => {
-      if (ps.state === "playing" && ps.bufferSource) {
-        ps.bufferSource?.stop();
-        ps.bufferSource?.disconnect();
-        bufferSourceRef.current?.stop();
-        bufferSourceRef.current?.disconnect();
-      }
-      return { state: "paused", rate: playerStatus.rate, progress };
-    });
-  }, [audioContext]);
+    stopSource();
+    bumpEpoch((n) => n + 1);
+    setPlayerStatus({ state: "paused", rate: playerStatus.rate, progress });
+  }, [audioContext, audioBuffer]);
 
   const seek = useCallback(
     (progress: number) => {
       if (!audioContext) return;
       if (!audioBuffer) return;
+      if (!Number.isFinite(progress)) {
+        console.error("Invalid Web Audio seek target", progress);
+        return;
+      }
+      bumpEpoch((n) => n + 1);
       progress = Math.max(0, Math.min(progress, audioBuffer.duration));
       const currentTime = audioContext.currentTime;
       const playerStatus = playerStatusRef.current;
       if (playerStatus.state === "playing") {
-        setPlayerStatus((ps) => {
-          if (ps.state === "playing" && ps.bufferSource) {
-            ps.bufferSource?.stop();
-            ps.bufferSource?.disconnect();
-            bufferSourceRef.current?.stop();
-            bufferSourceRef.current?.disconnect();
-          }
-          const bufferSource = getBufferSource();
-          bufferSource.start(currentTime, progress);
-          closeActivePlaybackSegment(playbackSegmentsRef.current, currentTime);
-          playbackSegmentsRef.current.push({
+        stopSource();
+        const bufferSource = getBufferSource();
+        bufferSource.start(currentTime, progress);
+        closeActivePlaybackSegment(playbackSegmentsRef.current, currentTime);
+        playbackSegmentsRef.current = [
+          {
             contextTime: currentTime,
             progress,
             rate: playerStatus.rate,
-          });
-          return {
-            state: "playing",
-            rate: playerStatus.rate,
-            startingOffset: currentTime - progress / playerStatus.rate,
-            bufferSource,
-          };
+          },
+        ];
+        setPlayerStatus({
+          state: "playing",
+          rate: playerStatus.rate,
+          startingOffset: currentTime - progress / playerStatus.rate,
+          bufferSource,
         });
       } else {
         setPlayerStatus({ state: "paused", rate: playerStatus.rate, progress });
@@ -197,6 +214,11 @@ export function useWebAudio(mediaUrl: string) {
   const setRate = useCallback(
     (rate: number) => {
       if (!audioContext) return;
+      if (!Number.isFinite(rate)) {
+        console.error("Invalid playback rate", rate);
+        return;
+      }
+      rate = Math.min(2, Math.max(0.5, Math.round(rate * 20) / 20));
       const currentTime = audioContext.currentTime;
       const playerStatus = playerStatusRef.current;
       if (playerStatus.state === "playing") {
@@ -234,17 +256,23 @@ export function useWebAudio(mediaUrl: string) {
     if (playerStatus.state === "paused") return playerStatus.progress;
     if (!audioContext) return 0;
     const currentTime = audioContext.currentTime;
-    return (currentTime - playerStatus.startingOffset) * playerStatus.rate;
-  }, [audioContext]);
+    return Math.max(
+      0,
+      Math.min(
+        audioBuffer?.duration ?? Infinity,
+        (currentTime - playerStatus.startingOffset) * playerStatus.rate,
+      ),
+    );
+  }, [audioContext, audioBuffer]);
 
-  const getAudibleProgress = useCallback(
-    (eventPerformanceTime?: number) => {
+  const sampleEvent = useCallback(
+    (eventPerformanceTime: number, reactionMs = 0) => {
       const playerStatus = playerStatusRef.current;
-      if (playerStatus.state === "paused") return playerStatus.progress;
+      if (!Number.isFinite(reactionMs) || reactionMs < 0) return null;
+      if (playerStatus.state === "paused")
+        return { seconds: playerStatus.progress, estimated: false };
 
       const getOutputTimestamp = audioContext.getOutputTimestamp;
-      if (typeof getOutputTimestamp !== "function") return getProgress();
-
       const now = performance.now();
       const hasCompatibleEventTimestamp =
         typeof eventPerformanceTime === "number" &&
@@ -254,30 +282,61 @@ export function useWebAudio(mediaUrl: string) {
         ? eventPerformanceTime
         : now;
 
-      try {
-        const outputContextTime = outputContextTimeAtPerformanceTime(
-          getOutputTimestamp.call(audioContext),
-          performanceTime,
-        );
-        if (outputContextTime === null) return getProgress();
-
-        const progress = playbackProgressAtContextTime(
-          playbackSegmentsRef.current,
-          outputContextTime,
-        );
-        if (progress === null) return getProgress();
-        return Math.max(
+      let context: number | null = null;
+      if (typeof getOutputTimestamp === "function") {
+        try {
+          context = outputContextTimeAtPerformanceTime(
+            getOutputTimestamp.call(audioContext),
+            performanceTime,
+          );
+        } catch (error) {
+          if (!(error instanceof DOMException)) throw error;
+        }
+      }
+      // Segment history starts afresh on each seek; compensation cannot cross it.
+      const progress = playbackProgressAtContextTime(
+        playbackSegmentsRef.current,
+        (context ?? audioContext.currentTime + (performanceTime - now) / 1000) -
+          reactionMs / 1000,
+      );
+      if (progress === null || !Number.isFinite(progress)) return null;
+      return {
+        seconds: Math.max(
           0,
           Math.min(progress, audioBuffer?.duration ?? Infinity),
-        );
-      } catch {
-        return getProgress();
-      }
+        ),
+        estimated: context === null || !hasCompatibleEventTimestamp,
+      };
     },
-    [audioBuffer?.duration, audioContext, getProgress],
+    [audioBuffer?.duration, audioContext],
+  );
+  const getAudibleProgress = useCallback(
+    (eventMs = performance.now()) =>
+      sampleEvent(eventMs)?.seconds ?? getProgress(),
+    [sampleEvent, getProgress],
+  );
+  const jumpByListeningSeconds = useCallback(
+    (delta: number) => {
+      if (audioBuffer)
+        seek(
+          jumpTarget(
+            getProgress(),
+            delta,
+            playerStatusRef.current.rate,
+            audioBuffer.duration,
+          ),
+        );
+    },
+    [getProgress, seek, audioBuffer],
   );
 
   return {
+    sampleEvent,
+    jumpByListeningSeconds,
+    transportEpoch,
+    ended:
+      playerStatus.state === "paused" &&
+      playerStatus.progress === audioBuffer?.duration,
     playerStatus,
     play,
     pause,
