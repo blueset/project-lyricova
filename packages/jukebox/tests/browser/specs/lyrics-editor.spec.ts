@@ -53,6 +53,39 @@ test("renders valid native subtitle cues and preserves the intended playback sou
   await expect(page.locator("#lyrics-source")).toHaveValue(/Hello/);
 });
 
+test("reviews a split, merges it back and preserves the role and absolute taps", async ({
+  page,
+}) => {
+  await page.goto("/editor.html?feedback=on");
+  const tab = (name: string) =>
+    page.getByRole("tab", { name, exact: true }).click();
+  const source = page.locator("#lyrics-source");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await tab("Edit");
+  await source.fill(
+    "[00:01.000]ABC\n[00:01.000][tags]1000,1500,2000,2500\n[00:01.000][tt]<0,0><500,1><1000,2><1500,3>\n[00:01.000][dots]1,1,1,-1\n[00:01.000][meta:role]2",
+  );
+  await tab("Inline Tagging");
+  await page
+    .getByRole("region", { name: "Inline tagging" })
+    .getByText("B", { exact: true })
+    .click();
+  await button("Split here");
+  await button("Apply changes");
+  await tab("Edit");
+  await expect(source).toHaveValue(/\[00:01\.500\]\[tags\]1500,2000,2500/);
+  await tab("Inline Tagging");
+  await button("Merge with next");
+  await button("Apply changes");
+  await tab("Edit");
+  await expect(source).toHaveValue(/\[tags\]1000,1500,2000,2500/);
+  await button("Save");
+  await button("Reopen");
+  await tab("Edit");
+  await expect(source).toHaveValue(/\[meta:role\]2/);
+});
+
 for (const mode of ["on", "off", "stalled"]) {
   test(`records ordered gestures with feedback ${mode}`, async ({ page }) => {
     await page.goto("/editor.html?feedback=" + mode);
