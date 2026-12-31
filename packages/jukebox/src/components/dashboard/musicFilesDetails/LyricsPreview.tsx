@@ -4,13 +4,16 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
+  useState,
   useRef,
 } from "react";
 import type { Lyrics, LyricsLine } from "lyrics-kit/core";
 import FuriganaLyricsLine from "../../FuriganaLyricsLine";
-import { measureTextWidths } from "../../../frontendUtils/measure";
+import { measureBoundaryWidths } from "../../../frontendUtils/measure";
 import { safeDuration } from "../../../frontendUtils/safeDuration";
-import { useActiveLyrcsRanges } from "../../../hooks/useActiveLyricsRanges";
+import { useActiveLyricsSegmentRanges } from "../../../hooks/useActiveLyricsRanges";
+import { previewTimeline } from "./lyrics/previewTimeline";
 import { cn } from "@lyricova/components/utils";
 import type {
   PlaybackAnimationController,
@@ -44,16 +47,13 @@ const LyricsRow = forwardRef<LyricsRowRefs, LyricsRowProps>(function LyricsRow(
   const createAnimation = useCallback(
     (target: HTMLDivElement) => {
       const tags = line.attachments?.timeTag?.tags ?? [];
-      const lengths = measureTextWidths(target);
-      const length = lengths.at(-1) ?? 0;
-      const percentages = lengths.map((value) =>
-        length > 0 ? (value / length) * 100 : 0,
-      );
-      const duration = safeDuration(start, end, 1, { line });
+      const lengths = measureBoundaryWidths(target, line.content);
+      const length = lengths.get(line.content.length) || 1;
+      const duration = safeDuration(start, end, 0.001, { line });
       const keyframes = tags
         .map((tag) => ({
           offset: Math.min(1, Math.max(tag.timeTag / duration, 0)),
-          backgroundSize: `${percentages[tag.index - 1] ?? 0}% 100%`,
+          backgroundSize: `${((lengths.get(tag.index) ?? 0) / length) * 100}% 100%`,
         }))
         .toSorted((left, right) => left.offset - right.offset);
 
@@ -152,8 +152,27 @@ export default function LyricsPreview({ lyrics, fileId, className }: Props) {
   const playerRef = useRef<HTMLAudioElement>(null!);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const { playerState, currentFrame, segments } = useActiveLyrcsRanges(
-    lyrics?.lines ?? [],
+  const [duration, setDuration] = useState<number | null>(null);
+  const rows = useMemo(
+    () =>
+      lyrics
+        ? previewTimeline(lyrics.toJSON(), duration ?? lyrics.length ?? null)
+        : [],
+    [lyrics, duration],
+  );
+  const segments = useMemo(
+    () =>
+      rows
+        .flatMap(({ start, end, sourceIndex }) =>
+          start === null || end === null
+            ? []
+            : [{ start, end, lineIndex: sourceIndex }],
+        )
+        .sort((a, b) => a.start - b.start),
+    [rows],
+  );
+  const { playerState, currentFrame } = useActiveLyricsSegmentRanges(
+    segments,
     playerRef,
   );
   const currentFrameRef = useRef(currentFrame);
@@ -201,6 +220,7 @@ export default function LyricsPreview({ lyrics, fileId, className }: Props) {
       <audio
         className="w-full"
         ref={playerRef}
+        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
         src={`/api/files/${fileId}/file`}
         controls
       />
@@ -212,8 +232,8 @@ export default function LyricsPreview({ lyrics, fileId, className }: Props) {
           <LyricsRowMemo
             key={idx}
             line={v}
-            start={segments[idx]?.start}
-            end={segments[idx]?.end}
+            start={rows[idx]?.start ?? 0}
+            end={rows[idx]?.end ?? 1}
             isActive={currentFrame?.data.activeSegments.includes(idx)}
             ref={rowRefUpdater(idx)}
           />

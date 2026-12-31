@@ -114,11 +114,23 @@ function resolveEndTime(
         ? startTime + lastTagTime
         : undefined;
 
-  const candidates = [
+  return playbackEnd(
+    startTime,
     durationEnd,
     nextLine?.position,
-    options.trackDuration ?? undefined,
-  ].filter(
+    options.trackDuration,
+    options.defaultLineDuration,
+  );
+}
+
+export function playbackEnd(
+  startTime: number,
+  durationEnd: number | undefined,
+  next: number | undefined,
+  trackDuration?: number | null,
+  fallback = DEFAULT_LINE_DURATION,
+) {
+  const candidates = [durationEnd, next, trackDuration].filter(
     (v): v is number => v != null && Number.isFinite(v) && v > startTime,
   );
 
@@ -130,7 +142,6 @@ function resolveEndTime(
       : Math.min(...candidates);
   }
 
-  const fallback = options.defaultLineDuration ?? DEFAULT_LINE_DURATION;
   return startTime + Math.max(fallback, 0.001);
 }
 
