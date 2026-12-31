@@ -4,6 +4,7 @@ import { Lyrics } from "lyrics-kit/core";
 import { debounce } from "lodash";
 import type { LyricsState, MainSlice } from "./sliceTypes";
 import { inspectSource } from "../diagnostics";
+import { toMs } from "../lyricTime";
 
 export const createMainSlice: StateCreator<
   LyricsState,
@@ -69,47 +70,39 @@ export const createMainSlice: StateCreator<
         }
         const result = inspectSource(lrcx, "lrcx", state.stamp.revision);
         state.issues = result.issues;
-        if (result.model) {
-          const lyrics = Lyrics.fromJSON(result.model);
-          state.lyrics = result.model;
-          if (!state.rowIds.length)
-            state.rowIds = lyrics.lines.map(() => String(++nextRow));
-          state.parseError = result.issues.find(
-            (issue) => issue.severity === "error",
-          )?.message;
+        state.lyrics = result.model;
+        state.parseError = result.issues.find(
+          (issue) => issue.severity === "error",
+        )?.message;
+        const lyrics = result.model && Lyrics.fromJSON(result.model);
+        if (lyrics && !state.rowIds.length)
+          state.rowIds = lyrics.lines.map(() => String(++nextRow));
 
-          // Set translation states.
-          const languages = lyrics.translationLanguages;
-          state.translations.languages = languages;
-          if (languages.length === 0) {
-            state.translations.selectedLanguage = undefined;
-            state.translations.selectedLanguageIndex = 0;
-            state.translations.textareaValue = "";
-          } else if (languages.includes(state.translations.selectedLanguage)) {
-            state.translations.selectedLanguageIndex = languages.indexOf(
-              state.translations.selectedLanguage,
-            );
-            state.translations.textareaValue = lyrics.lines
-              .map((l) =>
-                l.attachments.translation(state.translations.selectedLanguage),
-              )
-              .join("\n");
-          } else {
-            state.translations.selectedLanguage = languages[0];
-            state.translations.selectedLanguageIndex = 0;
-            state.translations.textareaValue = lyrics.lines
-              .map((l) => l.attachments.translation(languages[0]))
-              .join("\n");
-          }
-        } else {
-          state.parseError = result.issues.find(
-            (issue) => issue.severity === "error",
-          )?.message;
-          state.lyrics = undefined;
-          state.translations.languages = [];
-          state.translations.selectedLanguage = undefined;
-          state.translations.textareaValue = "";
-        }
+        const { translations, pendingTranslations } = state;
+        const languages = [
+          ...new Set([
+            ...(lyrics?.translationLanguages ?? []),
+            ...Object.keys(pendingTranslations),
+          ]),
+        ];
+        const index = Math.max(
+          0,
+          languages.indexOf(translations.selectedLanguage),
+        );
+        const language = languages[index];
+        translations.languages = languages;
+        translations.selectedLanguageIndex = index;
+        translations.selectedLanguage = language;
+        if (
+          language !== undefined &&
+          Object.hasOwn(pendingTranslations, language)
+        )
+          translations.textareaValue = pendingTranslations[language];
+        else if (lyrics && language !== undefined)
+          translations.textareaValue = lyrics.lines
+            .map((line) => line.attachments.translation(language))
+            .join("\n");
+        else translations.textareaValue = "";
       },
       false,
       "parse",
@@ -181,6 +174,13 @@ export const createMainSlice: StateCreator<
     },
     acceptProjection() {
       projection = get().lyrics;
+    },
+    timingCheckpointOrder() {
+      if (!projection) throw new Error("Missing timing checkpoint.");
+      return projection.lines.map(({ position, content }) => ({
+        startMs: Number.isFinite(position) ? toMs(position) : null,
+        content,
+      }));
     },
     commitEdit(label, mutate) {
       remember(label);

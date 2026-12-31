@@ -12,6 +12,7 @@ import {
   type LyricsDraftRecord,
   persistLyricsDraft,
   removeLyricsDraft,
+  restoreTimingOrder,
 } from "./lyricsDraft";
 
 interface UseLyricsDraftOptions {
@@ -22,17 +23,36 @@ interface UseLyricsDraftOptions {
 }
 
 function replaceEditorContent(content: LyricsDraftContent): void {
+  const { pendingTiming, timingOrder } = content;
+  if (pendingTiming?.length && !timingOrder)
+    throw new Error("Timing draft is missing its checkpoint row order.");
   const { setLrc, setLrcx, parse } = useLyricsStore.getState();
   setLrc(content.lrc);
   setLrcx(content.lrcx);
   parse();
-  if (content.pendingTiming?.length) {
+  if (pendingTiming?.length && timingOrder) {
     const state = useLyricsStore.getState();
     state.inlineTagging.populateDotsAndMarks();
     state.commitEdit("recovered timing", (doc) => {
-      for (const patch of content.pendingTiming ?? []) {
+      doc.lines = restoreTimingOrder(doc.lines, timingOrder);
+      for (const patch of pendingTiming) {
         const line = doc.lines[patch.row];
-        if (!line || patch.column > line.content.length)
+        if (!line)
+          throw new Error("Timing draft does not match the lyric text.");
+        if ("restore" in patch) {
+          const { startMs, values, tt } = patch.restore;
+          line.position = startMs === null ? NaN : startMs / 1000;
+          if (values)
+            line.attachments.tags = {
+              type: "number_2d_array",
+              values: values.map((col) => [...col]),
+            };
+          else delete line.attachments.tags;
+          if (tt) line.attachments.tt = tt;
+          else delete line.attachments.tt;
+          continue;
+        }
+        if (patch.column > line.content.length)
           throw new Error("Timing draft does not match the lyric text.");
         const tags = (line.attachments.tags ??= {
           type: "number_2d_array",
@@ -40,7 +60,10 @@ function replaceEditorContent(content: LyricsDraftContent): void {
         });
         while (tags.values.length <= patch.column) tags.values.push([]);
         const col = tags.values[patch.column];
-        if (patch.tap > col.length)
+        if (
+          patch.tap > col.length ||
+          (patch.fileMs === null && patch.tap !== col.length - 1)
+        )
           throw new Error("Timing draft has an incomplete tap.");
         if (patch.fileMs === null) col.splice(patch.tap, 1);
         else col[patch.tap] = patch.fileMs / 1000;
@@ -65,6 +88,7 @@ function currentEditorContent(flush = true): LyricsDraftContent {
     lrcx,
     pendingTranslations,
     pendingTiming,
+    timingCheckpointOrder,
     removals,
     saved,
     stamp,
@@ -74,6 +98,7 @@ function currentEditorContent(flush = true): LyricsDraftContent {
     lrcx,
     pendingTranslations,
     pendingTiming,
+    timingOrder: pendingTiming.length ? timingCheckpointOrder() : undefined,
     removals,
     saved,
     stamp,
@@ -277,7 +302,12 @@ export function useLyricsDraft({
   const recoverDraft = useCallback(() => {
     if (!recoveryDraft) return;
     try {
-      replaceEditorContent(recoveryDraft);
+      const { lrc, lrcx, baseLrc, baseLrcx, pendingTiming } = recoveryDraft;
+      replaceEditorContent({
+        ...recoveryDraft,
+        lrc: lrc === baseLrc ? base.lrc : lrc,
+        lrcx: lrcx === baseLrcx && !pendingTiming?.length ? base.lrcx : lrcx,
+      });
     } catch (error) {
       toast.error(`Cannot restore draft: ${error}`);
       return;
@@ -285,7 +315,7 @@ export function useLyricsDraft({
     setRecoveryDraft(null);
     activeRef.current = true;
     setIsReady(true);
-  }, [recoveryDraft]);
+  }, [base, recoveryDraft]);
 
   const discardRecoveryDraft = useCallback(() => {
     try {

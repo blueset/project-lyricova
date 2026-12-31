@@ -1,6 +1,29 @@
 import { expect, it } from "vitest";
 import { Lyrics } from "lyrics-kit/core";
 import { planRepair } from "./normalizeLyrics";
+import { inspectSource } from "./diagnostics";
+it.each([
+  "[offset:250]\n[offset:500]",
+  "[offset:250]\n[Offset:250]",
+  "[Offset:500]",
+  "[offset:500ms]",
+  "[offset:]",
+  "[offset:100",
+  "[offset:9007199254740992]",
+])("refuses to normalize or save an ambiguous offset: %s", (header) => {
+  const raw = `${header}\n[00:02.000]A`;
+  expect(() => planRepair(raw, { kind: "offset" }, null)).toThrow(/offset/i);
+  for (const format of ["lrc", "lrcx"] as const) {
+    expect(inspectSource(raw, format, 1).issues).toContainEqual(
+      expect.objectContaining({ severity: "error", rule: "offset" }),
+    );
+  }
+});
+it("keeps untimed rows' absolute taps at the same audible time", () => {
+  expect(
+    planRepair("[offset:-500]\nA\n[tags]0,100", { kind: "offset" }, null),
+  ).toBe("A\n[tags]500,600");
+});
 it("separates a chosen occurrence with its own attachments only", () => {
   const raw =
     "[00:12.000]A\n[00:12.000][meta:role]1\n[00:12.000]B\n[00:12.000][meta:role]2\n[00:12.000][tags]12000,13000";

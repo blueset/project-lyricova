@@ -1,5 +1,13 @@
 import { z } from "zod";
-import type { Format, Stamp, SavedLyrics, TimingPatch } from "./sliceTypes";
+import type { LyricsLineJSON } from "lyrics-kit/core";
+import type {
+  Format,
+  Stamp,
+  SavedLyrics,
+  TimingPatch,
+  TimingRow,
+} from "./sliceTypes";
+import { toMs } from "../lyricTime";
 export const LYRICS_DRAFT_VERSION = 2;
 export const LYRICS_DRAFT_AUTOSAVE_DELAY = 1000;
 
@@ -10,6 +18,7 @@ export interface LyricsDraftContent {
   lrcx: string;
   pendingTranslations?: Record<string, string>;
   pendingTiming?: TimingPatch[];
+  timingOrder?: TimingRow[];
   removals?: Format[];
   saved?: SavedLyrics;
   stamp?: Stamp;
@@ -37,15 +46,35 @@ const draftSchema = z.object({
   baseLrcx: z.string(),
   updatedAt: z.string().refine((s) => Number.isFinite(Date.parse(s))),
   pendingTranslations: z.record(z.string(), z.string()).optional(),
+  timingOrder: z
+    .array(z.object({ startMs: z.int().nullable(), content: z.string() }))
+    .optional(),
   pendingTiming: z
     .array(
-      z.object({
-        seq: index,
-        row: index,
-        column: index,
-        tap: index,
-        fileMs: z.int().nullable(),
-      }),
+      z.union([
+        z.object({
+          seq: index,
+          row: index,
+          column: index,
+          tap: index,
+          fileMs: z.int().nullable(),
+        }),
+        z.object({
+          seq: index,
+          row: index,
+          restore: z.object({
+            startMs: z.int().nullable(),
+            values: z.array(z.array(z.number())).optional(),
+            tt: z
+              .object({
+                type: z.literal("time_tag"),
+                tags: z.array(z.object({ index, timeTag: z.number() })),
+                duration: z.number().optional(),
+              })
+              .optional(),
+          }),
+        }),
+      ]),
     )
     .optional(),
   removals: z.array(z.enum(["lrc", "lrcx"])).optional(),
@@ -56,6 +85,35 @@ const draftSchema = z.object({
     .object({ fileId: z.int(), session: index, revision: index })
     .optional(),
 });
+
+// The parser may sort timed lines, but untimed occurrences keep their source order.
+export function restoreTimingOrder(
+  lines: LyricsLineJSON[],
+  order: TimingRow[],
+) {
+  const mismatch = new Error(
+    "Timing draft does not match the checkpoint rows.",
+  );
+  if (order.length !== lines.length) throw mismatch;
+  const timed = new Map<number, LyricsLineJSON>();
+  const untimed: LyricsLineJSON[] = [];
+  for (const line of lines) {
+    if (!Number.isFinite(line.position)) {
+      untimed.push(line);
+      continue;
+    }
+    const ms = toMs(line.position);
+    if (timed.has(ms)) throw mismatch;
+    timed.set(ms, line);
+  }
+  let next = 0;
+  return order.map(({ startMs, content }) => {
+    const line = startMs === null ? untimed[next++] : timed.get(startMs);
+    if (!line || line.content !== content) throw mismatch;
+    if (startMs !== null) timed.delete(startMs);
+    return line;
+  });
+}
 
 export function isLyricsDraftRecord(
   value: unknown,

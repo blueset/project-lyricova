@@ -20,6 +20,24 @@ it("keeps the original buffer when visiting Inline without a timing edit", () =>
   expect(state().generate()).toBe(raw);
 });
 
+it.each([
+  ["fr", "one\ntwo\nthree"],
+  ["en", ""],
+])("keeps pending %s text selected across a raw reparse", (language, text) => {
+  const source = "A\nB\n[tr:en]old";
+  state().openDocument(12, { lrc: null, lrcx: source });
+  state().translations.setSelectedLanguage(language);
+  state().translations.setTextareaValue(text);
+  state().setLrcx(source.replace("A", "Edited"));
+  state().parse();
+  const { translations } = state();
+  expect(translations.languages[translations.selectedLanguageIndex]).toBe(
+    language,
+  );
+  expect(translations.selectedLanguage).toBe(language);
+  expect(translations.textareaValue).toBe(text);
+});
+
 it("isolates returning sessions and restores exact text on structured undo", () => {
   const saved = { lrc: "[00:01.00]Hi", lrcx: null };
   state().openDocument(12, saved);

@@ -168,14 +168,13 @@ export const createInlineTaggingSlice: StateCreator<
       while (tags.values.length <= column) tags.values.push([]);
       tags.values[column][tap] = ms / 1000;
       syncMarkedLine(target);
-      if (edge)
-        s.pendingTiming.push({
-          seq: s.stamp.revision + 1,
-          row,
-          column,
-          tap,
-          fileMs: ms,
-        });
+      s.pendingTiming.push({
+        seq: s.stamp.revision + 1,
+        row,
+        column,
+        tap,
+        fileMs: ms,
+      });
       s.inlineTagging.dotCursorPosition = next;
       s.stamp.revision++;
       s.undoLabel = undefined;
@@ -208,6 +207,7 @@ export const createInlineTaggingSlice: StateCreator<
       last?.anchor ?? mediaSeconds(toMs(col[t]), offsetOf(state.lyrics));
     set((s) => {
       const doc = s.lyrics!;
+      const seq = s.stamp.revision + 1;
       if (last) {
         doc.lines[r] = last.before;
         const old = last.before.attachments.tags;
@@ -229,17 +229,28 @@ export const createInlineTaggingSlice: StateCreator<
             },
           };
         }
+        // A paired gesture can overwrite two taps or straddle a flush.
+        const { position, attachments } = doc.lines[r];
+        s.pendingTiming.push({
+          seq,
+          row: r,
+          restore: {
+            startMs: Number.isFinite(position) ? toMs(position) : null,
+            values: attachments.tags?.values,
+            tt: attachments.tt,
+          },
+        });
       } else {
         const line = doc.lines[r];
         line.attachments.tags!.values[c].pop();
         syncMarkedLine(line);
+        s.pendingTiming.push({ seq, row: r, column: c, tap: t, fileMs: null });
       }
       s.inlineTagging.dotCursorPosition = pos;
       s.stamp.revision++;
       s.undoLabel = undefined;
     });
     previous = get().lyrics;
-    get().generate();
     if (seek && Number.isFinite(anchor)) seek(Math.max(0, anchor - 3 * rate));
   }
   return {

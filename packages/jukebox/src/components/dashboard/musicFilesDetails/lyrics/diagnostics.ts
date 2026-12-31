@@ -12,6 +12,7 @@ import {
 } from "@/components/public/lyrics/glyph/karaokeTiming";
 import { TextIndexMap } from "@/frontendUtils/textIndexMap";
 import type { Format } from "./state/sliceTypes";
+import { inspectOffset } from "./normalizeLyrics";
 
 export interface Issue {
   rule: string;
@@ -42,7 +43,10 @@ export function inspectSource(text: string, format: Format, revision: number) {
       span: row?.span,
     });
   }
+  const offset = inspectOffset(text, rows);
+  if (offset && "error" in offset) report("offset", offset.error, offset.row);
   const keys = new Map<number, SourceRow>();
+  const seen = new Set<string>();
   for (const row of rows) {
     if (row.kind !== "text" || !row.startsMs.length) continue;
     if (row.startsMs.length > 1)
@@ -52,7 +56,9 @@ export function inspectSource(text: string, format: Format, revision: number) {
         row,
         "info",
       );
+    const inlineTranslation = /【[^【】]+】$/.test(row.body);
     for (const ms of row.startsMs) {
+      if (inlineTranslation) seen.add(`${ms}:tr`);
       if (keys.has(ms))
         report(
           "duplicate-start",
@@ -64,8 +70,9 @@ export function inspectSource(text: string, format: Format, revision: number) {
     }
   }
   if (format === "lrcx") {
-    const seen = new Set<string>();
+    let untimedOwner = 0;
     for (const row of rows) {
+      if (row.kind === "text" || row.kind === "blank") untimedOwner = row.line;
       if (row.kind !== "attachment") continue;
       if (row.tag === "tags" && row.startsMs.length > 1)
         report(
@@ -73,8 +80,11 @@ export function inspectSource(text: string, format: Format, revision: number) {
           "Assign absolute taps separately for each occurrence.",
           row,
         );
-      for (const ms of row.startsMs) {
-        if (!keys.has(ms))
+      const owners = row.startsMs.length
+        ? row.startsMs
+        : [`untimed-${untimedOwner}`];
+      for (const ms of owners) {
+        if (typeof ms === "number" && !keys.has(ms))
           report("orphan", "Attachment has no matching lyric.", row);
         const key = `${ms}:${row.tag}`;
         if (seen.has(key))
@@ -100,6 +110,10 @@ export function inspectSource(text: string, format: Format, revision: number) {
     }
   }
   let model: LyricsJSON | undefined;
+  if (
+    issues.some((i) => i.rule === "duplicate-attachment" || i.rule === "offset")
+  )
+    return { rows, issues, model };
   try {
     model = new Lyrics(text).toJSON();
   } catch (error) {

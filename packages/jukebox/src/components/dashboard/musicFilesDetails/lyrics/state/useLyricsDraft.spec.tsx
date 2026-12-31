@@ -2,11 +2,13 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useLyricsStore } from "./editorState";
 import {
+  lyricsDraftKey,
   loadLyricsDraft,
   LYRICS_DRAFT_AUTOSAVE_DELAY,
   persistLyricsDraft,
 } from "./lyricsDraft";
 import { useLyricsDraft } from "./useLyricsDraft";
+import { fileChanges } from "../saveLyrics";
 
 const SAVED_LRC = "[00:01.00]Saved";
 const SAVED_LRCX = "[00:01.00]Saved";
@@ -22,6 +24,20 @@ function renderDraft() {
       isOpen: true,
     }),
   );
+}
+
+function recoverCheckpoint(unmount: () => void) {
+  act(() => vi.advanceTimersByTime(LYRICS_DRAFT_AUTOSAVE_DELAY));
+  const key = lyricsDraftKey(12);
+  const checkpoint = localStorage.getItem(key);
+  expect(checkpoint).not.toBeNull();
+  // Unmount performs a final flush; a crash only leaves the earlier checkpoint.
+  unmount();
+  localStorage.setItem(key, checkpoint!);
+  const { result } = renderDraft();
+  act(() => result.current.recoverDraft());
+  expect(result.current.isReady).toBe(true);
+  return useLyricsStore.getState().lyrics!.lines;
 }
 
 describe("useLyricsDraft", () => {
@@ -59,6 +75,95 @@ describe("useLyricsDraft", () => {
     expect(loadLyricsDraft(localStorage, 12)?.lrcx).toContain(
       "[tags]0,100,200,300",
     );
+  });
+
+  it("replays taps in the checkpoint's editor order after crossing another start", () => {
+    const { unmount } = renderDraft();
+    const state = useLyricsStore.getState;
+    act(() => {
+      state().setLrcx(
+        "[00:01.00]A\n[00:01.00][dots]1,-1\n[00:02.00]B\n[00:02.00][dots]1,-1",
+      );
+      state().parse();
+      state().inlineTagging.recordEdge(3, "down");
+      state().flushPendingEdits();
+      state().inlineTagging.recordEdge(4, "up");
+    });
+    const rows = recoverCheckpoint(unmount);
+    expect(
+      rows.map((line) => [
+        line.content,
+        line.position,
+        line.attachments.tags?.values,
+      ]),
+    ).toEqual([
+      ["A", 3, [[3], [4]]],
+      ["B", 2, undefined],
+    ]);
+  });
+
+  it("refuses an unidentifiable timing checkpoint instead of guessing its row", () => {
+    const lrcx = "[00:03.000]A\n[00:02.000]B";
+    persistLyricsDraft(
+      localStorage,
+      12,
+      {
+        lrc: SAVED_LRC,
+        lrcx,
+        pendingTiming: [{ seq: 1, row: 0, column: 0, tap: 0, fileMs: 4000 }],
+      },
+      { lrc: SAVED_LRC, lrcx: SAVED_LRCX },
+    );
+    const { result } = renderDraft();
+    act(() => result.current.recoverDraft());
+    expect(result.current.isReady).toBe(false);
+    expect(loadLyricsDraft(localStorage, 12)?.pendingTiming).toHaveLength(1);
+    expect(useLyricsStore.getState().lrcx).toBe(SAVED_LRCX);
+  });
+
+  it("checkpoints a paired overwrite undo across a flush without serializing in the handler", () => {
+    const { unmount } = renderDraft();
+    const state = useLyricsStore.getState;
+    act(() => {
+      state().setLrcx(
+        "[00:01.000]A\n[00:01.000][dots]1,-1\n[00:01.000][tags]1000,2000\nB\n[dots]1",
+      );
+      state().parse();
+      state().inlineTagging.recordEdge(1.5, "down");
+      state().flushPendingEdits();
+      const checkpoint = state().lrcx;
+      state().inlineTagging.recordEdge(4, "up");
+      state().inlineTagging.dropMark();
+      expect(state().lrcx).toBe(checkpoint);
+      state().inlineTagging.setDotCursorPosition([1, 0, 0]);
+      state().inlineTagging.recordEdge(5, "down");
+    });
+    const [a, b] = recoverCheckpoint(unmount);
+    expect(a.position).toBe(1);
+    expect(a.attachments.tags?.values).toEqual([[1], [2]]);
+    expect(a.attachments.tt).toBeUndefined();
+    expect(b.position).toBe(5);
+  });
+
+  it("restores an untimed onset after Backspace and checkpoints Delete without serialization", () => {
+    const { unmount } = renderDraft();
+    const state = useLyricsStore.getState;
+    const raw = "A\n[dots]1,-1\nB\n[dots]2\n[tags]1000/2000";
+    act(() => {
+      state().setLrcx(raw);
+      state().parse();
+      const edit = state().inlineTagging;
+      edit.recordEdge(0, "down");
+      edit.recordEdge(1, "up");
+      edit.dropMark();
+      edit.setDotCursorPosition([1, 0, 1]);
+      edit.clearTap();
+      expect(state().lrcx).toBe(raw);
+    });
+    const [a, b] = recoverCheckpoint(unmount);
+    expect(a.position).toBeNaN();
+    expect(a.attachments.tags).toBeUndefined();
+    expect(b.attachments.tags?.values).toEqual([[1]]);
   });
 
   it("autosaves after the configured debounce", () => {
@@ -234,6 +339,29 @@ describe("useLyricsDraft", () => {
     expect(result.current.recoveryDraft?.lrcx).toBe(DRAFT_LRCX);
     expect(result.current.isReady).toBe(false);
   });
+
+  it.each(["lrc", "lrcx"] as const)(
+    "recovers only the edited %s buffer when the saved LRC changes",
+    (format) => {
+      const { result, rerender } = renderHook(
+        (initialLrc) =>
+          useLyricsDraft({ fileId: 12, initialLrc, isOpen: true }),
+        { initialProps: "A" },
+      );
+      const state = useLyricsStore.getState;
+      act(() => {
+        if (format === "lrc") state().setLrc("B");
+        else state().setLrcx("B");
+      });
+      rerender("C");
+      expect(result.current.isRecoveryDraftStale).toBe(true);
+      act(() => result.current.recoverDraft());
+      expect(state()[format === "lrc" ? "lrcx" : "lrc"]).toBe("C");
+      expect(fileChanges(state()).filter((c) => c.action !== "keep")).toEqual([
+        { format, action: format === "lrc" ? "update" : "create", text: "B" },
+      ]);
+    },
+  );
 
   it("uses the latest source on immediate save instead of the last parsed lyrics", () => {
     renderDraft();

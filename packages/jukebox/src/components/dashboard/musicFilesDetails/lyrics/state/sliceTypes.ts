@@ -1,5 +1,6 @@
 import type { FuriganaWord } from "@lyricova/components/gql/schema";
 import type { LyricsJSON } from "lyrics-kit";
+import type { WordTimeTagJSON } from "lyrics-kit/core";
 import type { ComparedPart } from "../furigana/romajiMatching";
 import type { Issue } from "../diagnostics";
 
@@ -7,13 +8,20 @@ export type Format = "lrc" | "lrcx";
 export type Stamp = { fileId: number; session: number; revision: number };
 export type RowId = string;
 export type SavedLyrics = Record<Format, string | null>;
+export type TimingRow = { startMs: number | null; content: string };
 export type TimingPatch = {
   seq: number;
   row: number;
-  column: number;
-  tap: number;
-  fileMs: number | null;
-};
+} & (
+  | { column: number; tap: number; fileMs: number | null }
+  | {
+      restore: {
+        startMs: number | null;
+        values?: number[][];
+        tt?: WordTimeTagJSON;
+      };
+    }
+);
 
 export interface MainSlice {
   issues: Issue[];
@@ -21,6 +29,7 @@ export interface MainSlice {
   saved: SavedLyrics;
   pendingTranslations: Record<string, string>;
   pendingTiming: TimingPatch[];
+  timingCheckpointOrder(): TimingRow[];
   removals: Format[];
   rowIds: RowId[];
   undoLabel?: string;
