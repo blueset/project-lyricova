@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   isLyricsDraftStale,
   loadLyricsDraft,
@@ -10,6 +10,45 @@ import {
 describe("lyrics draft storage", () => {
   beforeEach(() => {
     localStorage.clear();
+  });
+  it("keeps a v1 draft until its replacement has been stored", () => {
+    const old = "lyricova.jukebox.lyricsDraft.v1.12";
+    const base = { lrc: "A", lrcx: "A" };
+    const original = JSON.stringify({
+      version: 1,
+      fileId: 12,
+      lrc: "A",
+      lrcx: "B\n[dots]1",
+      baseLrc: "A",
+      baseLrcx: "A",
+      updatedAt: new Date().toISOString(),
+    });
+    localStorage.setItem(old, original);
+    const draft = loadLyricsDraft(localStorage, 12)!;
+    expect(draft.lrcx).toBe("B\n[dots]1");
+    const full = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementationOnce(() => {
+        throw new DOMException("Full", "QuotaExceededError");
+      });
+    try {
+      expect(() => persistLyricsDraft(localStorage, 12, draft, base)).toThrow(
+        "Full",
+      );
+      expect(localStorage.getItem(old)).toBe(original);
+    } finally {
+      full.mockRestore();
+    }
+    persistLyricsDraft(
+      localStorage,
+      12,
+      { ...base, pendingTranslations: { en: "a\nb" } },
+      base,
+    );
+    expect(loadLyricsDraft(localStorage, 12)?.pendingTranslations).toEqual({
+      en: "a\nb",
+    });
+    expect(localStorage.getItem(old)).toBeNull();
   });
 
   it("isolates records by music file ID", () => {

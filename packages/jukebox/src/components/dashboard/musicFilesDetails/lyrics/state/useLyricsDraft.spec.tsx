@@ -302,7 +302,22 @@ describe("useLyricsDraft", () => {
       result.current.stopAndClearDraft();
       vi.advanceTimersByTime(LYRICS_DRAFT_AUTOSAVE_DELAY);
     });
-
     expect(loadLyricsDraft(localStorage, 12)).toBeNull();
+  });
+  it("rebases pending text when an older save finishes", () => {
+    const { result } = renderDraft();
+    const state = useLyricsStore.getState;
+    act(() => state().setLrc("sent"));
+    const sent = state().stamp;
+    act(() => {
+      state().setLrc("newer");
+      result.current.acknowledge(sent, { lrc: "sent" });
+      result.current.flushDraft();
+    });
+    expect(loadLyricsDraft(localStorage, 12)).toMatchObject({
+      lrc: "newer",
+      baseLrc: "sent",
+    });
+    expect(result.current.hasUnsavedChanges()).toBe(true);
   });
 });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useLyricsStore } from "./editorState";
+import type { Stamp, SavedLyrics } from "./sliceTypes";
 import {
   isLyricsContentEqual,
   isLyricsDraftStale,
@@ -24,12 +25,33 @@ function replaceEditorContent(content: LyricsDraftContent): void {
   setLrc(content.lrc);
   setLrcx(content.lrcx);
   parse();
+  useLyricsStore.setState({
+    pendingTranslations: content.pendingTranslations ?? {},
+    pendingTiming: content.pendingTiming ?? [],
+    removals: content.removals ?? [],
+  });
 }
 
 function currentEditorContent(): LyricsDraftContent {
   useLyricsStore.getState().flushPendingEdits();
-  const { lrc, lrcx } = useLyricsStore.getState();
-  return { lrc, lrcx };
+  const {
+    lrc,
+    lrcx,
+    pendingTranslations,
+    pendingTiming,
+    removals,
+    saved,
+    stamp,
+  } = useLyricsStore.getState();
+  return {
+    lrc,
+    lrcx,
+    pendingTranslations,
+    pendingTiming,
+    removals,
+    saved,
+    stamp,
+  };
 }
 
 export function useLyricsDraft({
@@ -41,11 +63,45 @@ export function useLyricsDraft({
   const base = useMemo<LyricsDraftContent>(
     () => ({
       lrc: initialLrc ?? "",
-      lrcx: initialLrcx || initialLrc || "",
+      lrcx: initialLrcx ?? initialLrc ?? "",
     }),
     [initialLrc, initialLrcx],
   );
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const baseline = useRef(base);
+  const acknowledge = useCallback(
+    (stamp: Stamp, written: Partial<SavedLyrics>) => {
+      const state = useLyricsStore.getState();
+      if (
+        state.stamp.session !== stamp.session ||
+        state.stamp.fileId !== stamp.fileId
+      )
+        return;
+      const saved = { ...state.saved, ...written };
+      const old = baseline.current;
+      const next = {
+        lrc: saved.lrc ?? "",
+        lrcx: saved.lrcx ?? saved.lrc ?? "",
+      };
+      baseline.current = next;
+      useLyricsStore.setState({
+        saved,
+        removals: state.removals.filter((f) => written[f] !== null),
+      });
+      if (
+        (state.isCurrent(stamp) && written.lrcx === null) ||
+        (state.saved.lrcx === null &&
+          state.lrcx === old.lrcx &&
+          saved.lrcx === null)
+      ) {
+        useLyricsStore.setState({ lrcx: next.lrcx });
+        state.parse();
+      }
+      if (state.isCurrent(stamp) && written.lrc === null)
+        useLyricsStore.setState({ lrc: "" });
+    },
+    [],
+  );
   const activeRef = useRef(false);
   const persistingRef = useRef(false);
   const storageErrorReportedRef = useRef(false);
@@ -56,8 +112,9 @@ export function useLyricsDraft({
 
   const hasUnsavedChanges = useCallback(
     () =>
-      activeRef.current && !isLyricsContentEqual(currentEditorContent(), base),
-    [base],
+      activeRef.current &&
+      !isLyricsContentEqual(currentEditorContent(), baseline.current),
+    [],
   );
 
   const reportStorageError = useCallback((action: string, error: unknown) => {
@@ -78,14 +135,14 @@ export function useLyricsDraft({
         window.localStorage,
         fileId,
         currentEditorContent(),
-        base,
+        baseline.current,
       );
     } catch (error) {
       reportStorageError("save", error);
     } finally {
       persistingRef.current = false;
     }
-  }, [base, fileId, reportStorageError]);
+  }, [fileId, reportStorageError]);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== undefined) {
@@ -110,6 +167,7 @@ export function useLyricsDraft({
   }, [clearTimer, fileId, reportStorageError]);
 
   useEffect(() => {
+    baseline.current = base;
     activeRef.current = false;
     clearTimer();
     setRecoveryDraft(null);
@@ -120,12 +178,10 @@ export function useLyricsDraft({
       return;
     }
 
-    useLyricsStore
-      .getState()
-      .openDocument(fileId, {
-        lrc: initialLrc ?? null,
-        lrcx: initialLrcx ?? null,
-      });
+    useLyricsStore.getState().openDocument(fileId, {
+      lrc: initialLrc ?? null,
+      lrcx: initialLrcx ?? null,
+    });
 
     try {
       const draft = loadLyricsDraft(window.localStorage, fileId);
@@ -153,7 +209,14 @@ export function useLyricsDraft({
     if (!isOpen || !isReady) return;
 
     const unsubscribe = useLyricsStore.subscribe(
-      (state) => ({ lrc: state.lrc, lrcx: state.lrcx }),
+      (state) =>
+        [
+          state.lrc,
+          state.lrcx,
+          state.pendingTranslations,
+          state.pendingTiming,
+          state.removals,
+        ] as const,
       () => {
         if (!activeRef.current || persistingRef.current) return;
         clearTimer();
@@ -162,7 +225,7 @@ export function useLyricsDraft({
           persistCurrentContent();
         }, LYRICS_DRAFT_AUTOSAVE_DELAY);
       },
-      { equalityFn: isLyricsContentEqual },
+      { equalityFn: (a, b) => a.every((item, i) => item === b[i]) },
     );
 
     window.addEventListener("pagehide", flushDraft);
@@ -175,7 +238,7 @@ export function useLyricsDraft({
       flushDraft();
       activeRef.current = false;
     };
-  }, [clearTimer, flushDraft, isOpen, isReady, persistCurrentContent]);
+  }, [base, clearTimer, flushDraft, isOpen, isReady, persistCurrentContent]);
 
   const recoverDraft = useCallback(() => {
     if (!recoveryDraft) return;
@@ -198,6 +261,7 @@ export function useLyricsDraft({
   }, [base, fileId, reportStorageError]);
 
   return {
+    acknowledge,
     recoveryDraft,
     isRecoveryDraftStale: recoveryDraft
       ? isLyricsDraftStale(recoveryDraft, base)

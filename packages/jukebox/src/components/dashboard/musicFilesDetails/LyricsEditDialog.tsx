@@ -380,6 +380,24 @@ export default function LyricsEditDialog({
                 savedValue={savedLrc}
                 draftValue={recoveryDraft.lrc}
               />
+              {Object.entries(recoveryDraft.pendingTranslations ?? {}).map(
+                ([language, text]) => (
+                  <RecoveryDraftDiff
+                    key={language}
+                    title={`Unplaced translation (${language || "Unknown"})`}
+                    savedValue=""
+                    draftValue={text}
+                  />
+                ),
+              )}
+              {!!recoveryDraft.removals?.length && (
+                <p>Pending removal: {recoveryDraft.removals.join(", ")}</p>
+              )}
+              {!!recoveryDraft.pendingTiming?.length && (
+                <p>
+                  Pending timing changes: {recoveryDraft.pendingTiming.length}
+                </p>
+              )}
             </div>
           )}
           <AlertDialogFooter>

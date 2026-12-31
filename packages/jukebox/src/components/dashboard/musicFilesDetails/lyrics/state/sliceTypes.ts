@@ -6,10 +6,20 @@ export type Format = "lrc" | "lrcx";
 export type Stamp = { fileId: number; session: number; revision: number };
 export type RowId = string;
 export type SavedLyrics = Record<Format, string | null>;
+export type TimingPatch = {
+  seq: number;
+  row: number;
+  column: number;
+  tap: number;
+  fileMs: number | null;
+};
 
 export interface MainSlice {
   stamp: Stamp;
   saved: SavedLyrics;
+  pendingTranslations: Record<string, string>;
+  pendingTiming: TimingPatch[];
+  removals: Format[];
   rowIds: RowId[];
   undoLabel?: string;
   openDocument(fileId: number, saved: SavedLyrics): void;

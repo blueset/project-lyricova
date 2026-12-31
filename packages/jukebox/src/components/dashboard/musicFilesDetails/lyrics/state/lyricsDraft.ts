@@ -1,4 +1,6 @@
-export const LYRICS_DRAFT_VERSION = 1;
+import { z } from "zod";
+import type { Format, Stamp, SavedLyrics, TimingPatch } from "./sliceTypes";
+export const LYRICS_DRAFT_VERSION = 2;
 export const LYRICS_DRAFT_AUTOSAVE_DELAY = 1000;
 
 const LYRICS_DRAFT_KEY_PREFIX = "lyricova.jukebox.lyricsDraft";
@@ -6,6 +8,11 @@ const LYRICS_DRAFT_KEY_PREFIX = "lyricova.jukebox.lyricsDraft";
 export interface LyricsDraftContent {
   lrc: string;
   lrcx: string;
+  pendingTranslations?: Record<string, string>;
+  pendingTiming?: TimingPatch[];
+  removals?: Format[];
+  saved?: SavedLyrics;
+  stamp?: Stamp;
 }
 
 export interface LyricsDraftRecord extends LyricsDraftContent {
@@ -20,33 +27,55 @@ export function lyricsDraftKey(fileId: number): string {
   return `${LYRICS_DRAFT_KEY_PREFIX}.v${LYRICS_DRAFT_VERSION}.${fileId}`;
 }
 
-function isStringRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
+const index = z.int().nonnegative();
+const draftSchema = z.object({
+  version: z.literal(LYRICS_DRAFT_VERSION),
+  fileId: z.int(),
+  lrc: z.string(),
+  lrcx: z.string(),
+  baseLrc: z.string(),
+  baseLrcx: z.string(),
+  updatedAt: z.string().refine((s) => Number.isFinite(Date.parse(s))),
+  pendingTranslations: z.record(z.string(), z.string()).optional(),
+  pendingTiming: z
+    .array(
+      z.object({
+        seq: index,
+        row: index,
+        column: index,
+        tap: index,
+        fileMs: z.int().nullable(),
+      }),
+    )
+    .optional(),
+  removals: z.array(z.enum(["lrc", "lrcx"])).optional(),
+  saved: z
+    .object({ lrc: z.string().nullable(), lrcx: z.string().nullable() })
+    .optional(),
+  stamp: z
+    .object({ fileId: z.int(), session: index, revision: index })
+    .optional(),
+});
 
 export function isLyricsDraftRecord(
   value: unknown,
   fileId: number,
 ): value is LyricsDraftRecord {
-  if (!isStringRecord(value)) return false;
-
-  return (
-    value.version === LYRICS_DRAFT_VERSION &&
-    value.fileId === fileId &&
-    typeof value.baseLrc === "string" &&
-    typeof value.baseLrcx === "string" &&
-    typeof value.lrc === "string" &&
-    typeof value.lrcx === "string" &&
-    typeof value.updatedAt === "string" &&
-    !Number.isNaN(Date.parse(value.updatedAt))
-  );
+  const result = draftSchema.safeParse(value);
+  return result.success && result.data.fileId === fileId;
 }
 
 export function isLyricsContentEqual(
   left: LyricsDraftContent,
   right: LyricsDraftContent,
 ): boolean {
-  return left.lrc === right.lrc && left.lrcx === right.lrcx;
+  return (
+    left.lrc === right.lrc &&
+    left.lrcx === right.lrcx &&
+    !Object.keys(left.pendingTranslations ?? {}).length &&
+    !left.pendingTiming?.length &&
+    !left.removals?.length
+  );
 }
 
 export function isLyricsDraftStale(
@@ -62,18 +91,29 @@ export function loadLyricsDraft(
   storage: Storage,
   fileId: number,
 ): LyricsDraftRecord | null {
-  const key = lyricsDraftKey(fileId);
-  const serialized = storage.getItem(key);
-  if (serialized === null) return null;
-
-  try {
-    const value: unknown = JSON.parse(serialized);
-    if (isLyricsDraftRecord(value, fileId)) return value;
-  } catch {
-    // Invalid records are removed below.
+  for (const key of [
+    lyricsDraftKey(fileId),
+    `${LYRICS_DRAFT_KEY_PREFIX}.v1.${fileId}`,
+  ]) {
+    const serialized = storage.getItem(key);
+    if (serialized === null) continue;
+    try {
+      const value: unknown = JSON.parse(serialized);
+      if (
+        key !== lyricsDraftKey(fileId) &&
+        typeof value === "object" &&
+        value &&
+        "version" in value &&
+        value.version === 1
+      ) {
+        value.version = LYRICS_DRAFT_VERSION;
+      }
+      if (isLyricsDraftRecord(value, fileId)) return value;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    storage.removeItem(key);
   }
-
-  storage.removeItem(key);
   return null;
 }
 
@@ -86,23 +126,24 @@ export function persistLyricsDraft(
 ): LyricsDraftRecord | null {
   const key = lyricsDraftKey(fileId);
   if (isLyricsContentEqual(content, base)) {
-    storage.removeItem(key);
+    removeLyricsDraft(storage, fileId);
     return null;
   }
 
   const draft: LyricsDraftRecord = {
+    ...content,
     version: LYRICS_DRAFT_VERSION,
     fileId,
     baseLrc: base.lrc,
     baseLrcx: base.lrcx,
-    lrc: content.lrc,
-    lrcx: content.lrcx,
     updatedAt: updatedAt.toISOString(),
   };
   storage.setItem(key, JSON.stringify(draft));
+  storage.removeItem(`${LYRICS_DRAFT_KEY_PREFIX}.v1.${fileId}`);
   return draft;
 }
 
 export function removeLyricsDraft(storage: Storage, fileId: number): void {
   storage.removeItem(lyricsDraftKey(fileId));
+  storage.removeItem(`${LYRICS_DRAFT_KEY_PREFIX}.v1.${fileId}`);
 }

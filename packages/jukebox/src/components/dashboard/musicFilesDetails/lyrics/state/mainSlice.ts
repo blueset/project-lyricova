@@ -138,6 +138,9 @@ export const createMainSlice: StateCreator<
     ...initialState,
     stamp: { fileId: 0, session: 0, revision: 0 },
     saved: { lrc: null, lrcx: null },
+    pendingTranslations: {},
+    pendingTiming: [],
+    removals: [],
     rowIds: [],
     openDocument(fileId, saved) {
       debouncedParse.cancel();
@@ -147,6 +150,9 @@ export const createMainSlice: StateCreator<
       set({
         stamp: { fileId, session: get().stamp.session + 1, revision: 0 },
         saved,
+        pendingTranslations: {},
+        pendingTiming: [],
+        removals: [],
         lrc: saved.lrc ?? "",
         lrcx: saved.lrcx ?? saved.lrc ?? "",
         undoLabel: undefined,
