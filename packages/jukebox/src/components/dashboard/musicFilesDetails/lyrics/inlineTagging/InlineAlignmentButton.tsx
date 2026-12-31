@@ -15,6 +15,7 @@ import { DOTS, TAGS, TIME_TAG, type LyricsJSON } from "lyrics-kit/core";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useLyricsStore } from "../state/editorState";
+import { useLyricOperation } from "../useLyricOperation";
 
 export function setLineTags(
   line: LyricsJSON["lines"][number],
@@ -52,12 +53,14 @@ export function InlineAlignmentButton({
   applyResult,
 }: Props) {
   const { run, loading } = useStreamResult();
+  const { begin } = useLyricOperation();
   const [progress, setProgress] = useState<{
     status: string;
     progress?: number;
   } | null>(null);
 
   async function handleGenerateTagging() {
+    const job = begin();
     const lyrics = useLyricsStore.getState().lyrics;
     if (!lyrics?.lines.length) {
       toast.error("No valid lyrics available for tagging.");
@@ -83,7 +86,7 @@ export function InlineAlignmentButton({
         },
       );
       if (result === undefined) return;
-      if (useLyricsStore.getState().lyrics !== lyrics) {
+      if (!job.current()) {
         throw new Error("Lyrics changed during alignment.");
       }
       // Use one Immer draft so a bad later line can't leave partial tags.

@@ -19,6 +19,7 @@ import {
   TooltipTrigger,
 } from "@lyricova/components/components/ui/tooltip";
 import { useLyricsStore } from "../state/editorState";
+import { useLyricOperation } from "../useLyricOperation";
 import { useShallow } from "zustand/shallow";
 import { graphql } from "@lyricova/components/gql";
 import { FURIGANA } from "lyrics-kit/core";
@@ -77,13 +78,11 @@ export default function EditFurigana({ fileId, songId }: Props) {
     setTarget((shown) => (shown?.anchor === next.anchor ? null : next));
   }, []);
 
-  /** Set furigana that was requested for some lyrics, if they are the same. */
+  const { begin } = useLyricOperation();
   const updateFurigana = useCallback(
-    (
-      lyrics: ReturnType<typeof currentLyrics>,
-      furigana: [string, string][][],
-    ) => {
-      if (currentLyrics() === lyrics) {
+    (job: ReturnType<typeof begin>, furigana: [string, string][][]) => {
+      if (job.signal.aborted) return;
+      if (job.current()) {
         setFurigana(furigana);
       } else {
         toast.error("The lyrics changed in the meantime. Please try again.");
@@ -94,6 +93,7 @@ export default function EditFurigana({ fileId, songId }: Props) {
 
   // Generate furigana
   const overwriteFurigana = useCallback(async () => {
+    const job = begin();
     try {
       const lyrics = currentLyrics();
       const lines = lyrics?.lines ?? [];
@@ -107,7 +107,7 @@ export default function EditFurigana({ fileId, songId }: Props) {
         line.map(([base, furigana]): [string, string] => [base, furigana]),
       );
       if (!vocaDbRomaji) {
-        updateFurigana(lyrics, generated);
+        updateFurigana(job, generated);
         return;
       }
       // Readings that were written in the lyrics are no longer in their text.
@@ -124,16 +124,17 @@ export default function EditFurigana({ fileId, songId }: Props) {
         lines[i].content === generatedLines[i].content ? lineWords : [],
       );
       updateFurigana(
-        lyrics,
+        job,
         settleDisputes(generated, openToChange, vocaDbRomaji),
       );
     } catch (e) {
       console.error(`Error occurred while generating furigana: ${e}`, e);
       toast.error(`Error occurred while generating furigana: ${e}`);
     }
-  }, [apolloClient, updateFurigana, vocaDbRomaji, fileId]);
+  }, [begin, apolloClient, updateFurigana, vocaDbRomaji, fileId]);
 
   const applyFuriganaMappings = useCallback(async () => {
+    const job = begin();
     try {
       const lyrics = currentLyrics();
       const lines = lyrics?.lines ?? [];
@@ -145,7 +146,7 @@ export default function EditFurigana({ fileId, songId }: Props) {
       const data = result.data;
       if (data) {
         updateFurigana(
-          lyrics,
+          job,
           lines.map((line, index) =>
             applyFuriganaMappingsToLine(
               line.content,
@@ -159,7 +160,7 @@ export default function EditFurigana({ fileId, songId }: Props) {
       console.error(`Error occurred while applying furigana mappings: ${e}`, e);
       toast.error(`Error occurred while applying furigana mappings: ${e}`);
     }
-  }, [apolloClient, updateFurigana]);
+  }, [begin, apolloClient, updateFurigana]);
 
   return (
     <div className="gap-4 grid grid-cols-1 sm:grid-cols-12">
@@ -186,7 +187,8 @@ export default function EditFurigana({ fileId, songId }: Props) {
                 </Button>
               </TooltipTrigger>
               <TooltipContent>
-                Split existing furigana using known mappings to create monoruby segments
+                Split existing furigana using known mappings to create monoruby
+                segments
               </TooltipContent>
             </Tooltip>
 

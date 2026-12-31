@@ -16,6 +16,7 @@ import { ButtonGroup } from "@lyricova/components/components/ui/button-group";
 import { ChevronDownIcon, X } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { useLyricsStore } from "../state/editorState";
+import { useLyricOperation } from "../useLyricOperation";
 import { useShallow } from "zustand/shallow";
 import { useStreamResult } from "@/hooks/useStreamResult";
 import { toast } from "sonner";
@@ -109,8 +110,10 @@ export default function LyricsTools() {
     resetAutoScroll: resetReasoningAutoScroll,
   } = useAutoScroll<HTMLDivElement>(reasoningBuffer);
 
+  const { begin } = useLyricOperation();
   const handleAlignment = useCallback(
     (model?: string) => async () => {
+      const job = begin();
       const { translations, lyrics } = useLyricsStore.getState();
       const translation = translations.textareaValue;
       const original =
@@ -135,10 +138,7 @@ export default function LyricsTools() {
         );
         if (result === undefined) return;
         const current = useLyricsStore.getState();
-        if (
-          current.lyrics !== lyrics ||
-          current.translations !== translations
-        ) {
+        if (!job.current() || current.translations !== translations) {
           throw new Error("Lyrics or translation changed during alignment.");
         }
         setTextareaValue(result);
@@ -147,7 +147,13 @@ export default function LyricsTools() {
         toast.error(`Error while aligning: ${e}`);
       }
     },
-    [resetOutputAutoScroll, resetReasoningAutoScroll, run, setTextareaValue],
+    [
+      begin,
+      resetOutputAutoScroll,
+      resetReasoningAutoScroll,
+      run,
+      setTextareaValue,
+    ],
   );
 
   const handleCancelAlignment = useCallback(() => {

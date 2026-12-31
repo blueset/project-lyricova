@@ -13,6 +13,7 @@ import { useApolloClient } from "@apollo/client/react";
 import { useLyricsStore } from "./state/editorState";
 import { useShallow } from "zustand/shallow";
 import { graphql } from "@lyricova/components/gql";
+import { useLyricOperation } from "./useLyricOperation";
 
 const KARAOKE_TRANSLITERATION_QUERY = graphql(`
   query EditPlainLyricsKaraoke($text: String!) {
@@ -43,6 +44,7 @@ export default function EditPlainLyrics() {
   }, [lrcx]);
   const [selectedLanguageIdx, setSelectedLanguageIdx] = useState(0);
   const apolloClient = useApolloClient();
+  const { begin, cancel } = useLyricOperation();
 
   const copyFromLRCX = useCallback(
     (useFurigana: boolean) => () => {
@@ -64,12 +66,21 @@ export default function EditPlainLyrics() {
   );
 
   const copyFromLRCXWithSmartFurigana = useCallback(async () => {
+    const job = begin();
     try {
       const parsed = new Lyrics(lrcx);
       const result = await apolloClient.query({
         query: KARAOKE_TRANSLITERATION_QUERY,
+        context: {
+          fetchOptions: { signal: job.signal },
+          queryDeduplication: false,
+        },
         variables: { text: parsed.lines.map((v) => v.content).join("\n") },
       });
+      if (!job.current()) {
+        if (!job.signal.aborted) toast.error("Lyrics changed during copy.");
+        return;
+      }
       if (result.data) {
         result.data.transliterate.karaoke.forEach((v, idx) => {
           const line = parsed.lines[idx];
@@ -110,9 +121,9 @@ export default function EditPlainLyrics() {
         );
       }
     } catch (e) {
-      toast.error(`Error while copying: ${e}`);
+      if (!job.signal.aborted) toast.error(`Error while copying: ${e}`);
     }
-  }, [apolloClient, languages, lrcx, selectedLanguageIdx, setLyrics]);
+  }, [apolloClient, begin, languages, lrcx, selectedLanguageIdx, setLyrics]);
 
   return (
     <>
@@ -159,7 +170,10 @@ export default function EditPlainLyrics() {
                   <ToggleGroupItem
                     key={idx}
                     value={`${idx}`}
-                    onClick={() => setSelectedLanguageIdx(idx)}
+                    onClick={() => {
+                      cancel();
+                      setSelectedLanguageIdx(idx);
+                    }}
                   >
                     {v || "Unknown"}
                   </ToggleGroupItem>

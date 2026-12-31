@@ -19,6 +19,8 @@ import { populateDotsEn } from "./InlineTaggingEnSyllables";
 import { AlertDescription } from "@lyricova/components/components/ui/alert";
 import { Button } from "@lyricova/components/components/ui/button";
 import { useLyricsStore } from "../state/editorState";
+import { useLyricOperation } from "../useLyricOperation";
+import { toast } from "sonner";
 import { useShallow } from "zustand/shallow";
 import { Skeleton } from "@lyricova/components/components/ui/skeleton";
 import { Kbd } from "@lyricova/components/components/ui/kbd";
@@ -434,15 +436,24 @@ export default function InlineTagging({ fileId }: Props) {
     setDots(dots);
   }, []);
 
-  const handlePopulateMarksEn = useCallback(() => {
+  const { begin } = useLyricOperation();
+  const handlePopulateMarksEn = useCallback(async () => {
     const {
       lyrics,
       inlineTagging: { setDots },
     } = useLyricsStore.getState();
     const lines = lyrics?.lines;
     if (!lines) return;
-    populateDotsEn(lines).then((dots) => setDots(dots));
-  }, []);
+    const job = begin();
+    try {
+      const dots = await populateDotsEn(lines);
+      if (job.current()) setDots(dots);
+      else if (!job.signal.aborted)
+        toast.error("Lyrics changed while generating marks.");
+    } catch (e) {
+      if (!job.signal.aborted) toast.error(`Could not generate marks: ${e}`);
+    }
+  }, [begin]);
 
   return (
     <div className="flex h-full flex-col" ref={taggingAreaRef}>
