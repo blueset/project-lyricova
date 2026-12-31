@@ -1,5 +1,8 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { mkdtempDisposable, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { resolveFontFilePath } from "./server.js";
@@ -49,19 +52,28 @@ export async function getFontSubset(
     .update(JSON.stringify([revision, codepoints]))
     .digest("hex");
   return cache.get(key, async () => {
-    const task = run(
+    // HarfBuzz 12.3 rejects stdin for --unicodes-file. A private file also
+    // keeps the song's repertoire out of process arguments and error logs.
+    await using directory = await mkdtempDisposable(
+      join(tmpdir(), "lyricova-subset-"),
+    );
+    const unicodeFile = join(directory.path, "unicodes");
+    await writeFile(
+      unicodeFile,
+      codepoints.map((cp) => cp.toString(16)).join("\n") + "\n",
+      { mode: 0o600 },
+    );
+    const { stdout } = await run(
       "hb-subset",
-      [resolveFontFilePath(entry), ...options, "--unicodes-file=-", "-o", "-"],
+      [
+        resolveFontFilePath(entry),
+        ...options,
+        `--unicodes-file=${unicodeFile}`,
+        "-o",
+        "-",
+      ],
       { encoding: "buffer", timeout: 5000, maxBuffer: 16 * 1024 * 1024 },
     );
-    // Do not put the song's repertoire in process arguments or error logs.
-    const stdin = task.child.stdin!;
-    stdin.on("error", (error: NodeJS.ErrnoException) => {
-      if (error.code !== "EPIPE")
-        console.error("Cannot send font subset input", error);
-    });
-    stdin.end(codepoints.map((cp) => cp.toString(16)).join("\n") + "\n");
-    const { stdout } = await task;
     const signature =
       entry.contentType === "font/otf" ? 0x4f54544f : 0x00010000;
     if (stdout.length < 12 || stdout.readUInt32BE(0) !== signature) {

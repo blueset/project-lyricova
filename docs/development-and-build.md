@@ -61,8 +61,9 @@ git-ignored), so some changes require a regeneration step before types line up.
 - System `tar` for the API documentation viewer and the glyph build.
 - HarfBuzz `hb-subset` on `PATH` for the API's per-song CJK fonts and
   the glyph browser fixture (`libharfbuzz-bin` on Debian/Ubuntu). The
-  runtime and devcontainer include it. `FONT_SUBSET_CACHE_DIR` overrides
-  the default `$XDG_CACHE_HOME/lyricova/font-subsets` (under `~/.cache`
+  runtime and devcontainer include it. Subsetting requires a writable system
+  temporary directory for the private Unicode input file.
+  `FONT_SUBSET_CACHE_DIR` overrides the default `$XDG_CACHE_HOME/lyricova/font-subsets` (under `~/.cache`
   by default). Compose uses the `font_subsets` volume. The cache is
   disposable and is populated on demand, not by the library scan.
 - Cover art and embedded lyric edits use Mutagen from the same Python environment as
