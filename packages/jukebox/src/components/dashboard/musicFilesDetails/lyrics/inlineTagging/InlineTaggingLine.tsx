@@ -17,19 +17,17 @@ import { Button } from "@lyricova/components/components/ui/button";
 import { ListChecks } from "lucide-react";
 import { cn } from "@lyricova/components/utils";
 import { useLyricsStore } from "../state/editorState";
-import { useShallow } from "zustand/shallow";
 
-function ApplyMarksToAllButton({ index }: { index: number }) {
-  const { lineContent, applyMarksToIdenticalLines } = useLyricsStore(
-    useShallow((state) => ({
-      lineContent: state.lyrics?.lines[index]?.content ?? "",
-      applyMarksToIdenticalLines:
-        state.inlineTagging.applyMarksToIdenticalLines,
-    })),
-  );
+function ApplyMarksToAllButton({
+  index,
+  lineContent,
+}: {
+  index: number;
+  lineContent: string;
+}) {
   const applyMarksToAll = useCallback(() => {
-    applyMarksToIdenticalLines(index);
-  }, [index, applyMarksToIdenticalLines]);
+    useLyricsStore.getState().inlineTagging.applyMarksToIdenticalLines(index);
+  }, [index]);
   return (
     <TooltipProvider>
       <Tooltip>
@@ -52,10 +50,7 @@ function ApplyMarksToAllButton({ index }: { index: number }) {
     </TooltipProvider>
   );
 }
-const ApplyMarksToAllButtonMemo = memo(
-  ApplyMarksToAllButton,
-  (prev, next) => prev.index === next.index,
-);
+const ApplyMarksToAllButtonMemo = memo(ApplyMarksToAllButton);
 
 interface InlineTaggingLineProps {
   index: number;
@@ -78,48 +73,32 @@ function InlineTaggingLine({
   getProgress,
   section,
 }: InlineTaggingLineProps) {
-  const {
-    lineContent,
-    furigana,
-    dots,
-    tags,
-    hasCursor,
-    cursorIndex,
-    hasDotCursor,
-    dotCursorIndex1,
-    dotCursorIndex2,
-    relativeProgress,
-  } = useLyricsStore(
-    useShallow((state) => ({
-      lineContent: state.lyrics?.lines[index]?.content ?? "",
-      furigana: state.lyrics?.lines[index]?.attachments?.[FURIGANA]?.attachment,
-      dots: state.lyrics?.lines[index]?.attachments?.[DOTS]?.values,
-      tags: state.lyrics?.lines[index]?.attachments?.[TAGS]?.values,
-      hasCursor:
-        section === "mark" && state.inlineTagging.cursorPosition[0] === index,
-      cursorIndex:
-        section === "mark" && state.inlineTagging.cursorPosition[0] === index
-          ? state.inlineTagging.cursorPosition[1]
-          : undefined,
-      hasDotCursor:
-        section === "tag" && state.inlineTagging.dotCursorPosition[0] === index,
-      dotCursorIndex1:
-        section === "tag" && state.inlineTagging.dotCursorPosition[0] === index
-          ? state.inlineTagging.dotCursorPosition[1]
-          : undefined,
-      dotCursorIndex2:
-        section === "tag" && state.inlineTagging.dotCursorPosition[0] === index
-          ? state.inlineTagging.dotCursorPosition[2]
-          : undefined,
-      relativeProgress:
-        state.inlineTagging.currentLine.indices.includes(index) ||
-        state.inlineTagging.currentLine.borderIndex === index
-          ? 0
-          : state.inlineTagging.currentLine.borderIndex >= index
-            ? -1
-            : 1,
-    })),
-  );
+  // Avoid allocating and shallow-comparing one object per row on every tap.
+  const line = useLyricsStore((s) => s.lyrics?.lines[index]);
+  const lineContent = line?.content ?? "";
+  const furigana = line?.attachments[FURIGANA]?.attachment;
+  const dots = line?.attachments[DOTS]?.values;
+  const tags = line?.attachments[TAGS]?.values;
+  const cursor = useLyricsStore((s) => {
+    const position =
+      section === "mark"
+        ? s.inlineTagging.cursorPosition
+        : s.inlineTagging.dotCursorPosition;
+    return position[0] === index ? position : null;
+  });
+  const hasCursor = section === "mark" && cursor !== null;
+  const hasDotCursor = section === "tag" && cursor !== null;
+  const cursorIndex = cursor?.[1];
+  const dotCursorIndex1 = cursorIndex;
+  const dotCursorIndex2 = cursor?.[2];
+  const relativeProgress = useLyricsStore((s) => {
+    const { indices, borderIndex } = s.inlineTagging.currentLine;
+    return indices.includes(index) || borderIndex === index
+      ? 0
+      : borderIndex > index
+        ? -1
+        : 1;
+  });
   const centerRowRef = useRef<HTMLDivElement>(null);
   const [coords, setCoords] = useState<number[]>([]);
 
@@ -386,7 +365,7 @@ function InlineTaggingLine({
             ),
         )}
       </div>
-      <ApplyMarksToAllButtonMemo index={index} />
+      <ApplyMarksToAllButtonMemo index={index} lineContent={lineContent} />
     </div>
   );
 }
