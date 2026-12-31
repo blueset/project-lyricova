@@ -1,4 +1,4 @@
-export { Lyrics, type LyricsJSON } from "./lyrics.js";
+export { Lyrics, type LyricsJSON, scanLrcx, type SourceRow } from "./lyrics.js";
 export { LyricsLine, type LyricsLineJSON } from "./lyricsLine.js";
 export * from "./attachmentTypes.js";
 export {

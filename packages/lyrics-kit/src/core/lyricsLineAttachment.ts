@@ -87,7 +87,7 @@ export class WordTimeTagLabel {
   }
 
   get timeTagMSec(): number {
-    return Math.floor(this.timeTag * 1000);
+    return Math.round(this.timeTag * 1000);
   }
 
   set timeTagMSec(val: number) {
@@ -126,7 +126,7 @@ export class WordTimeTag extends LyricsLineAttachment {
   }
 
   get durationMSec(): number {
-    return Math.floor((this.duration || 0) * 1000);
+    return Math.round((this.duration ?? 0) * 1000);
   }
 
   set durationMSec(val: number) {
@@ -134,7 +134,9 @@ export class WordTimeTag extends LyricsLineAttachment {
   }
 
   public toString(): string {
-    return this.tags.map((x) => x.toString()).join("");
+    const duration =
+      this.duration === undefined ? "" : `<${this.durationMSec}>`;
+    return this.tags.join("") + duration;
   }
 
   public toJSON(): WordTimeTagJSON {
@@ -280,7 +282,7 @@ class Number2DArray extends LyricsLineAttachment {
 
   public toString(): string {
     return this.attachment
-      .map((arr) => arr.map((v) => Math.floor(v * 1000)).join("/"))
+      .map((arr) => arr.map((v) => Math.round(v * 1000)).join("/"))
       .join(",");
   }
 

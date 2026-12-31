@@ -166,13 +166,25 @@ non_negative_integer    ::= zero | positive_integer
 
 </details>
 
-## Known issue
+## LRCX compatibility
 
-- LRCX specs uses indexes of [grapheme clusters] when processing inline tags
-  concerning text offset. The ported `lyrics-kit` has not yet implemented this
-  feature and counting by the default JavaScript string length (UTF-16 encoded
-  length) instead for now. This may result in a discrepancy when rendering
-  lyrics with LyricsX.
+`new Lyrics(source)` reads compact starts such as `[00:01][00:05]Hi`.
+Each occurrence has independent attachments. Repeat the starts on an
+attachment to share its value, or specify just one start to target that row.
+`toString()` writes one start per timed line. It rounds seconds to milliseconds
+before formatting and preserves a trailing duration in `[tt]<1001,2><2000>`.
+The word times are relative to the start; the duration here is two seconds.
+
+Use `scanLrcx(source)` from `lyrics-kit/core` before converting raw input.
+It returns physical lines in source order, with 1-based line numbers,
+half-open UTF-16 spans excluding line endings, and all leading `startsMs`
+in file time. A `[tags]` payload contains absolute taps: when it names
+distinct starts, the scanner retains it for review but `Lyrics` does not
+assign it to any occurrence. Keep the original source until the owner is
+resolved; `toString()` cannot restore unassigned attachments.
+
+Inline indices and half-open ruby ranges use JavaScript UTF-16 code units,
+not [grapheme clusters]. This may result in a discrepancy with LyricsX.
 
 [grapheme clusters]: http://unicode.org/reports/tr29/
 

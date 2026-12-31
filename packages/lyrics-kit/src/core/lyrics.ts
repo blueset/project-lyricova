@@ -9,7 +9,8 @@ export interface LyricsJSON {
 
 import {
   id3TagRegex,
-  lyricsLineRegex,
+  inlineTranslationRegex,
+  leadingTimeTagsRegex,
   resolveTimeTag,
   lyricsLineAttachmentRegex,
   base60TimeRegex,
@@ -18,22 +19,67 @@ import { LyricsLine } from "./lyricsLine.js";
 import { LyricsMetadata, ATTACHMENT_TAGS } from "./lyricsMetadata.js";
 import _ from "lodash";
 import { OFFSET, LENGTH, ARTIST, TITLE } from "./idTagKey.js";
-import { TIME_TAG, TRANSLATION } from "./lyricsLineAttachment.js";
+import { TAGS, TIME_TAG, TRANSLATION } from "./lyricsLineAttachment.js";
 import {
   isCaseInsensitiveSimilar,
   similarity,
   similarityIn,
 } from "./stringExtensions.js";
 
-type LyricsMatch =
-  | {
-      state: "found";
-      at: number;
+export type SourceRow = {
+  line: number;
+  span: [number, number];
+  startsMs: number[];
+  kind: "header" | "text" | "attachment" | "blank";
+  tag?: string;
+  body: string;
+};
+
+/** One row per physical line, with half-open UTF-16 spans excluding line endings. */
+export function scanLrcx(source: string): SourceRow[] {
+  const rows: SourceRow[] = [];
+  const parts = source.split(/(\r\n?|\n)/);
+  let start = 0;
+  for (let i = 0; i < parts.length; i += 2) {
+    const raw = parts[i];
+    const end = start + raw.length;
+    const span: [number, number] = [start, end];
+    const line = rows.length + 1;
+    start = end + (parts[i + 1]?.length ?? 0);
+
+    const prefix = raw.match(leadingTimeTagsRegex)?.[0] ?? "";
+    if (!prefix) {
+      const [header] = raw.matchAll(id3TagRegex);
+      if (header) {
+        rows.push({
+          line,
+          span,
+          startsMs: [],
+          kind: "header",
+          tag: header[1],
+          body: header[2],
+        });
+        continue;
+      }
     }
-  | {
-      state: "notFound";
-      insertAt: number;
-    };
+    const startsMs = resolveTimeTag(prefix).map((s) => Math.round(s * 1000));
+    const body = raw.slice(prefix.length);
+    const attachment = body.match(lyricsLineAttachmentRegex);
+    if (attachment) {
+      rows.push({
+        line,
+        span,
+        startsMs,
+        kind: "attachment",
+        tag: attachment[1],
+        body: body.slice(attachment[0].length),
+      });
+    } else {
+      rows.push({ line, span, startsMs, kind: raw ? "text" : "blank", body });
+    }
+  }
+  return rows;
+}
 
 type CustomSyntaxConfig = {
   idTag?: (key: string, value: string) => string;
@@ -57,148 +103,67 @@ export class Lyrics {
    */
   constructor(description?: string) {
     if (description === undefined) return;
-    const descriptionLines = description.split("\n");
-    const { id3Tags, mainLines, attachments } = descriptionLines.reduce<{
-      id3Tags: RegExpMatchArray[];
-      mainLines: (RegExpMatchArray | string)[];
-      attachments: RegExpMatchArray[];
-    }>(
-      (accu, curr) => {
-        if (curr.match(id3TagRegex)) {
-          accu.id3Tags.push(...curr.matchAll(id3TagRegex));
-        } else if (curr.match(lyricsLineRegex)) {
-          accu.mainLines.push(...curr.matchAll(lyricsLineRegex));
-        } else if (curr.match(lyricsLineAttachmentRegex)) {
-          accu.attachments.push(...curr.matchAll(lyricsLineAttachmentRegex));
-        } else {
-          accu.mainLines.push(curr);
-        }
-        return accu;
-      },
-      { id3Tags: [], mainLines: [], attachments: [] },
-    );
-
-    for (const match of id3Tags) {
-      const key = match[1].trim(),
-        value = match[2].trim();
-      if (value !== "") {
-        this.idTags[key] = value;
-      }
-    }
-
-    const lines: LyricsLine[] = [];
-    const tags: Set<string> = new Set();
-    let lastEmptyLine: LyricsLine | null = null;
+    const rows = scanLrcx(description);
+    const byStart = new Map<number, LyricsLine>();
+    const tags = new Set<string>();
+    let lastUntimed: LyricsLine | undefined;
     let hasUntimedLine = false;
     let shouldSort = true;
-    for (const entry of mainLines) {
-      if (typeof entry === "string") {
-        // Match lines without time tag
+    for (const { kind, tag, startsMs, body } of rows) {
+      if (kind === "header" && tag !== undefined) {
+        const value = body.trim();
+        if (value) this.idTags[tag.trim()] = value;
+      } else if (kind === "attachment" && startsMs.length) {
+        // Timed attachments can precede their owners.
+        continue;
+      } else if (!startsMs.length) {
         hasUntimedLine = true;
-        const match = entry.match(/\[(.+?)\](.*)/);
-        if (match) {
-          if (lastEmptyLine === null) {
-            lastEmptyLine = new LyricsLine("", NaN);
-            lines.push(lastEmptyLine);
+        if (tag !== undefined) {
+          if (!lastUntimed) {
+            lastUntimed = new LyricsLine("", NaN);
+            this.lines.push(lastUntimed);
           }
-          const attachmentTagStr = match[1],
-            attachmentStr = match[2];
-          lastEmptyLine.attachments.setTag(attachmentTagStr, attachmentStr);
-          tags.add(attachmentTagStr);
+          lastUntimed.attachments.setTag(tag, body);
+          tags.add(tag);
         } else {
-          lastEmptyLine = new LyricsLine(entry, NaN);
-          lines.push(lastEmptyLine);
+          lastUntimed = new LyricsLine(body, NaN);
+          this.lines.push(lastUntimed);
         }
       } else {
-        // Match lines with time tag
-
         // Do not sort if an untimed line is found before a timed line.
         shouldSort = !hasUntimedLine;
-        const match = entry;
-        lastEmptyLine = null;
-        const timeTagStr = match[1],
-          timeTags = resolveTimeTag(timeTagStr);
-        const lyricsContentStr = match[2],
-          line = new LyricsLine(lyricsContentStr, 0);
-
-        const translationStr = match[3];
-        if (translationStr) {
-          line.attachments.setTranslation(translationStr);
+        lastUntimed = undefined;
+        const translation = body.match(inlineTranslationRegex);
+        const content = body.slice(0, translation?.index);
+        for (const ms of startsMs) {
+          const line = new LyricsLine(content, ms / 1000);
+          line.lyrics = this;
+          if (translation?.[1]) line.attachments.setTranslation(translation[1]);
+          this.lines.push(line);
+          if (!byStart.has(ms)) byStart.set(ms, line);
         }
-
-        lines.push(
-          ...timeTags.map((tag) => {
-            const l = _.clone(line);
-            l.position = tag;
-            l.lyrics = this;
-            return l;
-          }),
-        );
       }
     }
 
-    if (shouldSort) lines.sort((a, b) => a.position - b.position);
-
-    // Assign to object property here for the use of lineIndex later.
-    this.lines = lines;
-    for (const match of attachments) {
-      const timeTagStr = match[1],
-        timeTags = resolveTimeTag(timeTagStr);
-
-      const attachmentTagStr = match[2],
-        attachmentStr = match[3] || "";
-
-      for (const timeTag of timeTags) {
-        const indexOutcome = shouldSort
-          ? this.lineIndex(timeTag)
-          : this.lineIndexLinear(timeTag);
-        if (indexOutcome.state === "found") {
-          this.lines[indexOutcome.at].attachments.setTag(
-            attachmentTagStr,
-            attachmentStr,
-          );
-        }
+    if (shouldSort) this.lines.sort((a, b) => a.position - b.position);
+    for (const { kind, startsMs, tag, body } of rows) {
+      if (kind !== "attachment" || tag === undefined || !startsMs.length)
+        continue;
+      // Absolute taps have no unambiguous owner across starts. Keep them in scanLrcx for review.
+      if (tag === TAGS && startsMs.some((ms) => ms !== startsMs[0])) continue;
+      for (const ms of startsMs) {
+        byStart.get(ms)?.attachments.setTag(tag, body);
       }
-      tags.add(attachmentTagStr);
+      tags.add(tag);
     }
 
     this.metadata.data[ATTACHMENT_TAGS] = tags;
 
-    if (lines.length === 0) {
+    if (this.lines.length === 0) {
       throw new Error(
         `No valid line is found in this lyric file: ${description}`,
       );
     }
-
-    this.lines = lines;
-  }
-
-  /**
-   * Get the line number of (existing/to insert) lyrics by time offset.
-   * @param position Time offset in seconds
-   */
-  private lineIndex(position: number): LyricsMatch {
-    const index = _.sortedIndexBy<{ position: number }>(
-      this.lines.filter((l) => !isNaN(l.position)),
-      { position },
-      "position",
-    );
-    if (index < this.lines.length && this.lines[index].position === position) {
-      return {
-        state: "found",
-        at: index,
-      };
-    }
-    return {
-      state: "notFound",
-      insertAt: index,
-    };
-  }
-
-  private lineIndexLinear(position: number): LyricsMatch {
-    const index = this.lines.findIndex((l) => l.position === position);
-    if (index >= 0) return { state: "found", at: index };
-    return { state: "notFound", insertAt: this.lines.length };
   }
 
   /** Build LRCX string. */
@@ -261,7 +226,7 @@ export class Lyrics {
   }
 
   set timeDelay(val: number) {
-    this.offset = Math.floor(val * 1000);
+    this.offset = Math.round(val * 1000);
   }
 
   /** Length of the lyrics file (in seconds) */

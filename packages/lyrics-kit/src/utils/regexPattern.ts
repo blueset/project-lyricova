@@ -1,4 +1,5 @@
 const timeTagRegex = /\[([-+]?\d+):(\d+(?:\.\d+)?)\]/g;
+export const leadingTimeTagsRegex = new RegExp(`^(?:${timeTagRegex.source})+`);
 
 /**
  * Resolve time tag
@@ -27,24 +28,24 @@ export function resolveTimeTag(str: string): number[] {
  */
 export function buildTimeTag(position: number): string | null {
   if (isNaN(position)) return null;
-  const min = Math.floor(position / 60),
-    sec = position - min * 60;
-  return `${min.toString().padStart(2, "0")}:${sec.toFixed(3).padStart(6, "0")}`;
+  const ms = Math.round(position * 1000);
+  const min = Math.floor(ms / 60000);
+  const remainder = ms - min * 60000;
+  const sec = Math.floor(remainder / 1000);
+  return `${min.toString().padStart(2, "0")}:${sec.toString().padStart(2, "0")}.${(remainder % 1000).toString().padStart(3, "0")}`;
 }
 
 export const id3TagRegex = /^(?!\[[+-]?\d+:\d+(?:\.\d+)?\])\[(.+?):(.+)\]$/gm;
 
-export const lyricsLineRegex =
-  /^(\[[+-]?\d+:\d+(?:\.\d+)?\])+(?!\[)([^\n\r]*?)(?:【([^【】]*)】)?$/gm;
+export const inlineTranslationRegex = /【([^【】]*)】$/;
 
 export const base60TimeRegex = /^\s*(?:(\d+):)?(\d+(?:.\d+)?)\s*$/;
 
-export const lyricsLineAttachmentRegex =
-  /^(\[[+-]?\d+:\d+(?:\.\d+)?\])+\[(.+?)\](.*)/gm;
+export const lyricsLineAttachmentRegex = /^\[([^\]]+)\]/;
 
 export const timeLineAttachmentRegex = /<(\d+,\d+)>/g;
 
-export const timeLineAttachmentDurationRegex = /<(\d+)>/;
+export const timeLineAttachmentDurationRegex = /<(\d+)>\s*$/;
 
 export const rangeAttachmentRegex = /<([^,]+,\d+,\d+)>/g;
 
