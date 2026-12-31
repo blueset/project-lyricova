@@ -79,27 +79,61 @@ export function applyFuriganaMappingsToLine(
   return result;
 }
 
-function labelsToGroups(
+/** A stretch of a line that shares one furigana, or has none. */
+export interface LinePart {
+  text: string;
+  furigana?: string;
+  range: [start: number, end: number];
+}
+
+/** Split a line where furigana starts and ends. */
+export function splitAtFurigana(
   content: string,
   labels: FuriganaLabel[],
-): FuriganaGroup[] {
-  const result: FuriganaGroup[] = [];
+): LinePart[] {
+  const result: LinePart[] = [];
   let position = 0;
-
-  for (const label of labels.toSorted((a, b) => a.range[0] - b.range[0])) {
-    const [start, end] = label.range;
-    if (start > position) {
-      const plain = content.substring(position, start);
-      result.push([plain, plain]);
-    }
-    result.push([content.substring(start, end), label.content]);
-    position = end;
+  function addPlain(end: number) {
+    if (end <= position) return;
+    const range: LinePart["range"] = [position, end];
+    result.push({ text: content.substring(position, end), range });
   }
 
-  if (position < content.length) {
-    const plain = content.substring(position);
-    result.push([plain, plain]);
+  for (const { content: furigana, range } of labels.toSorted(
+    (a, b) => a.range[0] - b.range[0],
+  )) {
+    addPlain(range[0]);
+    result.push({ text: content.substring(...range), furigana, range });
+    position = range[1];
   }
-
+  addPlain(content.length);
   return result;
 }
+
+/** The furigana in a line's text, whose plain text reads as itself. */
+export function groupsToLabels(groups: FuriganaGroup[], start = 0) {
+  const labels: FuriganaLabel[] = [];
+  let position = start;
+  for (const [base, content] of groups) {
+    const range: FuriganaLabel["range"] = [position, (position += base.length)];
+    if (content !== base) labels.push({ content, range });
+  }
+  return labels;
+}
+
+/** Give a part of a line this furigana, in place of all it has now. */
+export const replaceLabels = (
+  labels: FuriganaLabel[],
+  [start, end]: FuriganaLabel["range"],
+  groups: FuriganaGroup[],
+) =>
+  [
+    ...labels.filter(({ range }) => range[1] <= start || range[0] >= end),
+    ...groupsToLabels(groups, start),
+  ].toSorted((a, b) => a.range[0] - b.range[0]);
+
+/** A line's text with its furigana. Plain text reads as itself. */
+export const labelsToGroups = (content: string, labels: FuriganaLabel[]) =>
+  splitAtFurigana(content, labels).map(
+    ({ text, furigana = text }): FuriganaGroup => [text, furigana],
+  );

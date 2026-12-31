@@ -1,10 +1,13 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useApolloClient } from "@apollo/client/react";
 import EditFuriganaLine from "./EditFuriganaLine";
 import { FuriganaLineButton } from "./FuriganaLineButton";
 import { CheckSquare, Scissors, Wand2 } from "lucide-react";
-import { useVocaDBFurigana } from "./FuriganaRomajiMatching";
+import { FURIGANA_WORDS_QUERY, useFuriganaWords } from "./useFuriganaWords";
+import { useVocaDbRomaji } from "./useVocaDbRomaji";
+import { ReadingPicker, type PickerTarget } from "./ReadingPicker";
+import { settleDisputes } from "./wordReadings";
 import { ApplyAllFurigana } from "./ApplyAllFurigana";
 import { applyFuriganaMappingsToLine } from "./applyFuriganaMappings";
 import { Button } from "@lyricova/components/components/ui/button";
@@ -28,6 +31,10 @@ const KARAOKE_TRANSLITERATION_QUERY = graphql(`
   }
 `);
 
+const currentLyrics = () => useLyricsStore.getState().lyrics;
+const textOf = (lines: { content: string }[]) =>
+  lines.map(({ content }) => content).join("\n");
+
 interface Props {
   fileId: number;
   songId?: number;
@@ -36,60 +43,109 @@ interface Props {
 export default function EditFurigana({ fileId, songId }: Props) {
   const {
     lyricsLineCount,
+    lyricsText,
     setFurigana,
     selectedLine,
     autoApplyIdentical,
     setAutoApplyIdentical,
-    setVocaDbFuriganaLines,
+    setVocaDbRomaji,
+    setWords,
   } = useLyricsStore(
     useShallow((state) => ({
       lyricsLineCount: state.lyrics?.lines.length || 0,
+      lyricsText: state.lyrics?.lines.map((v) => v.content).join("\n") ?? "",
       setFurigana: state.furigana.setFurigana,
       selectedLine: state.furigana.selectedLine,
       autoApplyIdentical: state.furigana.autoApplyIdentical,
       setAutoApplyIdentical: state.furigana.setAutoApplyIdentical,
-      setVocaDbFuriganaLines: state.furigana.setVocaDbFuriganaLines,
+      setVocaDbRomaji: state.furigana.setVocaDbRomaji,
+      setWords: state.furigana.setWords,
     })),
   );
   const apolloClient = useApolloClient();
-  const vocaDBFuriganaLines = useVocaDBFurigana(songId ?? 0);
+  const vocaDbRomaji = useVocaDbRomaji(songId ?? 0);
   useEffect(() => {
-    setVocaDbFuriganaLines(vocaDBFuriganaLines);
-  }, [vocaDBFuriganaLines, setVocaDbFuriganaLines]);
+    setVocaDbRomaji(vocaDbRomaji);
+  }, [vocaDbRomaji, setVocaDbRomaji]);
+  const words = useFuriganaWords(lyricsText, fileId);
+  useEffect(() => {
+    setWords(words);
+  }, [words, setWords]);
+
+  const [target, setTarget] = useState<PickerTarget | null>(null);
+  const togglePicker = useCallback((next: PickerTarget) => {
+    setTarget((shown) => (shown?.anchor === next.anchor ? null : next));
+  }, []);
+
+  /** Set furigana that was requested for some lyrics, if they are the same. */
+  const updateFurigana = useCallback(
+    (
+      lyrics: ReturnType<typeof currentLyrics>,
+      furigana: [string, string][][],
+    ) => {
+      if (currentLyrics() === lyrics) {
+        setFurigana(furigana);
+      } else {
+        toast.error("The lyrics changed in the meantime. Please try again.");
+      }
+    },
+    [setFurigana],
+  );
 
   // Generate furigana
   const overwriteFurigana = useCallback(async () => {
     try {
-      const lines = useLyricsStore.getState().lyrics?.lines ?? [];
+      const lyrics = currentLyrics();
+      const lines = lyrics?.lines ?? [];
       const result = await apolloClient.query({
         query: KARAOKE_TRANSLITERATION_QUERY,
-        variables: { text: lines.map((v) => v.content).join("\n") },
+        variables: { text: textOf(lines) },
         fetchPolicy: "network-only",
       });
-      if (result.data) {
-        setFurigana(
-          result.data.transliterate.karaoke.map((line) =>
-            line.map(([base, furigana]) => [base, furigana]),
-          ),
-        );
+      if (!result.data) return;
+      const generated = result.data.transliterate.karaoke.map((line) =>
+        line.map(([base, furigana]): [string, string] => [base, furigana]),
+      );
+      if (!vocaDbRomaji) {
+        updateFurigana(lyrics, generated);
+        return;
       }
+      // Readings that were written in the lyrics are no longer in their text.
+      const generatedLines = generated.map((line) => ({
+        content: line.map(([base]) => base).join(""),
+      }));
+      const { data } = await apolloClient.query({
+        query: FURIGANA_WORDS_QUERY,
+        variables: { text: textOf(generatedLines), fileId },
+        fetchPolicy: "no-cache",
+      });
+      const found = data?.transliterate.furiganaWords ?? [];
+      const openToChange = found.map((lineWords, i) =>
+        lines[i].content === generatedLines[i].content ? lineWords : [],
+      );
+      updateFurigana(
+        lyrics,
+        settleDisputes(generated, openToChange, vocaDbRomaji),
+      );
     } catch (e) {
       console.error(`Error occurred while generating furigana: ${e}`, e);
       toast.error(`Error occurred while generating furigana: ${e}`);
     }
-  }, [apolloClient, setFurigana]);
+  }, [apolloClient, updateFurigana, vocaDbRomaji, fileId]);
 
   const applyFuriganaMappings = useCallback(async () => {
     try {
-      const lines = useLyricsStore.getState().lyrics?.lines ?? [];
+      const lyrics = currentLyrics();
+      const lines = lyrics?.lines ?? [];
       const result = await apolloClient.query({
         query: KARAOKE_TRANSLITERATION_QUERY,
-        variables: { text: lines.map((line) => line.content).join("\n") },
+        variables: { text: textOf(lines) },
         fetchPolicy: "network-only",
       });
       const data = result.data;
       if (data) {
-        setFurigana(
+        updateFurigana(
+          lyrics,
           lines.map((line, index) =>
             applyFuriganaMappingsToLine(
               line.content,
@@ -103,7 +159,7 @@ export default function EditFurigana({ fileId, songId }: Props) {
       console.error(`Error occurred while applying furigana mappings: ${e}`, e);
       toast.error(`Error occurred while applying furigana mappings: ${e}`);
     }
-  }, [apolloClient, setFurigana]);
+  }, [apolloClient, updateFurigana]);
 
   return (
     <div className="gap-4 grid grid-cols-1 sm:grid-cols-12">
@@ -158,7 +214,7 @@ export default function EditFurigana({ fileId, songId }: Props) {
 
         <div className="mt-4 mb-4">
           {selectedLine != null && selectedLine < lyricsLineCount && (
-            <EditFuriganaLine />
+            <EditFuriganaLine index={selectedLine} onPick={togglePicker} />
           )}
         </div>
       </div>
@@ -167,10 +223,19 @@ export default function EditFurigana({ fileId, songId }: Props) {
           {Array(lyricsLineCount)
             .fill(null)
             .map((_, idx) => (
-              <FuriganaLineButton key={idx} idx={idx} />
+              <FuriganaLineButton key={idx} idx={idx} onPick={togglePicker} />
             ))}
         </div>
       </div>
+      {target && (
+        <ReadingPicker
+          key={[target.lineIndex, ...target.range].join()}
+          target={target}
+          onClose={() =>
+            setTarget((shown) => (shown === target ? null : shown))
+          }
+        />
+      )}
     </div>
   );
 }

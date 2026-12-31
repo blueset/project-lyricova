@@ -18,30 +18,8 @@ import {
 import { useNamedState } from "../../../../../hooks/useNamedState";
 import { useLyricsStore } from "../state/editorState";
 import { useShallow } from "zustand/shallow";
-import { codeToFuriganaGroups } from "../state/furiganaSlice";
-
-type FuriganaGroup = string | [string, string];
-
-function furiganaGroupsToCode(furiganaGroups: FuriganaGroup[]): {
-  baseText: string;
-  furiganaText: string;
-} {
-  let baseText = "";
-  const furiganas: string[] = [];
-
-  for (const group of furiganaGroups) {
-    if (Array.isArray(group)) {
-      const [base, furigana] = group;
-      baseText += base;
-      furiganas.push(furigana + ";".repeat([...base].length - 1));
-    } else {
-      baseText += group;
-      [...group].forEach(() => furiganas.push(""));
-    }
-  }
-
-  return { baseText, furiganaText: furiganas.join(",") };
-}
+import type { FuriganaGroup } from "../state/sliceTypes";
+import { codeToFuriganaGroups, furiganaGroupsToCode } from "./furiganaCode";
 
 function furiganaFromDom(elm: Node): FuriganaGroup[] {
   const result: FuriganaGroup[] = [];

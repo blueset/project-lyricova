@@ -28,7 +28,8 @@ Before adopting this image, update any deployment's local Compose copy:
 the `migrate` service uses `command: ["node", "--run", "db:migrate"]` with
 `working_dir: /app/packages/api`. This command is compatible with the
 previous Node 24 image. The operator command `docker compose --profile
-migrate run --rm migrate` is unchanged; **there is no new database migration**.
+migrate run --rm migrate` is unchanged. The switch itself needs no database
+migration, but newer code can: run that command **before** replacing the app.
 Remove any custom startup command that calls npm so the image can run its
 default supervisor, including the explicit jukebox prestart check.
 
@@ -148,8 +149,8 @@ backup as above. Keep that interval separately; do not overwrite the volume.
 ## Refreshing build inputs
 
 The devcontainer builds the `toolchain` stage. It shares the runtime's
-`/usr/local/bin/yt-dlp`, Deno, FFmpeg and MeCab dictionaries, but includes
-rustup for local development. The final image uses the npm-locked process
+`/usr/local/bin/yt-dlp`, Deno, FFmpeg, MeCab dictionaries and ja-furigana, but
+includes rustup for local development. The final image uses the npm-locked process
 supervisor and needs neither the Rust toolchain nor downloaded WASM tools.
 
 Dependabot checks npm, Cargo, Actions, Docker, Compose and the Python
@@ -163,7 +164,10 @@ not frozen to the date of the Node image. The yt-dlp `pin` and `pin-curl-cffi`
 extras select the publisher's matching dependencies; the runtime venv
 does not keep the installer tools.
 For a dictionary update, verify both source archives, update the SHA-256
-pins and keep the dictionary build offline. For Rust and WASM see the
+pins and keep the dictionary build offline. ja-furigana's program and its
+dictionary have separate releases, each with a `.sha256` file. In `Dockerfile`,
+change the versions and pins of both, for each architecture, and those of the
+two license files. For Rust and WASM see the
 [glyph tool update procedure](../packages/glyph-renderer/README.md#updating-the-build-tools).
 
 ## Running the container smoke tests locally

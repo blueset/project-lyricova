@@ -153,6 +153,29 @@ type Foo {
   name: String!
 }
 
+"""A correction to generated furigana, learned from saved lyrics."""
+type FuriganaFix {
+  """
+  Characters it must be followed by, with a newline for the end of a line. Empty if it applies anywhere.
+  """
+  contexts: [String!]!
+  enabled: Boolean!
+
+  """The reading it replaces."""
+  engineReading: String!
+
+  """Whether the bundled dictionary has this reading."""
+  listed: Boolean!
+  reading: String!
+
+  """Number of songs that use this reading."""
+  songs: Int!
+  text: String!
+
+  """Number of songs where the engine's reading comes up."""
+  totalSongs: Int!
+}
+
 """Furigana/romaji to words in a lyrics line."""
 input FuriganaLabel {
   """Furigana/romaji content"""
@@ -177,6 +200,39 @@ input FuriganaMappingInput {
   segmentedFurigana: String
   segmentedText: String
   text: String!
+}
+
+"""A way to read a word."""
+type FuriganaReading {
+  """
+  Whether it is what gets generated, although ja-furigana and MeCab disagree and songs don't settle it.
+  """
+  disputed: Boolean!
+
+  """
+  Each part of the word with its reading. Parts that need no furigana read as themselves.
+  """
+  segments: [[String!]!]!
+
+  """
+  Share of the songs with this word that read it this way, from 0 to 1. If at least three have the same character after it, only those count.
+  """
+  share: Float!
+
+  """Number of songs that read the word this way."""
+  songs: Int!
+}
+
+"""A word in a line of lyrics that gets furigana."""
+type FuriganaWord {
+  """Starting UTF-16 code unit in the line (including)."""
+  leftIndex: Int!
+
+  """Ways to read the word, the most likely first."""
+  readings: [FuriganaReading!]!
+
+  """Ending UTF-16 code unit in the line (excluding)."""
+  rightIndex: Int!
 }
 
 """A lyrics entry from 初音ミク@wiki."""
@@ -486,6 +542,9 @@ type Mutation {
     path: String!
   ): MusicFile
 
+  """Turn a learned furigana correction on or off."""
+  setFuriganaFix(enabled: Boolean!, engineReading: String!, reading: String!, text: String!): Boolean!
+
   """Set which playlist a file belong to, this replaces existing values."""
   setPlaylistsOfFile(
     """Music file ID"""
@@ -622,13 +681,17 @@ type Query {
   "Voiceroid"
 ]): [Artist!]!
   artistsWithFilesNeedEnrol: [Int!]!
-  computeFuriganaMappings(mapping: [FuriganaMappingInput!]!): [FuriganaMapping!]!
   currentUser: User
   dashboardStats: DashboardStats!
   entries: [Entry!]!
   entry(id: Int!): Entry
   foo: Foo!
   foos: [Foo!]!
+
+  """Corrections to generated furigana learned from saved lyrics."""
+  furiganaFixes: [FuriganaFix!]!
+
+  """Words in generated furigana, with how their readings are divided."""
   furiganaMappings: [FuriganaMapping!]!
   getSiteMeta(default: String!, key: String!): String!
   hash(plaintext: String!): String!
@@ -769,6 +832,13 @@ scalar Timestamp
 
 """Result of a transliteration request."""
 type TransliterationResult {
+  """Words in each line that get furigana, with the ways to read them."""
+  furiganaWords(
+    """
+    Music file that has these lyrics. The furigana saved for it doesn't count as a use.
+    """
+    fileId: Int
+  ): [[FuriganaWord!]!]!
   karaoke(
     """
     Language of the query, choose from "ja", "zh", and "en". Leave blank for auto detection.
