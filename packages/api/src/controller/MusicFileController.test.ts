@@ -100,6 +100,32 @@ it("keeps unchanged relative paths without deleting or reinserting tracks", asyn
   expect(set).not.toHaveBeenCalled();
 });
 
+it("detects LRCX alone on REST scan for both new and existing files", async () => {
+  const sidecar = join(uploads, "fixture.lrcx");
+  await writeFile(sidecar, "extended");
+  try {
+    findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      {
+        id: 1,
+        path: "fixture.flac",
+        hash: "a5ca0b5894324f8bb54bb9fffad29d1e",
+        hasLyrics: false,
+      },
+    ]);
+    const scan = new URL("/scan", endpoint);
+    expect((await client(scan)).status).toBe(200);
+    expect(values).toHaveBeenCalledWith([
+      expect.objectContaining({ hasLyrics: true }),
+    ]);
+    expect((await client(scan)).status).toBe(200);
+    expect(set).toHaveBeenCalledWith(
+      expect.objectContaining({ hasLyrics: true }),
+    );
+  } finally {
+    await rm(sidecar);
+  }
+});
+
 it("retries only missing paths after a concurrent insert into a scan batch", async () => {
   const second = join(uploads, "second.MP3");
   await writeFile(second, "audio");

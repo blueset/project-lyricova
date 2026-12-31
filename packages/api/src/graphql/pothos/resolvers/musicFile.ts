@@ -23,7 +23,10 @@ import {
 } from "../../../utils/musicFileScan.js";
 import Path from "path";
 import { GraphQLError } from "graphql";
-import { swapExt } from "../../../utils/path.js";
+import {
+  hasLyricSidecar,
+  writeLyricSidecar,
+} from "../../../utils/lyricSidecars.js";
 import { builder } from "../builder.js";
 import { MusicFileRef } from "../types/refs.js";
 import type {
@@ -365,6 +368,45 @@ builder.mutationField("writeTagsToMusicFile", (t) =>
   }),
 );
 
+const LyricFormat = builder.enumType("LyricFormat", {
+  values: {
+    LRC: { value: "lrc" },
+    LRCX: { value: "lrcx" },
+  },
+});
+
+async function updateLyricSidecar(
+  fileId: number,
+  ext: string,
+  lyrics: string | null,
+) {
+  const file = await db.query.MusicFiles.findFirst({
+    where: eq(MusicFiles.id, fileId),
+  });
+  if (!file)
+    throw new GraphQLError(`Music file with id ${fileId} is not found.`);
+  const audioPath = fullPathOf(musicFilePath(file.path));
+  try {
+    await writeLyricSidecar(audioPath, ext, lyrics);
+  } catch (cause) {
+    const action = lyrics === null ? "remove" : "write";
+    throw new Error(`Failed to ${action} lyric sidecar.`, { cause });
+  }
+  try {
+    const [result] = await db
+      .update(MusicFiles)
+      .set({ hasLyrics: hasLyricSidecar(audioPath), updatedOn: new Date() })
+      .where(eq(MusicFiles.id, fileId));
+    if (!result.affectedRows) throw new Error("Music file no longer exists.");
+  } catch (cause) {
+    const action = lyrics === null ? "removed" : "saved";
+    throw new Error(`Lyric sidecar ${action} but metadata update failed.`, {
+      cause,
+    });
+  }
+  return true;
+}
+
 builder.mutationField("writeLyrics", (t) =>
   t.boolean({
     authScopes: { admin: true },
@@ -377,29 +419,21 @@ builder.mutationField("writeLyrics", (t) =>
         defaultValue: "lrc",
       }),
     },
-    resolve: async (_root, { fileId, lyrics, ext }) => {
-      const file = await db.query.MusicFiles.findFirst({
-        where: eq(MusicFiles.id, fileId),
-      });
-      if (!file) return false;
-      const lyricsPath = swapExt(
-        Path.resolve(MUSIC_FILES_PATH!, musicFilePath(file.path)),
-        ext ?? "lrc",
-      );
+    resolve: (_root, { fileId, lyrics, ext }) =>
+      updateLyricSidecar(fileId, ext, lyrics),
+  }),
+);
 
-      try {
-        fs.writeFileSync(lyricsPath, lyrics);
-        await db
-          .update(MusicFiles)
-          .set({ hasLyrics: true, updatedOn: new Date() })
-          .where(eq(MusicFiles.id, fileId));
-      } catch (e) {
-        console.error("Error while writing lyrics file:", e);
-        return false;
-      }
-
-      return true;
+builder.mutationField("removeLyricSidecar", (t) =>
+  t.boolean({
+    authScopes: { admin: true },
+    description: "Remove one lyric sidecar without modifying the audio file.",
+    args: {
+      fileId: t.arg.int(),
+      format: t.arg({ type: LyricFormat }),
     },
+    resolve: (_root, { fileId, format }) =>
+      updateLyricSidecar(fileId, format, null),
   }),
 );
 

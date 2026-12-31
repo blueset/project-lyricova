@@ -10,6 +10,7 @@ import { ID3_LYRICS_LANGUAGE } from "../models/MusicFile.js";
 import { MUSIC_FILES_PATH } from "./secret.js";
 import { writeAsync as ffMetadataWrite } from "./ffmetadata.js";
 import { probeMediaFile } from "./mp3Normalization.js";
+import { hasLyricSidecar } from "./lyricSidecars.js";
 
 /**
  * Drizzle port of the filesystem/audio-coupled `MusicFile` model methods
@@ -132,12 +133,9 @@ export async function buildSongEntry(
     lyrics: _lyrics,
     ...metadata
   } = songMetadata;
-  const lrcPath = fullPath.substr(0, fullPath.lastIndexOf(".")) + ".lrc";
-  const hasLyrics = fs.existsSync(lrcPath);
-
   const values: Record<string, unknown> = {
     path: Path.relative(MUSIC_FILES_PATH!, fullPath),
-    hasLyrics,
+    hasLyrics: hasLyricSidecar(fullPath),
     hash: md5,
     needReview: true,
     ...metadata,
@@ -178,8 +176,7 @@ export async function updateSongEntry(
   try {
     if (file.path === null) return false;
     const fullPath = fullPathOf(file.path);
-    const lrcPath = fullPath.substr(0, fullPath.lastIndexOf(".")) + ".lrc";
-    const hasLyrics = fs.existsSync(lrcPath);
+    const hasLyrics = hasLyricSidecar(fullPath);
     let needUpdate = hasLyrics !== file.hasLyrics;
     const fileSize = fs.statSync(fullPath).size;
     const md5 = await hashFile(fullPath, { algorithm: "md5" });

@@ -1,9 +1,7 @@
-import fs from "fs";
-import path from "path";
 import { eq } from "drizzle-orm";
 import { builder } from "../builder.js";
-import { swapExt } from "../../../utils/path.js";
-import { MUSIC_FILES_PATH } from "../../../utils/secret.js";
+import { readLyricSidecar } from "../../../utils/lyricSidecars.js";
+import { fullPathOf } from "../../../utils/musicFileScan.js";
 import { Lyrics } from "lyrics-kit/core";
 import { LyricsKitLyrics } from "../../LyricsKitObjects.js";
 import { LyricsKitLyricsRef } from "./lyricsKit.js";
@@ -11,9 +9,11 @@ import { db } from "../../../drizzle/client.js";
 import { FileInPlaylists } from "../../../drizzle/schema.js";
 import { PlaylistRef, FileInPlaylistRef } from "./refs.js";
 
-/** Replicates the Sequelize `MusicFile.fullPath` VIRTUAL (not a DB column). */
-function fullPathOf(filePath: string): string {
-  return path.resolve(MUSIC_FILES_PATH!, filePath);
+function audioPathOf(file: object): string {
+  if (!("path" in file) || typeof file.path !== "string") {
+    throw new Error("Music file path is missing.");
+  }
+  return fullPathOf(file.path);
 }
 
 // NOTE: the drizzle plugin's `t.expose*` helpers drop the `description` option,
@@ -144,57 +144,30 @@ builder.drizzleObjectFields("MusicFiles", (t) => ({
   lyricsText: t.string({
     nullable: true,
     args: { ext: t.arg.string({ defaultValue: "lrc" }) },
-    resolve: (m: any, { ext }) => {
-      const lyricsPath = swapExt(fullPathOf(m.path), ext);
-      try {
-        return fs.readFileSync(lyricsPath).toString();
-      } catch (e) {
-        console.error("Error while reading lyrics file:", e);
-        return null;
-      }
-    },
+    resolve: (m, { ext }) => readLyricSidecar(audioPathOf(m), ext),
   }),
   lyrics: t.field({
     type: LyricsKitLyricsRef,
     nullable: true,
-    resolve: (m: any) => {
-      const filePath = fullPathOf(m.path);
-      const lrcPath = swapExt(filePath, "lrc");
-      const lrcxPath = swapExt(filePath, "lrcx");
-      let lyricsFile: string | null = null;
-      let usedType: "lrc" | "lrcx";
-      if (fs.existsSync(lrcxPath)) {
-        lyricsFile = lrcxPath;
-        usedType = "lrcx";
-      } else if (fs.existsSync(lrcPath)) {
-        lyricsFile = lrcPath;
-        usedType = "lrc";
-      } else {
-        console.log("no file is found");
-        return null;
+    resolve: async (m) => {
+      const filePath = audioPathOf(m);
+      let content = await readLyricSidecar(filePath, "lrcx");
+      if (content === null) {
+        content = await readLyricSidecar(filePath, "lrc");
+        if (content === null) return null;
+        content = content.replace(
+          /^((?:\[[0-9:.-]+])+)(.+?) \/ (.+)$/gm,
+          "$1$2\n$1[tr]$3",
+        );
+        content = content.replace(
+          /^((?:\[[0-9:.-]+])+)(.+?)[\/／](.+)$/gm,
+          "$1$2\n$1[tr]〝$3〟",
+        );
       }
-      try {
-        const buffer = fs.readFileSync(lyricsFile);
-        let content = buffer.toString();
 
-        if (usedType === "lrc") {
-          content = content.replace(
-            /^((?:\[[0-9:.-]+])+)(.+?) \/ (.+)$/gm,
-            "$1$2\n$1[tr]$3",
-          );
-          content = content.replace(
-            /^((?:\[[0-9:.-]+])+)(.+?)[\/／](.+)$/gm,
-            "$1$2\n$1[tr]〝$3〟",
-          );
-        }
-
-        const lrcs = new LyricsKitLyrics(new Lyrics(content));
-        lrcs.lines = lrcs.lines.filter((l) => isFinite(l.position));
-        return lrcs;
-      } catch (e) {
-        console.error("Error while reading lyrics file:", e);
-        return null;
-      }
+      const lrcs = new LyricsKitLyrics(new Lyrics(content));
+      lrcs.lines = lrcs.lines.filter((l) => isFinite(l.position));
+      return lrcs;
     },
   }),
 }));

@@ -24,6 +24,7 @@ import _ from "lodash";
 import crypto from "crypto";
 import multer from "multer";
 import { swapExt } from "../utils/path.js";
+import { hasLyricSidecar } from "../utils/lyricSidecars.js";
 import { pipeline } from "node:stream/promises";
 import { writeMusicFileCover } from "../utils/embeddedTags.js";
 import { adminOnlyMiddleware } from "../utils/adminOnlyMiddleware.js";
@@ -580,11 +581,9 @@ export class MusicFileController {
     const metadataPromise = this.getSongMetadata(path);
     const md5 = await md5Promise,
       metadata = await metadataPromise;
-    const lrcPath = path.substr(0, path.lastIndexOf(".")) + ".lrc";
-    const hasLyrics = fs.existsSync(lrcPath);
     return {
       path: Path.relative(MUSIC_FILES_PATH!, path),
-      hasLyrics: hasLyrics,
+      hasLyrics: hasLyricSidecar(path),
       hash: md5,
       needReview: true,
       ...metadata,
@@ -600,8 +599,7 @@ export class MusicFileController {
     let needUpdate = false;
     if (entry.path === null) return null;
     const path = fullPathOf(entry.path);
-    const lrcPath = path.substr(0, path.lastIndexOf(".")) + ".lrc";
-    const hasLyrics = fs.existsSync(lrcPath);
+    const hasLyrics = hasLyricSidecar(path);
     needUpdate = needUpdate || hasLyrics !== entry.hasLyrics;
     const fileSize = fs.statSync(path).size;
     const md5 = await hashFile(path, { algorithm: "md5" });
@@ -611,7 +609,7 @@ export class MusicFileController {
     const metadata = await this.getSongMetadata(path);
     const values = {
       path: Path.relative(MUSIC_FILES_PATH!, path),
-      hasLyrics: hasLyrics,
+      hasLyrics,
       hash: md5,
       needReview: true,
       ...metadata,
