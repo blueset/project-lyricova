@@ -146,7 +146,6 @@ export interface InlineTaggingSlice {
     setMark: (time: number) => void;
     dropMark: (seek?: (time: number) => void) => void;
     populateDotsAndMarks: () => void;
-    updateTimeTags: () => void;
     applyMarksToIdenticalLines: (index: number) => void;
     setDots: (dots: number[][]) => void;
     setAutoApplyIdentical: (value: boolean) => void;

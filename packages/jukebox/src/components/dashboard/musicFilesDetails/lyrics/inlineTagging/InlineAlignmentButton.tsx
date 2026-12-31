@@ -22,6 +22,7 @@ export function setLineTags(
   tags: number[][],
   startOffset: number,
 ) {
+  line.position = startOffset;
   line.attachments[TAGS] = { type: "number_2d_array", values: tags };
   const dots = tags.map((t) => t.length);
   const lastDot = dots.findLastIndex((count) => count === 1);

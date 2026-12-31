@@ -18,6 +18,37 @@ beforeEach(() => {
   getState().tagging.reset();
 });
 
+it("moves every recorded tap when the line is moved, or clears times but not dots", () => {
+  load(
+    "[00:01.000]AB\n[00:01.000][tags]1000/1250,1500,2000\n[00:01.000][dots]2,1,-1\n[00:01.000][tt]<0,0><500,1><1000,2>",
+  );
+  getState().tagging.setTimestampAtCursor(1.5);
+  getState().flushPendingEdits();
+  expect(getState().lrcx).toContain("[00:01.500][tags]1500/1750,2000,2500");
+  getState().tagging.setTimestampAtCursor(NaN);
+  getState().flushPendingEdits();
+  expect(getState().lrcx).toBe("AB\n[dots]2,1,-1");
+});
+
+it("maps absolute and relative times consistently when clipping at zero", () => {
+  load(
+    "[00:01.000]AB\n[00:01.000][tags]1000,1500,2000\n[00:01.000][tt]<0,0><500,1><1000,2>\n[00:03.000]C\n[00:04.000]D",
+  );
+  mark(1, 1.75);
+  mark(2, 2.75);
+  getState().tagging.applyExtrapolation();
+  expect(getState().lrcx).toContain("[00:00.000][tt]<0,0><250,1><750,2>");
+});
+it("rebases even sub-10 ms changes of the first tap", () => {
+  load(
+    "[00:01.000]A\n[00:01.000][tags]1000,2000\n[00:01.000][dots]1,-1\n[00:01.000][tt]<0,0><1000,1>",
+  );
+  getState().inlineTagging.setDotCursorPosition([0, 0, 0]);
+  getState().inlineTagging.setMark(1.192);
+  getState().flushPendingEdits();
+  expect(getState().lrcx).toContain("[00:00.992][tt]<0,0><1008,1>");
+});
+
 it("preserves millisecond spacing when fitting a shift late in a long recording", () => {
   load("[90:00.001]A\n[90:00.002]B\n[90:30.000]C");
   mark(0, 5401.001);

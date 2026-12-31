@@ -5,7 +5,8 @@ import type {
   InlineTaggingSlice,
   LyricsState,
 } from "./sliceTypes";
-import { buildTimeTag, DOTS, TAGS, TIME_TAG } from "lyrics-kit/core";
+import { DOTS, TAGS, TIME_TAG } from "lyrics-kit/core";
+import { syncMarkedLine } from "../lyricTime";
 
 /** Apply -200ms offset to all keypresses to compensate reflection time. */
 const KEY_PRESS_OFFSET_SEC = -0.2;
@@ -387,34 +388,7 @@ export const createInlineTaggingSlice: StateCreator<
             while (tags.length <= column) tags.push([]);
             const mark = Math.max(0, time + KEY_PRESS_OFFSET_SEC);
             tags[column][dot] = mark;
-            if (dot === 0) {
-              if (!line.attachments[TIME_TAG]) {
-                line.attachments[TIME_TAG] = {
-                  type: "time_tag",
-                  tags: [],
-                };
-              }
-              const timeTags = line.attachments[TIME_TAG].tags;
-
-              const existingTag = timeTags.find((tag) => tag.index === column);
-              const offset = Number.isFinite(line.position)
-                ? line.position
-                : tags.flat()[0];
-              if (existingTag) {
-                existingTag.timeTag = mark - offset;
-              } else {
-                timeTags.push({
-                  index: column,
-                  timeTag: mark - offset,
-                });
-                if (
-                  timeTags.length > 1 &&
-                  (timeTags.at(-2)?.index ?? 0) > (timeTags.at(-1)?.index ?? 0)
-                ) {
-                  timeTags.sort((a, b) => a.index - b.index);
-                }
-              }
-            }
+            if (dot === 0) syncMarkedLine(line);
           },
           false,
           "inlineTagging/setMark",
@@ -440,11 +414,7 @@ export const createInlineTaggingSlice: StateCreator<
             }
             const tags = line.attachments?.[TAGS]?.values;
             if (tags?.[column]) tags[column] = [];
-            if (line.attachments?.[TIME_TAG]?.tags?.length) {
-              line.attachments[TIME_TAG].tags = line.attachments[
-                TIME_TAG
-              ].tags.filter((tag) => tag.index !== column);
-            }
+            if (tags) syncMarkedLine(line);
             state.inlineTagging.dotCursorPosition[2] = 0;
           },
           false,
@@ -533,100 +503,6 @@ export const createInlineTaggingSlice: StateCreator<
           "inlineTagging/populateDotsAndMarks",
         );
         get().acceptProjection();
-      },
-      updateTimeTags() {
-        set(
-          (state) => {
-            state.lyrics?.lines.forEach((line, idx, arr) => {
-              if (
-                !line.attachments?.[TAGS]?.values?.length &&
-                !arr[idx - 1]?.attachments?.[TAGS]?.values?.length &&
-                !arr[idx + 1]?.attachments?.[TAGS]?.values?.length
-              ) {
-                return;
-              }
-
-              const previous = arr[idx - 1];
-              const prevTags = previous?.attachments?.[TAGS]?.values?.flat();
-              const prevEndTime = prevTags?.length
-                ? Math.max(...prevTags)
-                : null;
-              const firstTag = line.attachments?.[TAGS]?.values?.flat()[0];
-              // LRCX matches attachments by timestamp. A first mark alone
-              // cannot also supply the next line's start without merging them.
-              if (
-                firstTag == null &&
-                Number.isNaN(line.position) &&
-                prevEndTime != null &&
-                buildTimeTag(prevEndTime) === buildTimeTag(previous.position)
-              ) {
-                return;
-              }
-              const nextTags =
-                arr[idx + 1]?.attachments?.[TAGS]?.values?.flat();
-              const nextStartTime = nextTags?.length
-                ? Math.min(...nextTags)
-                : !Number.isNaN(arr[idx + 1]?.position ?? NaN)
-                  ? (arr[idx + 1]?.position ?? null)
-                  : null;
-              const fallbackStartTime =
-                isNaN(line.position) && !prevEndTime
-                  ? NaN
-                  : isNaN(line.position)
-                    ? prevEndTime
-                    : !prevEndTime
-                      ? line.position
-                      : line.content
-                        ? Math.max(
-                            isNaN(line.position) ? 0 : line.position,
-                            prevEndTime ?? 0,
-                          )
-                        : // Force empty line to use prevEndTime or NextStartTime, whichever is earlier
-                          ((prevEndTime &&
-                            nextStartTime &&
-                            Math.min(prevEndTime, nextStartTime - 0.001)) ??
-                          nextStartTime ??
-                          prevEndTime);
-              const newTime = firstTag ?? fallbackStartTime;
-              if (
-                newTime != null &&
-                !isNaN(newTime) &&
-                (isNaN(line.position) ||
-                  Math.abs(line.position - newTime) > 0.01)
-              ) {
-                line.position = newTime;
-                if (line.attachments?.[TAGS]?.values?.length) {
-                  if (!line.attachments?.[TIME_TAG]) {
-                    line.attachments[TIME_TAG] = {
-                      type: "time_tag",
-                      tags: [],
-                    };
-                  }
-                  line.attachments[TIME_TAG].tags = line.attachments[
-                    TAGS
-                  ].values
-                    .map((tags, idx) => {
-                      const timeTag = tags[0];
-                      if (timeTag !== null && timeTag !== undefined) {
-                        const offset = line.position || 0;
-                        return {
-                          index: idx,
-                          timeTag: timeTag - offset,
-                        };
-                      }
-                      return null;
-                    })
-                    .filter(
-                      (tag): tag is { index: number; timeTag: number } =>
-                        tag !== null,
-                    );
-                }
-              }
-            });
-          },
-          false,
-          "inlineTagging/updateTimeTags",
-        );
       },
       applyMarksToIdenticalLines(index: number) {
         set(

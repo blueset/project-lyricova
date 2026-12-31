@@ -26,6 +26,9 @@ import { Kbd } from "@lyricova/components/components/ui/kbd";
 import { cn } from "@lyricova/components/utils";
 import { useLyricsStore } from "./state/editorState";
 import { useShallow } from "zustand/shallow";
+import { toast } from "sonner";
+import { fileMs, offsetOf, mediaSeconds, toMs } from "./lyricTime";
+import { jumpTarget } from "@/hooks/webAudioPresentationClock";
 
 function Instructions() {
   return (
@@ -42,9 +45,9 @@ function Instructions() {
             <Kbd>←</Kbd>
             <Kbd>A</Kbd>
             <Kbd>H</Kbd>/<Kbd>→</Kbd>
-            <Kbd>R</Kbd>
-            <Kbd>L</Kbd>: +/-5 seconds; <Kbd>␣</Kbd>: Tag; <Kbd>⌫</Kbd>: Remove;{" "}
-            <Kbd>⌘</Kbd>/<Kbd>Ctrl</Kbd>+(<Kbd>↑</Kbd>
+            <Kbd>S</Kbd>
+            <Kbd>L</Kbd>: +/-5 listening seconds; <Kbd>␣</Kbd>: Tag;{" "}
+            <Kbd>⌫</Kbd>: Remove; <Kbd>⌘</Kbd>/<Kbd>Ctrl</Kbd>+(<Kbd>↑</Kbd>
             <Kbd>J</Kbd>/<Kbd>↓</Kbd>
             <Kbd>K</Kbd>: speed; <Kbd>R</Kbd>: reset speed; <Kbd>⮠</Kbd>:
             play/pause).
@@ -133,9 +136,7 @@ const LineListItem = ({
   );
 };
 
-const MemoLineListItem = memo(LineListItem, (prev, next) => {
-  return prev.lineIdx === next.lineIdx;
-});
+const MemoLineListItem = memo(LineListItem);
 
 const BLANK_LINE = { index: Infinity, start: Infinity, end: -Infinity };
 
@@ -198,16 +199,18 @@ export default function WebAudioTaggingLyrics({ fileId }: Props) {
     const currentLine = useLyricsStore.getState().tagging.currentLine;
     const lines = useLyricsStore.getState().lyrics?.lines ?? [];
 
-    const time = getAudibleProgress();
-    setPlaybackProgress(time);
+    const audible = getAudibleProgress();
+    const time =
+      fileMs(audible, offsetOf(useLyricsStore.getState().lyrics)) / 1000;
+    setPlaybackProgress(audible);
 
     if (
-      (time < currentLine.start || time > currentLine.end) &&
+      (time < currentLine.start || time >= currentLine.end) &&
       lines.length > 0
     ) {
       const record = lines.reduce(
         (p, c, i) => {
-          if (c.position) {
+          if (Number.isFinite(c.position)) {
             if (c.position < p.end && c.position > time) {
               p.end = c.position;
             }
@@ -264,6 +267,7 @@ export default function WebAudioTaggingLyrics({ fileId }: Props) {
   const onLineClick = useCallback(
     (idx: number) => (ev: MouseEvent<HTMLLIElement>) => {
       ev.stopPropagation();
+      listRef.current?.focus({ preventScroll: true });
       moveCursor(idx);
     },
     [moveCursor],
@@ -280,18 +284,29 @@ export default function WebAudioTaggingLyrics({ fileId }: Props) {
       moveCursor(idx);
       const line = useLyricsStore.getState().lyrics?.lines[idx];
       if (!line) return;
-      seek(line.position);
-      if (playerStatusRef.current.state !== "playing") {
-        onFrame();
+      const target = mediaSeconds(
+        toMs(line.position),
+        offsetOf(useLyricsStore.getState().lyrics),
+      );
+      if (!Number.isFinite(target)) {
+        toast.info("This line has no timestamp.");
+        return;
       }
+      seek(target);
     },
-    [audioBuffer, moveCursor, onFrame, seek],
+    [audioBuffer, moveCursor, seek],
   );
 
   // Register key press listeners
   useEffect(() => {
     const listener = (ev: KeyboardEvent): void => {
-      if (ev.defaultPrevented) return;
+      if (
+        ev.defaultPrevented ||
+        ev.isComposing ||
+        ev.altKey ||
+        !listRef.current?.contains(ev.target as Node)
+      )
+        return;
       const { code, key, target } = ev;
 
       const codeOrKey = code || key;
@@ -310,7 +325,24 @@ export default function WebAudioTaggingLyrics({ fileId }: Props) {
         codeOrKey === "Del"
       ) {
         ev.preventDefault();
+        if (ev.repeat) return;
+        const { lyrics, tagging } = useLyricsStore.getState();
+        const index =
+          tagging.cursor === (lyrics?.lines.length ?? 0) &&
+          codeOrKey === "Backspace"
+            ? tagging.cursor - 1
+            : tagging.cursor;
+        const line = lyrics?.lines[index];
+        if (!line) return;
         if (!isInExtrapolateMode) {
+          if (
+            (line.attachments.tt || line.attachments.tags) &&
+            !window.confirm(
+              "Clear line and inline times, keeping the dot pattern?",
+            )
+          )
+            return;
+          setCursor(index);
           setTimestampAtCursor(NaN);
           setCurrentLine(BLANK_LINE);
         } else {
@@ -351,7 +383,16 @@ export default function WebAudioTaggingLyrics({ fileId }: Props) {
       if (code === "Space" || key === " " || key === "Spacebar") {
         ev.preventDefault();
         if (!audioBuffer) return;
-        const time = getAudibleProgress(ev.timeStamp);
+        if (ev.repeat) return;
+        const time =
+          fileMs(
+            getAudibleProgress(ev.timeStamp),
+            offsetOf(useLyricsStore.getState().lyrics),
+          ) / 1000;
+        if (!Number.isFinite(time) || time < 0) {
+          toast.error("Cannot record this time with the current offset.");
+          return;
+        }
         if (!isInExtrapolateMode) {
           setTimestampAtCursor(time);
           setCurrentLine(BLANK_LINE);
@@ -394,7 +435,14 @@ export default function WebAudioTaggingLyrics({ fileId }: Props) {
         ev.preventDefault();
         if (!audioBuffer) return;
         const time = getProgress();
-        seek(time - 5);
+        seek(
+          jumpTarget(
+            time,
+            -5,
+            playerStatusRef.current.rate,
+            audioBuffer.duration,
+          ),
+        );
       } else if (
         ["ArrowRight", "KeyS", "KeyL", "Right", "S", "s", "L", "l"].includes(
           codeOrKey,
@@ -403,7 +451,14 @@ export default function WebAudioTaggingLyrics({ fileId }: Props) {
         ev.preventDefault();
         if (!audioBuffer) return;
         const time = getProgress();
-        seek(time + 5);
+        seek(
+          jumpTarget(
+            time,
+            5,
+            playerStatusRef.current.rate,
+            audioBuffer.duration,
+          ),
+        );
       }
     };
 
@@ -422,6 +477,7 @@ export default function WebAudioTaggingLyrics({ fileId }: Props) {
     playerStatus.rate,
     seek,
     setCurrentLine,
+    setCursor,
     setExtrapolateTagsAtCursor,
     setRate,
     setTimestampAtCursor,
@@ -455,7 +511,12 @@ export default function WebAudioTaggingLyrics({ fileId }: Props) {
         {isInExtrapolateMode && <ExtrapolationControls />}
       </div>
 
-      <ul ref={listRef} className="space-y-0.5">
+      <ul
+        ref={listRef}
+        tabIndex={0}
+        aria-label="Line tagging"
+        className="space-y-0.5"
+      >
         {Array(linesLength)
           .fill(null)
           .map((_, idx) => (
@@ -466,7 +527,14 @@ export default function WebAudioTaggingLyrics({ fileId }: Props) {
               onDoubleClickCapture={onLineDoubleClick(idx)}
             />
           ))}
+        <Completion length={linesLength} />
       </ul>
     </div>
   );
+}
+
+function Completion({ length }: { length: number }) {
+  return useLyricsStore((s) => s.tagging.cursor === length) && length > 0 ? (
+    <li role="status">Complete</li>
+  ) : null;
 }

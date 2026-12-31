@@ -2,6 +2,7 @@ import type { StateCreator } from "zustand";
 import type { LyricsState, TaggingSlice } from "./sliceTypes";
 import { TAGS, TIME_TAG } from "lyrics-kit/core";
 import { linearRegression } from "simple-statistics";
+import { retime, toMs } from "../lyricTime";
 
 export function getExtrapolation(
   lyrics: LyricsState["lyrics"],
@@ -82,7 +83,14 @@ export const createTaggingSlice: StateCreator<
             if (!line) {
               return;
             }
-            line.position = timestamp;
+            if (Number.isNaN(timestamp)) {
+              line.position = NaN;
+              delete line.attachments[TAGS];
+              delete line.attachments[TIME_TAG];
+            } else if (Number.isFinite(line.position)) {
+              const delta = toMs(timestamp) - toMs(line.position);
+              lyrics.lines[cursor] = retime(line, (ms) => ms + delta);
+            } else line.position = timestamp;
           },
           false,
           "tagging/setTimestampAtCursor",
@@ -111,32 +119,14 @@ export const createTaggingSlice: StateCreator<
         const result = getExtrapolation(lyrics, tagging.extrapolateTags);
         if (!result) return;
         const { m, b } = result;
-        set(
-          (state) => {
-            state.lyrics?.lines.forEach((line) => {
-              line.position = Math.max(0, m * line.position + b);
-              if (line?.attachments?.[TIME_TAG]) {
-                line.attachments[TIME_TAG].tags = line.attachments[
-                  TIME_TAG
-                ].tags.map((tag) => {
-                  tag.timeTag = Math.max(0, m * tag.timeTag);
-                  return tag;
-                });
-              }
-              if (line?.attachments?.[TAGS]) {
-                line.attachments[TAGS].values = line.attachments[
-                  TAGS
-                ].values.map((tag) => {
-                  return tag.map((t) => Math.max(0, m * t + b));
-                });
-              }
-            });
-            state.tagging.extrapolateTags = [];
-          },
-          false,
-          "tagging/applyExtrapolation",
-        );
-        get().generate();
+        get().commitEdit("timing correction", (doc) => {
+          doc.lines = doc.lines.map((line) =>
+            retime(line, (ms) => Math.max(0, m * ms + b * 1000)),
+          );
+        });
+        set((state) => {
+          state.tagging.extrapolateTags = [];
+        });
       },
       reset: () =>
         set(

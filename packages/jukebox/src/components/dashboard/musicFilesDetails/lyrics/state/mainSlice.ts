@@ -98,6 +98,7 @@ export const createMainSlice: StateCreator<
         } catch (error) {
           state.parseError = (error as Error).message;
           state.lyrics = undefined;
+          state.translations.languages = [];
           state.translations.selectedLanguage = undefined;
           state.translations.textareaValue = "";
         }
@@ -110,9 +111,6 @@ export const createMainSlice: StateCreator<
   };
   const generateImpl = () => {
     if (get().lyrics === projection) return get().lrcx;
-    // update timetags
-    get().inlineTagging.updateTimeTags();
-
     set(
       (state) => {
         const { lyrics } = state;
