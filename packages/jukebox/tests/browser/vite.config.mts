@@ -92,6 +92,7 @@ function testWasmDeliveryPlugin(): Plugin {
 }
 
 export default defineConfig({
+  define: { "process.browser": "false", "process.env": "{}" },
   root: path.resolve(import.meta.dirname, "fixture"),
   resolve: {
     alias: {
@@ -101,20 +102,24 @@ export default defineConfig({
     },
   },
   plugins: [react(), testFontDeliveryPlugin(), testWasmDeliveryPlugin()],
-  // Pre-crawl BOTH fixture HTML entries at server start so Vite bundles every
+  // Pre-crawl the fixture HTML entries at server start so Vite bundles every
   // dependency (React, the glyph modules, the WASM glue) up front. Without this
   // a cold start can discover a new dependency mid-session and force a full
   // page reload — which, under many parallel Playwright workers, occasionally
   // races the harness's `window.__glyph` install. Pre-optimizing removes that
   // reload race and keeps the suite non-flaky.
   optimizeDeps: {
-    entries: ["index.html", "glyph.html"],
+    entries: ["index.html", "glyph.html", "editor.html"],
   },
   server: {
     port: 4173,
     strictPort: true,
     warmup: {
-      clientFiles: ["./src/main.tsx", "./src/glyphMain.tsx"],
+      clientFiles: [
+        "./src/main.tsx",
+        "./src/glyphMain.tsx",
+        "./src/editorMain.tsx",
+      ],
     },
     fs: {
       // Allow serving the fixture's own package plus the sibling

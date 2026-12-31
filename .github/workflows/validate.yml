@@ -209,5 +209,8 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium firefox
 
+      - name: Build libraries for the lyrics editor fixture
+        run: npm run build -w lyrics-kit && npm run build -w @lyricova/components
+
       - name: Run jukebox browser tests
         run: npm run test:browser -w @lyricova/jukebox
