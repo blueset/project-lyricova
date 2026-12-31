@@ -1,71 +1,14 @@
 import type { StateCreator } from "zustand";
 import type { FuriganaSlice, LyricsState } from "./sliceTypes";
-import type { RangeAttributeLabelJSON } from "lyrics-kit/core";
 import { FURIGANA } from "lyrics-kit/core";
-import { kanaToHira } from "@lyricova/components";
-import { generateDiffLines } from "../furigana/FuriganaRomajiMatching";
-
-type FuriganaGroup = string | [string, string];
-
-/**
- * @example
- * baseText: "VOCALOIDが大好き"
- * furiganaText: "ボー;,カ;,ロ;,イ,ド,,だい,す,"
- * result: [["VO", "ボー"], ["CA", "カ"], ["LO", "ロ"], ["I", "イ"], ["D", "ド"], "が", ["大", "だい"], ["好", "す"], "き"]
- *
- * Constraints:
- * furiganaText matches /^.*(;*,.*)*$/
- * furiganaText.count(";") + furiganaText.count(",") == [...baseText].length - 1
- */
-export function codeToFuriganaGroups(
-  baseText: string,
-  furiganaText: string,
-): FuriganaGroup[] {
-  const result: FuriganaGroup[] = [];
-
-  if (baseText && furiganaText) {
-    // Split the furiganaText into segments by commas
-    const segments = furiganaText.split(",");
-
-    let baseIndex = 0;
-
-    for (let i = 0; i < segments.length && baseIndex < baseText.length; i++) {
-      const segment = segments[i];
-
-      if (segment === "") {
-        // Empty segment means no furigana for this character
-        result.push(baseText[baseIndex]);
-        baseIndex++;
-      } else {
-        // Count semicolons to determine group size
-        const semicolonCount = (segment.match(/;/g) || []).length;
-        // Remove semicolons to get the actual furigana
-        const furigana = segment.replace(/;/g, "");
-
-        // Calculate how many characters to group together
-        const groupSize = semicolonCount + 1; // +1 for the current character
-
-        // Extract the base group from baseText
-        const baseGroup = baseText.substring(baseIndex, baseIndex + groupSize);
-
-        // Add the [baseGroup, furigana] pair to the result
-        result.push([baseGroup, furigana]);
-
-        // Move index forward by the group size
-        baseIndex += groupSize;
-      }
-    }
-
-    // Add any remaining characters from baseText
-    if (baseIndex < baseText.length) {
-      result.push(baseText.substring(baseIndex));
-    }
-  } else if (baseText) {
-    result.push(baseText);
-  }
-
-  return result;
-}
+import { isEqual } from "lodash";
+import {
+  groupsToLabels,
+  labelsToGroups,
+  replaceLabels,
+} from "../furigana/applyFuriganaMappings";
+import { codeToFuriganaGroups } from "../furigana/furiganaCode";
+import { matchRomaji } from "../furigana/romajiMatching";
 
 export const createFuriganaSlice: StateCreator<
   LyricsState,
@@ -73,11 +16,13 @@ export const createFuriganaSlice: StateCreator<
   [],
   FuriganaSlice
 > = (set, get, _api) => {
+  let romajiMatchingFrame = 0;
   return {
     furigana: {
       autoApplyIdentical: true,
       romajiMatching: [],
-      vocaDbFuriganaLines: [],
+      vocaDbRomaji: "",
+      words: [],
       setSelectedLine(line) {
         set(
           (state) => {
@@ -99,58 +44,47 @@ export const createFuriganaSlice: StateCreator<
           "furigana/setAutoApplyIdentical",
         );
       },
-      setVocaDbFuriganaLines(lines) {
+      setVocaDbRomaji(romaji) {
         set(
           (state) => {
-            state.furigana.vocaDbFuriganaLines = lines;
+            state.furigana.vocaDbRomaji = romaji;
           },
           false,
-          "furigana/setVocaDbFuriganaLines",
+          "furigana/setVocaDbRomaji",
         );
         get().furigana.refreshRomajiMatching();
       },
+      setWords(words) {
+        set(
+          (state) => {
+            state.furigana.words = words;
+          },
+          false,
+          "furigana/setWords",
+        );
+      },
       refreshRomajiMatching() {
-        requestAnimationFrame(() => {
+        // Compare once per frame, however many changes ask for it.
+        cancelAnimationFrame(romajiMatchingFrame);
+        romajiMatchingFrame = requestAnimationFrame(() => {
+          const { lyrics, furigana } = get();
+          const { vocaDbRomaji, romajiMatching: previous } = furigana;
+          const lines = vocaDbRomaji ? (lyrics?.lines ?? []) : [];
+          const matching = matchRomaji(
+            lines.map(({ content, attachments }) =>
+              labelsToGroups(
+                content,
+                attachments?.[FURIGANA]?.attachment ?? [],
+              ),
+            ),
+            vocaDbRomaji,
+          );
           set(
             (state) => {
-              const lines = state.lyrics?.lines ?? [];
-              if (
-                !lines.length ||
-                !state.furigana.vocaDbFuriganaLines?.length
-              ) {
-                state.furigana.romajiMatching = [];
-                return;
-              }
-              const kanaLines = lines.map((line) => {
-                const kanaLine: string[] = [];
-                let ptr = 0;
-                const base = line.content;
-                const furigana =
-                  line?.attachments?.[FURIGANA]?.attachment ?? [];
-                furigana.forEach(({ content, range: [start, end] }) => {
-                  if (start > ptr) {
-                    kanaLine.push(base.substring(ptr, start));
-                  }
-                  kanaLine.push(content);
-                  ptr = end;
-                });
-                if (ptr < base.length) kanaLine.push(base.substring(ptr));
-
-                return kanaToHira(kanaLine.join("").trimEnd());
-              });
-
-              const newMatching = generateDiffLines(
-                kanaLines,
-                state.furigana.vocaDbFuriganaLines,
+              // Lines render again only if their comparison is a new object.
+              state.furigana.romajiMatching = matching.map((line, i) =>
+                isEqual(line, previous[i]) ? previous[i] : line,
               );
-              for (let i = 0; i < newMatching.length; i++) {
-                if (
-                  JSON.stringify(state.furigana.romajiMatching[i]) !==
-                  JSON.stringify(newMatching[i])
-                ) {
-                  state.furigana.romajiMatching[i] = newMatching[i];
-                }
-              }
             },
             false,
             "furigana/refreshRomajiMatching",
@@ -170,40 +104,14 @@ export const createFuriganaSlice: StateCreator<
               if (v.length < 1) {
                 delete line.attachments[FURIGANA];
               } else {
-                const { tags, content } = v.reduce<{
-                  len: number;
-                  content: string;
-                  tags: RangeAttributeLabelJSON[];
-                }>(
-                  ({ len, tags, content }, [base, furigana]) => {
-                    if (base === furigana)
-                      return {
-                        len: len + base.length,
-                        tags,
-                        content: content + base,
-                      };
-                    else {
-                      tags.push({
-                        content: furigana,
-                        range: [len, len + base.length],
-                      });
-                      return {
-                        len: len + base.length,
-                        tags,
-                        content: content + base,
-                      };
-                    }
-                  },
-                  { len: 0, tags: [], content: "" },
-                );
-
-                if (tags.length < 1) delete line.attachments[FURIGANA];
+                const labels = groupsToLabels(v);
+                if (labels.length < 1) delete line.attachments[FURIGANA];
                 else {
                   line.attachments[FURIGANA] = {
                     type: "range",
-                    attachment: tags,
+                    attachment: labels,
                   };
-                  line.content = content;
+                  line.content = v.map(([base]) => base).join("");
                 }
               }
             });
@@ -239,91 +147,31 @@ export const createFuriganaSlice: StateCreator<
           "furigana/applyIdenticalFurigana",
         );
         get().debouncedGenerate();
-      },
-      addFuriganaToSelectedLine(start, end, furigana) {
-        set(
-          (state) => {
-            const lines = state.lyrics?.lines ?? [];
-            const line = lines[state.furigana.selectedLine ?? -1];
-            if (!line) return;
-            if (!line.attachments) {
-              line.attachments = {};
-            }
-            if (!line.attachments[FURIGANA]) {
-              line.attachments[FURIGANA] = {
-                type: "range",
-                attachment: [],
-              };
-            }
-            const furiganaAttachment = line.attachments[FURIGANA];
-
-            const base = line.content.substring(start, end);
-            if (
-              base.length > 1 &&
-              (furigana.includes(",") || furigana.includes(";"))
-            ) {
-              const processedSequence = codeToFuriganaGroups(base, furigana);
-              processedSequence.reduce((acc, value) => {
-                if (typeof value === "string") {
-                  acc += value.length;
-                } else {
-                  const [base, furigana] = value;
-                  furiganaAttachment.attachment.push({
-                    content: furigana,
-                    range: [acc, acc + base.length],
-                  });
-                  acc += base.length;
-                }
-                return acc;
-              }, start);
-            } else {
-              furiganaAttachment.attachment.push({
-                content: furigana,
-                range: [start, end],
-              });
-            }
-
-            furiganaAttachment.attachment.sort((a, b) => {
-              if (a.range[0] === b.range[0]) {
-                return a.range[1] - b.range[1];
-              }
-              return a.range[0] - b.range[0];
-            });
-          },
-          false,
-          "furigana/addFuriganaToSelectedLine",
-        );
-
-        const selectedLine = get().furigana.selectedLine;
-        if (get().furigana.autoApplyIdentical && selectedLine != null) {
-          get().furigana.applyIdenticalFurigana(selectedLine);
-        }
-        get().debouncedGenerate();
         get().furigana.refreshRomajiMatching();
       },
-      removeFuriganaFromSelectedLine(start, end) {
+      replaceFurigana(index, range, groups) {
         set(
           (state) => {
-            const lines = state.lyrics?.lines ?? [];
-            const line = lines[state.furigana.selectedLine ?? -1];
+            const line = state.lyrics?.lines[index];
             if (!line) return;
-            if (!line.attachments || !line.attachments[FURIGANA]) return;
-            line.attachments[FURIGANA].attachment = line.attachments[
-              FURIGANA
-            ].attachment.filter(
-              (v) => v.range[0] !== start || v.range[1] !== end,
+            const labels = replaceLabels(
+              line.attachments[FURIGANA]?.attachment ?? [],
+              range,
+              groups.map((group) =>
+                typeof group === "string" ? [group, group] : group,
+              ),
             );
-            if (line.attachments[FURIGANA].attachment.length < 1) {
+            if (labels.length < 1) {
               delete line.attachments[FURIGANA];
+              return;
             }
+            line.attachments[FURIGANA] = { type: "range", attachment: labels };
           },
           false,
-          "furigana/removeFuriganaFromSelectedLine",
+          "furigana/replaceFurigana",
         );
-
-        const selectedLine = get().furigana.selectedLine;
-        if (get().furigana.autoApplyIdentical && selectedLine != null) {
-          get().furigana.applyIdenticalFurigana(selectedLine);
+        if (get().furigana.autoApplyIdentical) {
+          get().furigana.applyIdenticalFurigana(index);
         }
         get().debouncedGenerate();
         get().furigana.refreshRomajiMatching();
@@ -352,7 +200,7 @@ export const createFuriganaSlice: StateCreator<
 
                 // Check against all match ranges
                 for (const matchStart of matches) {
-                  const matchEnd = matchStart + [...baseText].length;
+                  const matchEnd = matchStart + baseText.length;
                   // Full overlap - remove the label
                   if (matchStart <= labelStart && matchEnd >= labelEnd) {
                     return false;
@@ -388,11 +236,11 @@ export const createFuriganaSlice: StateCreator<
                   if (Array.isArray(group)) {
                     furiganaAttribute.push({
                       content: group[1],
-                      range: [pos, pos + [...group[0]].length],
+                      range: [pos, pos + group[0].length],
                     });
-                    pos += [...group[0]].length;
+                    pos += group[0].length;
                   } else {
-                    pos += [...group].length;
+                    pos += group.length;
                   }
                 });
               });

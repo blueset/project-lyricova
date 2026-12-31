@@ -5,7 +5,13 @@ import {
   getLanguage,
 } from "../../../utils/transliterate.js";
 import { buildAnimationSequence } from "../../../utils/typingSequence.js";
-import { convertMonoruby } from "../../../utils/monoruby.js";
+import {
+  findFuriganaWords,
+  resolveRuby,
+  type FuriganaFix,
+  type FuriganaReading,
+  type FuriganaWord,
+} from "../../../utils/furigana/library.js";
 import { kanaToHira, hiraToRoma } from "../../../utils/kanaUtils.js";
 
 const LANGUAGE_DESC =
@@ -44,6 +50,49 @@ AnimatedWordRef.implement({
   }),
 });
 
+const FuriganaReadingRef =
+  builder.objectRef<FuriganaReading>("FuriganaReading");
+FuriganaReadingRef.implement({
+  description: "A way to read a word.",
+  fields: (t) => ({
+    segments: t.field({
+      type: t.listRef(t.listRef("String")),
+      description:
+        "Each part of the word with its reading. Parts that need no furigana read as themselves.",
+      resolve: ({ segments }) => segments,
+    }),
+    songs: t.exposeInt("songs", {
+      description: "Number of songs that read the word this way.",
+    }),
+    share: t.exposeFloat("share", {
+      description:
+        "Share of the songs with this word that read it this way, from 0 to 1. If at least three have the same character after it, only those count.",
+    }),
+    disputed: t.exposeBoolean("disputed", {
+      description:
+        "Whether it is what gets generated, although ja-furigana and MeCab disagree and songs don't settle it.",
+    }),
+  }),
+});
+
+const FuriganaWordRef = builder.objectRef<FuriganaWord>("FuriganaWord");
+FuriganaWordRef.implement({
+  description: "A word in a line of lyrics that gets furigana.",
+  fields: (t) => ({
+    leftIndex: t.exposeInt("start", {
+      description: "Starting UTF-16 code unit in the line (including).",
+    }),
+    rightIndex: t.exposeInt("end", {
+      description: "Ending UTF-16 code unit in the line (excluding).",
+    }),
+    readings: t.field({
+      type: [FuriganaReadingRef],
+      description: "Ways to read the word, the most likely first.",
+      resolve: ({ readings }) => readings,
+    }),
+  }),
+});
+
 export interface TransliterationResultShape {
   text: string;
   furigana: FuriganaLabelShape[][];
@@ -66,7 +115,6 @@ TransliterationResultRef.implement({
             language: asLang(language),
             type: "plain",
             furigana: parent.furigana,
-            convertMonoruby,
           })
         )
           .map((v) => v.reduce((prev, curr) => prev + curr[1], ""))
@@ -82,7 +130,6 @@ TransliterationResultRef.implement({
           language: asLang(language),
           type: "plain",
           furigana: parent.furigana,
-          convertMonoruby,
         }),
     }),
     karaoke: t.field({
@@ -95,8 +142,22 @@ TransliterationResultRef.implement({
           language: asLang(language),
           type: "karaoke",
           furigana: parent.furigana,
-          convertMonoruby,
+          resolveRuby,
         }),
+    }),
+    furiganaWords: t.field({
+      type: t.listRef(t.listRef(FuriganaWordRef)),
+      authScopes: { admin: true },
+      description:
+        "Words in each line that get furigana, with the ways to read them.",
+      args: {
+        fileId: t.arg.int({
+          required: false,
+          description:
+            "Music file that has these lyrics. The furigana saved for it doesn't count as a use.",
+        }),
+      },
+      resolve: ({ text }, { fileId }) => findFuriganaWords(text, fileId),
     }),
     typing: t.field({
       type: t.listRef(t.listRef(t.listRef("String"))),
@@ -108,7 +169,6 @@ TransliterationResultRef.implement({
           language: asLang(language),
           type: "typing",
           furigana: parent.furigana,
-          convertMonoruby,
         }),
     }),
     romaji: t.stringList({
@@ -120,7 +180,6 @@ TransliterationResultRef.implement({
           language: asLang(language),
           type: "romaji",
           furigana: parent.furigana,
-          convertMonoruby,
         });
         return lines.map((line) =>
           line
@@ -156,7 +215,6 @@ TransliterationResultRef.implement({
           language: lang,
           type: "typing",
           furigana: parent.furigana,
-          convertMonoruby,
         });
         return lines.map((line) => buildAnimationSequence(line, lang));
       },
@@ -170,5 +228,31 @@ FuriganaMappingRef.implement({
     segmentedFurigana: t.exposeString("segmentedFurigana", { nullable: true }),
     segmentedText: t.exposeString("segmentedText", { nullable: true }),
     text: t.exposeString("text"),
+  }),
+});
+
+export const FuriganaFixRef = builder.objectRef<FuriganaFix>("FuriganaFix");
+FuriganaFixRef.implement({
+  description: "A correction to generated furigana, learned from saved lyrics.",
+  fields: (t) => ({
+    text: t.exposeString("text"),
+    engineReading: t.exposeString("engineReading", {
+      description: "The reading it replaces.",
+    }),
+    reading: t.exposeString("reading"),
+    contexts: t.exposeStringList("contexts", {
+      description:
+        "Characters it must be followed by, with a newline for the end of a line. Empty if it applies anywhere.",
+    }),
+    songs: t.exposeInt("songs", {
+      description: "Number of songs that use this reading.",
+    }),
+    totalSongs: t.exposeInt("totalSongs", {
+      description: "Number of songs where the engine's reading comes up.",
+    }),
+    listed: t.exposeBoolean("listed", {
+      description: "Whether the bundled dictionary has this reading.",
+    }),
+    enabled: t.exposeBoolean("enabled"),
   }),
 });
