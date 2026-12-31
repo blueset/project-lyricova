@@ -102,6 +102,7 @@ export function LineEditReview() {
         kind === "merge"
           ? { kind, index, separator }
           : { kind, index, column, atMs: at ? Number(at) : undefined },
+        useLyricsStore.getState().lyrics,
       );
     });
   }

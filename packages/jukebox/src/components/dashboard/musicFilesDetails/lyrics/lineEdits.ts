@@ -1,4 +1,4 @@
-import { Lyrics, type LyricsLineJSON } from "lyrics-kit/core";
+import { Lyrics, type LyricsLineJSON, type LyricsJSON } from "lyrics-kit/core";
 import { TextIndexMap } from "@/frontendUtils/textIndexMap";
 import { syncMarkedLine, toMs } from "./lyricTime";
 
@@ -55,8 +55,9 @@ function known(line: LyricsLineJSON) {
       );
   }
 }
-export function editLines(raw: string, edit: LineEdit) {
-  const doc = new Lyrics(raw).toJSON();
+export function editLines(raw: string, edit: LineEdit, displayed?: LyricsJSON) {
+  // The stored order can differ from parser order after a retiming.
+  const doc = displayed ? structuredClone(displayed) : new Lyrics(raw).toJSON();
   const lines = doc.lines;
   if (edit.kind === "split") {
     const { column: c, index } = edit;
