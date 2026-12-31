@@ -46,6 +46,20 @@ import { toast } from "sonner";
 import { graphql } from "@lyricova/components/gql";
 import { useLyricsDraft } from "./lyrics/state/useLyricsDraft";
 import RecoveryDraftDiff from "./lyrics/RecoveryDraftDiff";
+import { fileChanges } from "./lyrics/saveLyrics";
+import { LyricsProblems } from "./lyrics/LyricsProblems";
+import {
+  EditorTransport,
+  useEditorTransport,
+} from "./lyrics/useEditorTransport";
+import { inspectSource, validateOutput } from "./lyrics/diagnostics";
+import type { SavedLyrics } from "./lyrics/state/sliceTypes";
+
+const REMOVE_SIDECAR = graphql(`
+  mutation RemoveLyricSidecar($fileId: Int!, $format: LyricFormat!) {
+    removeLyricSidecar(fileId: $fileId, format: $format)
+  }
+`);
 
 const WRITE_LYRICS_MUTATION = graphql(`
   mutation WriteLyrics($fileId: Int!, $lyrics: String!, $ext: String!) {
@@ -59,26 +73,33 @@ const draftTimestampFormatter = new Intl.DateTimeFormat("en-GB", {
   hourCycle: "h23",
 });
 
-function PreviewPanel({ fileId }: { fileId: number }) {
-  const { lrcx, lrc } = useLyricsStore(
-    useShallow((s) => ({
-      lrcx: s.lrcx,
-      lrc: s.lrc,
-    })),
+function PreviewPanel({
+  fileId,
+  plain,
+  vtt,
+}: {
+  fileId: number;
+  plain: boolean;
+  vtt?: boolean;
+}) {
+  const text = useLyricsStore((s) => (plain ? s.lrc : s.lrcx));
+  const result = useMemo(
+    () => inspectSource(text, plain ? "lrc" : "lrcx", 0),
+    [text, plain],
   );
-  const lyricsString = lrcx || lrc;
-  const lyricsObj = useMemo(() => {
-    if (!lyricsString) return null;
-    try {
-      return new Lyrics(lyricsString);
-    } catch (e) {
-      console.error("Error while parsing lyrics", e);
-      toast.error(`Error while parsing lyrics: ${e}`);
-      return null;
-    }
-  }, [lyricsString]);
-  return (
-    <LyricsPreview lyrics={lyricsObj} fileId={fileId} className="h-full" />
+  const lyrics = useMemo(
+    () => (result.model ? Lyrics.fromJSON(result.model) : null),
+    [result.model],
+  );
+  const error = result.issues.find((i) => i.severity === "error");
+  if (!result.model || error)
+    return (
+      <p>{error?.message ?? "Cannot preview this source."}</p>
+    );
+  return vtt ? (
+    <LyricsPreviewPanel fileId={fileId} source={result.model} />
+  ) : (
+    <LyricsPreview lyrics={lyrics} fileId={fileId} className="h-full" />
   );
 }
 
@@ -108,14 +129,20 @@ export default function LyricsEditDialog({
   duration,
   songId,
 }: Props) {
-  const { hasLrc, hasLrcx, undoLabel, undoEdit } = useLyricsStore(
+  const buffers = useLyricsStore(
     useShallow((s) => ({
-      hasLrc: !!s.lrc,
-      hasLrcx: !!s.lrcx,
+      saved: s.saved,
+      lrc: s.lrc,
+      lrcx: s.lrcx,
+      removals: s.removals,
+      parseError: s.parseError,
       undoLabel: s.undoLabel,
       undoEdit: s.undoEdit,
     })),
   );
+  const changes = fileChanges(buffers);
+  const { undoLabel, undoEdit, parseError } = buffers;
+  const [saveError, setSaveError] = useNamedState("", "saveError");
 
   const apolloClient = useApolloClient();
 
@@ -126,6 +153,7 @@ export default function LyricsEditDialog({
   );
   const {
     recoveryDraft,
+    acknowledge,
     isRecoveryDraftStale,
     hasUnsavedChanges,
     isReady,
@@ -137,12 +165,17 @@ export default function LyricsEditDialog({
 
   // Tab status
   const [tabIndex, setTabIndex] = useNamedState("webvttPreview", "tabIndex");
+  const [plain, setPlain] = useNamedState(false, "plain");
+  const transport = useEditorTransport(isOpen ? fileId : 0);
   const savedLrc = initialLrc ?? "";
   const savedLrcx = initialLrcx || initialLrc || "";
 
   useEffect(() => {
     if (!isOpen) setConfirmDiscard(false);
   }, [isOpen, setConfirmDiscard]);
+  useEffect(() => {
+    setSaveError("");
+  }, [buffers.lrc, buffers.lrcx, buffers.removals, setSaveError]);
 
   const closeAndDiscard = useCallback(() => {
     stopAndClearDraft();
@@ -160,53 +193,91 @@ export default function LyricsEditDialog({
   }, [closeAndDiscard, hasUnsavedChanges, isReady, setConfirmDiscard]);
 
   const handleSubmit = useCallback(async () => {
+    const state = useLyricsStore.getState;
+    const session = state().stamp.session;
     toggleSubmitting(true);
-    const { lrc, generate } = useLyricsStore.getState();
-    const lrcx = generate();
-    const promises: Promise<unknown>[] = [];
-    if (lrc) {
-      promises.push(
-        apolloClient.mutate({
-          mutation: WRITE_LYRICS_MUTATION,
-          variables: { fileId, lyrics: lrc, ext: "lrc" },
-        }),
-      );
-    }
-    if (lrcx && lrcx !== lrc) {
-      promises.push(
-        apolloClient.mutate({
-          mutation: WRITE_LYRICS_MUTATION,
-          variables: { fileId, lyrics: lrcx, ext: "lrcx" },
-        }),
-      );
-    }
+    setSaveError("");
     try {
-      const results = await Promise.all(promises);
+      state().flushPendingEdits();
+      const snapshot = state();
+      const { stamp, lyrics } = snapshot;
+      if (Object.keys(snapshot.pendingTranslations).length)
+        throw new Error("Resolve unmatched translation rows before saving.");
+      const pending = fileChanges(snapshot)
+        .filter((c) => c.action !== "keep")
+        .sort(
+          (a, b) =>
+            Number(a.action === "remove") - Number(b.action === "remove"),
+        );
+      if (!pending.length) throw new Error("No changes to save.");
+      for (const { text, format } of pending) {
+        if (text === null) continue;
+        if (!text.trim())
+          throw new Error(
+            `Empty ${format.toUpperCase()}. Choose Remove to delete a file.`,
+          );
+        const issues =
+          format === "lrcx" && lyrics
+            ? validateOutput(text, format, lyrics, stamp.revision)
+            : inspectSource(text, format, stamp.revision).issues;
+        const first = issues.find((i) => i.severity === "error");
+        if (first) throw new Error(first.message);
+      }
       if (
-        results.some(
-          (result) =>
-            !(
-              typeof result === "object" &&
-              result !== null &&
-              "data" in result &&
-              result.data &&
-              typeof result.data === "object" &&
-              "writeLyrics" in result.data &&
-              result.data.writeLyrics === true
-            ),
+        pending.some((c) => c.action === "remove") &&
+        !window.confirm(
+          `Remove ${snapshot.removals.join(" and ")} sidecar files?`,
         )
-      ) {
-        throw new Error("The server did not confirm that lyrics were written.");
+      )
+        return;
+      const written: Partial<SavedLyrics> = {};
+      try {
+        for (const { format, text } of pending) {
+          if (state().stamp.session !== session) return;
+          const confirmed =
+            text === null
+              ? (
+                  await apolloClient.mutate({
+                    mutation: REMOVE_SIDECAR,
+                    variables: {
+                      fileId,
+                      format: format === "lrc" ? "LRC" : "LRCX",
+                    },
+                  })
+                ).data?.removeLyricSidecar
+              : (
+                  await apolloClient.mutate({
+                    mutation: WRITE_LYRICS_MUTATION,
+                    variables: { fileId, lyrics: text, ext: format },
+                  })
+                ).data?.writeLyrics;
+          if (confirmed !== true)
+            throw new Error(
+              `Could not confirm ${format.toUpperCase()} write. Retry the remaining changes.`,
+            );
+          written[format] = text;
+        }
+      } finally {
+        if (Object.keys(written).length) acknowledge(stamp, written);
+      }
+      if (state().stamp.session !== session) return;
+      state().flushPendingEdits();
+      if (!state().isCurrent(stamp) || hasUnsavedChanges()) {
+        flushDraft();
+        toast.info("Saved the submitted version. Newer edits are still open.");
+        return;
       }
       stopAndClearDraft();
       toast.success("Lyrics saved.");
       toggleOpen(false);
     } catch (e) {
+      if (state().stamp.session !== session) return;
       flushDraft();
-      console.error(`Error occurred while saving: ${e}`, e);
+      setSaveError(String(e));
       toast.error(`Error occurred while saving: ${e}`);
-      toggleSubmitting(false);
       return;
+    } finally {
+      toggleSubmitting(false);
     }
     try {
       await refresh();
@@ -214,8 +285,10 @@ export default function LyricsEditDialog({
       console.error("Lyrics were saved, but refreshing failed.", e);
       toast.error(`Lyrics were saved, but refreshing failed: ${e}`);
     }
-    toggleSubmitting(false);
   }, [
+    acknowledge,
+    hasUnsavedChanges,
+    setSaveError,
     apolloClient,
     fileId,
     flushDraft,
@@ -241,93 +314,184 @@ export default function LyricsEditDialog({
           onEscapeKeyDown={(e) => e.preventDefault()}
         >
           <DialogTitle className="sr-only">Edit lyrics</DialogTitle>
-          <Tabs
-            value={tabIndex}
-            onValueChange={(tab) => {
-              useLyricsStore.getState().flushPendingEdits();
-              setTabIndex(tab);
-            }}
-            className="xl:flex-row gap-2 xl:gap-4 m-4 mb-0 h-0 grow"
-          >
-            <TabsList
-              aria-label="Lyrics edit dialog tabs"
-              className="xl:flex-col justify-center-safe xl:items-stretch xl:self-start max-w-full xl:h-auto overflow-auto no-scrollbar shrink-0"
+          <EditorTransport value={transport}>
+            <Tabs
+              value={tabIndex}
+              onValueChange={(tab) => {
+                useLyricsStore.getState().flushPendingEdits();
+                const error = useLyricsStore.getState().parseError;
+                if (
+                  error &&
+                  ![
+                    "edit",
+                    "editLrc",
+                    "download",
+                    "preview",
+                    "webvttPreview",
+                  ].includes(tab)
+                ) {
+                  toast.error(error);
+                  return;
+                }
+                setTabIndex(tab);
+              }}
+              className="xl:flex-row gap-2 xl:gap-4 m-4 mb-0 h-0 grow"
             >
-              <TabsTrigger className="xl:justify-start" value="webvttPreview">
-                WebVTT Preview
-              </TabsTrigger>
-              <TabsTrigger className="xl:justify-start" value="preview">
-                Preview
-              </TabsTrigger>
-              <TabsTrigger className="xl:justify-start" value="download">
-                Download
-              </TabsTrigger>
-              <TabsTrigger className="xl:justify-start" value="edit">
-                Edit
-              </TabsTrigger>
-              <TabsTrigger className="xl:justify-start" value="editLrc">
-                Edit Plain
-              </TabsTrigger>
-              <TabsTrigger className="xl:justify-start" value="webAudioTagging">
-                WebAudioAPI Tagging
-              </TabsTrigger>
-              <TabsTrigger className="xl:justify-start" value="translation">
-                Translation
-              </TabsTrigger>
-              <TabsTrigger className="xl:justify-start" value="furigana">
-                Furigana
-              </TabsTrigger>
-              <TabsTrigger className="xl:justify-start" value="inline">
-                Inline Tagging
-              </TabsTrigger>
-              <TabsTrigger className="xl:justify-start" value="roles">
-                Roles
-              </TabsTrigger>
-              <TabsTrigger className="xl:justify-start" value="tagging">
-                * Tagging
-              </TabsTrigger>
-            </TabsList>
-            <div className="flex -mr-4 p-0 pr-4 overflow-auto grow">
-              <TabsContent value="preview">
-                <PreviewPanel fileId={fileId} />
-              </TabsContent>
-              <TabsContent value="webvttPreview">
-                <LyricsPreviewPanel fileId={fileId} />
-              </TabsContent>
-              <TabsContent value="download">
-                <SearchLyrics
-                  title={title}
-                  artists={artists}
-                  duration={duration}
-                />
-              </TabsContent>
-              <TabsContent value="edit">
-                <EditLyrics songId={songId} title={title} />
-              </TabsContent>
-              <TabsContent value="editLrc">
-                <EditPlainLyrics />
-              </TabsContent>
-              <TabsContent value="webAudioTagging">
-                <WebAudioTaggingLyrics fileId={fileId} />
-              </TabsContent>
-              <TabsContent value="tagging">
-                <TaggingLyrics fileId={fileId} />
-              </TabsContent>
-              <TabsContent value="translation">
-                <EditTranslations songId={songId} />
-              </TabsContent>
-              <TabsContent value="furigana">
-                <EditFurigana fileId={fileId} songId={songId} />
-              </TabsContent>
-              <TabsContent value="inline">
-                <InlineTagging fileId={fileId} />
-              </TabsContent>
-              <TabsContent value="roles">
-                <Roles fileId={fileId} />
-              </TabsContent>
-            </div>
-          </Tabs>
+              <TabsList
+                aria-label="Lyrics edit dialog tabs"
+                className="xl:flex-col justify-center-safe xl:items-stretch xl:self-start max-w-full xl:h-auto overflow-auto no-scrollbar shrink-0"
+              >
+                <TabsTrigger className="xl:justify-start" value="webvttPreview">
+                  WebVTT Preview
+                </TabsTrigger>
+                <TabsTrigger className="xl:justify-start" value="preview">
+                  Preview
+                </TabsTrigger>
+                <TabsTrigger className="xl:justify-start" value="download">
+                  Download
+                </TabsTrigger>
+                <TabsTrigger className="xl:justify-start" value="edit">
+                  Edit
+                </TabsTrigger>
+                <TabsTrigger className="xl:justify-start" value="editLrc">
+                  Edit Plain
+                </TabsTrigger>
+                <TabsTrigger
+                  className="xl:justify-start"
+                  value="webAudioTagging"
+                >
+                  WebAudioAPI Tagging
+                </TabsTrigger>
+                <TabsTrigger className="xl:justify-start" value="translation">
+                  Translation
+                </TabsTrigger>
+                <TabsTrigger className="xl:justify-start" value="furigana">
+                  Furigana
+                </TabsTrigger>
+                <TabsTrigger className="xl:justify-start" value="inline">
+                  Inline Tagging
+                </TabsTrigger>
+                <TabsTrigger className="xl:justify-start" value="roles">
+                  Roles
+                </TabsTrigger>
+                <TabsTrigger className="xl:justify-start" value="tagging">
+                  * Tagging
+                </TabsTrigger>
+              </TabsList>
+              <div className="flex -mr-4 p-0 pr-4 overflow-auto grow">
+                <TabsContent value="preview">
+                  <PreviewPanel fileId={fileId} plain={plain} />
+                </TabsContent>
+                <TabsContent value="webvttPreview">
+                  <PreviewPanel fileId={fileId} plain={plain} vtt />
+                </TabsContent>
+                <TabsContent value="download">
+                  <SearchLyrics
+                    title={title}
+                    artists={artists}
+                    duration={duration}
+                  />
+                </TabsContent>
+                <TabsContent value="edit">
+                  <EditLyrics songId={songId} title={title} />
+                </TabsContent>
+                <TabsContent value="editLrc">
+                  <EditPlainLyrics />
+                </TabsContent>
+                <TabsContent value="webAudioTagging">
+                  <WebAudioTaggingLyrics fileId={fileId} />
+                </TabsContent>
+                <TabsContent value="tagging">
+                  <TaggingLyrics fileId={fileId} />
+                </TabsContent>
+                <TabsContent value="translation">
+                  <EditTranslations songId={songId} />
+                </TabsContent>
+                <TabsContent value="furigana">
+                  <EditFurigana fileId={fileId} songId={songId} />
+                </TabsContent>
+                <TabsContent value="inline">
+                  <InlineTagging fileId={fileId} />
+                </TabsContent>
+                <TabsContent value="roles">
+                  <Roles fileId={fileId} />
+                </TabsContent>
+              </div>
+            </Tabs>
+          </EditorTransport>
           <DialogFooter className="flex-row justify-end m-4">
+            {(tabIndex === "preview" || tabIndex === "webvttPreview") && (
+              <select
+                aria-label="Preview source"
+                value={plain ? "lrc" : "lrcx"}
+                onChange={(e) => setPlain(e.target.value === "lrc")}
+              >
+                <option value="lrcx">Preview LRCX</option>
+                <option value="lrc">Plain LRC</option>
+              </select>
+            )}
+            <LyricsProblems
+              duration={duration}
+              format={tabIndex === "editLrc" ? "lrc" : "lrcx"}
+              jump={(format, line) => {
+                setTabIndex(format === "lrc" ? "editLrc" : "edit");
+                requestAnimationFrame(() => {
+                  const field =
+                    document.querySelector<HTMLTextAreaElement>(
+                      "#lyrics-source",
+                    );
+                  if (!field) return;
+                  const rows = field.value.split("\n");
+                  const start = rows
+                    .slice(0, line - 1)
+                    .reduce((n, r) => n + r.length + 1, 0);
+                  field.focus();
+                  field.setSelectionRange(
+                    start,
+                    start + (rows[line - 1]?.length ?? 0),
+                  );
+                });
+              }}
+            />
+            {(saveError || parseError) && (
+              <span role="alert" className="text-destructive">
+                {saveError || parseError}
+              </span>
+            )}
+            <div className="mr-auto text-xs">
+              <span>
+                Playback:{" "}
+                {changes[1].text !== null
+                  ? "LRCX"
+                  : changes[0].text !== null
+                    ? "LRC"
+                    : "None"}
+              </span>
+              {changes.map(({ format, action }) => (
+                <label className="ml-3" key={format}>
+                  {format.toUpperCase()}: {action}
+                  {buffers.saved[format] !== null && (
+                    <>
+                      {" "}
+                      <input
+                        type="checkbox"
+                        disabled={submitting}
+                        checked={action === "remove"}
+                        onChange={(e) =>
+                          useLyricsStore.setState((s) => {
+                            s.removals = e.target.checked
+                              ? [...s.removals, format]
+                              : s.removals.filter((f) => f !== format);
+                            s.stamp.revision++;
+                          })
+                        }
+                      />{" "}
+                      Remove
+                    </>
+                  )}
+                </label>
+              ))}
+            </div>
             {undoLabel && (
               <Button variant="outline" onClick={undoEdit}>
                 Undo {undoLabel}
@@ -341,7 +505,7 @@ export default function LyricsEditDialog({
               Cancel
             </Button>
             <ProgressButton
-              disabled={!isReady || !hasLrc || !hasLrcx}
+              disabled={!isReady}
               progress={submitting}
               onClick={handleSubmit}
               variant="default"

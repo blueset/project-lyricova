@@ -6,7 +6,7 @@ import {
 } from "@lyricova/components/components/ui/toggle-group";
 import { ButtonGroup } from "@lyricova/components/components/ui/button-group";
 import type { ChangeEvent } from "react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { FURIGANA, Lyrics } from "lyrics-kit/core";
 import { toast } from "sonner";
 import { useApolloClient } from "@apollo/client/react";
@@ -24,9 +24,10 @@ const KARAOKE_TRANSLITERATION_QUERY = graphql(`
 `);
 
 export default function EditPlainLyrics() {
-  const { lyrics, setLyrics, lrcx } = useLyricsStore(
+  const { lyrics, setLyrics, lrcx, languages } = useLyricsStore(
     useShallow((s) => ({
-      lrcx: s.lrcx,
+      lrcx: s.parseError ? "" : s.lrcx,
+      languages: s.translations.languages,
       lyrics: s.lrc,
       setLyrics: s.setLrc,
     })),
@@ -39,9 +40,6 @@ export default function EditPlainLyrics() {
     [setLyrics],
   );
 
-  const languages = useMemo(() => {
-    return lrcx ? new Lyrics(lrcx).translationLanguages : [];
-  }, [lrcx]);
   const [selectedLanguageIdx, setSelectedLanguageIdx] = useState(0);
   const apolloClient = useApolloClient();
   const { begin, cancel } = useLyricOperation();

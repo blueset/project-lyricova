@@ -10,47 +10,8 @@ import DiffEditorDialog from "./diffEditor/DiffEditorDialog";
 import { useShallow } from "zustand/shallow";
 import { useLyricsStore } from "../state/editorState";
 
-function replaceWithPattern(
-  lines: [string, string][],
-  pattern: RegExp,
-): string | null {
-  const linesMatchPattern = lines
-    .map((v) => (v[1].match(pattern) ? 1 : 0))
-    .reduce<number>((prev, curr) => prev + curr, 0);
-  if (linesMatchPattern / lines.length > 0.25) {
-    const result: string[] = [];
-    for (const [tag, text] of lines) {
-      const match = text.match(pattern);
-      if (match) {
-        result.push(`${tag || ""}${match[1]}`);
-        result.push(`${tag || ""}[tr]${match[2]}`);
-      } else {
-        result.push(`${tag || ""}${text || ""}`);
-      }
-    }
-    return result.join("\n");
-  }
-  return null;
-}
-
-function smartTranslationSeparation(text: string): string {
-  const lines = text.split("\n").map((v): [string, string] => {
-    const groups = v.trimEnd().match(/^(\[.+\])?(.*)$/);
-    if (groups) return [groups[1] ?? "", groups[2] ?? ""];
-    return ["", ""];
-  });
-  // Cases:
-  // Most lines has " / ", /, 【】
-  let result = replaceWithPattern(lines, /^(.*?) \/ (.*)$/);
-  if (result !== null) return result;
-  result = replaceWithPattern(lines, /^(.*?)\/(.*)$/);
-  if (result !== null) return result;
-  result = replaceWithPattern(lines, /^(.*?)／(.*)$/);
-  if (result !== null) return result;
-  result = replaceWithPattern(lines, /^(.*?)【(.*)】$/);
-  if (result !== null) return result;
-  return text;
-}
+import { useLineReview } from "../LineEditReview";
+import { editLines } from "../lineEdits";
 
 interface Props {
   songId?: number;
@@ -72,15 +33,10 @@ export default function EditLyrics({ songId, title }: Props) {
     [setLyrics],
   );
 
-  const trimSpaces = useCallback(() => {
-    setLyrics(
-      lyrics.replace(/^(\[.+\])?(?:[ 　\t]*)(.*?)(?:[ 　\t]*)$/gm, "$1$2"),
-    );
-  }, [lyrics, setLyrics]);
-
-  const separateTranslations = useCallback(() => {
-    setLyrics(smartTranslationSeparation(lyrics || ""));
-  }, [lyrics, setLyrics]);
+  const { preview, dialog } = useLineReview();
+  const unsafe = useLyricsStore((s) =>
+    s.issues.some((i) => i.severity === "error"),
+  );
 
   const [showVocaDBDialog, toggleVocaDBDialog] = useNamedState(
     false,
@@ -126,19 +82,33 @@ export default function EditLyrics({ songId, title }: Props) {
               Common operations
             </span>
             <ButtonGroup className="mb-2">
-              <Button variant="outline" onClick={trimSpaces} type="button">
+              <Button
+                variant="outline"
+                disabled={unsafe}
+                onClick={() =>
+                  preview("trim", (text) => editLines(text, { kind: "trim" }))
+                }
+                type="button"
+              >
                 Trim spaces
               </Button>
               <Button
                 variant="outline"
-                onClick={separateTranslations}
+                disabled={unsafe}
+                onClick={() =>
+                  preview("translation extraction", (text) =>
+                    editLines(text, { kind: "extract" }),
+                  )
+                }
                 type="button"
               >
                 Smart translation extraction
               </Button>
               <Button
                 variant="outline"
-                onClick={() => setLyrics("")}
+                onClick={() =>
+                  useLyricsStore.getState().commitSource("clear", "lrcx", "")
+                }
                 type="button"
               >
                 Clear
@@ -173,6 +143,7 @@ export default function EditLyrics({ songId, title }: Props) {
         keyword={title}
       />
       <DiffEditorDialog isOpen={showDiffDialog} toggleOpen={toggleDiffDialog} />
+      {dialog}
     </>
   );
 }

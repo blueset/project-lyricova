@@ -17,9 +17,11 @@ import { toast } from "sonner";
 import { Button } from "@lyricova/components/components/ui/button";
 import { Skeleton } from "@lyricova/components/components/ui/skeleton";
 import { useWebAudio } from "@/hooks/useWebAudio";
+import { useAudioHandoff } from "../useEditorTransport";
 import { useAnimationFrame } from "@/hooks/useAnimationFrame";
 import { synchronizeGsapTimeline } from "@/hooks/useTrackwiseTimelineControl";
 import { WebAudioControls } from "../WebAudioControls";
+import { LineEditReview } from "../LineEditReview";
 import { useLyricsStore } from "../state/editorState";
 import { useLyricOperation } from "../useLyricOperation";
 import { offsetOf } from "../lyricTime";
@@ -171,6 +173,7 @@ function CaptureStatus() {
 
 export default function InlineTagging({ fileId }: { fileId: number }) {
   const player = useWebAudio(`/api/files/${fileId}/file`);
+  useAudioHandoff(player);
   const { playerStatus, getAudibleProgress, transportEpoch } = player;
   const playing = playerStatus.state === "playing";
   const surface = useRef<HTMLDivElement>(null);
@@ -307,6 +310,7 @@ export default function InlineTagging({ fileId }: { fileId: number }) {
       <div className="sticky top-0 z-10 space-y-2 bg-background py-2 text-sm">
         <div className="flex flex-wrap items-center gap-3">
           <PatternButtons fileId={fileId} />
+          {!playing && <LineEditReview />}
           <label>
             <input
               type="checkbox"

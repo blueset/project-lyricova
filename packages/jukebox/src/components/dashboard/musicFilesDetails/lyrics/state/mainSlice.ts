@@ -3,6 +3,7 @@ import "zustand/middleware/immer";
 import { Lyrics } from "lyrics-kit/core";
 import { debounce } from "lodash";
 import type { LyricsState, MainSlice } from "./sliceTypes";
+import { inspectSource } from "../diagnostics";
 
 export const createMainSlice: StateCreator<
   LyricsState,
@@ -57,7 +58,7 @@ export const createMainSlice: StateCreator<
   const parseImpl = () => {
     set(
       (state) => {
-        const { lrcx, lrc } = state;
+        const { lrcx } = state;
         state.tagging.extrapolateTags = [];
         if (parsedSource !== lrcx) {
           state.role.selectedLines = [];
@@ -66,12 +67,16 @@ export const createMainSlice: StateCreator<
           state.inlineTagging.dotCursorPosition = [0, 0, 0];
           state.rowIds = [];
         }
-        try {
-          const lyrics = new Lyrics(lrcx || lrc);
-          state.lyrics = lyrics.toJSON();
+        const result = inspectSource(lrcx, "lrcx", state.stamp.revision);
+        state.issues = result.issues;
+        if (result.model) {
+          const lyrics = Lyrics.fromJSON(result.model);
+          state.lyrics = result.model;
           if (!state.rowIds.length)
             state.rowIds = lyrics.lines.map(() => String(++nextRow));
-          state.parseError = undefined;
+          state.parseError = result.issues.find(
+            (issue) => issue.severity === "error",
+          )?.message;
 
           // Set translation states.
           const languages = lyrics.translationLanguages;
@@ -96,8 +101,10 @@ export const createMainSlice: StateCreator<
               .map((l) => l.attachments.translation(languages[0]))
               .join("\n");
           }
-        } catch (error) {
-          state.parseError = (error as Error).message;
+        } else {
+          state.parseError = result.issues.find(
+            (issue) => issue.severity === "error",
+          )?.message;
           state.lyrics = undefined;
           state.translations.languages = [];
           state.translations.selectedLanguage = undefined;
@@ -122,6 +129,10 @@ export const createMainSlice: StateCreator<
         state.pendingTiming = [];
         state.undoLabel = undefined;
         state.lrcx = lrcx;
+        state.issues = inspectSource(lrcx, "lrcx", state.stamp.revision).issues;
+        state.parseError = state.issues.find(
+          (i) => i.severity === "error",
+        )?.message;
       },
       false,
       "generate",
@@ -136,6 +147,7 @@ export const createMainSlice: StateCreator<
 
   return {
     ...initialState,
+    issues: [],
     stamp: { fileId: 0, session: 0, revision: 0 },
     saved: { lrc: null, lrcx: null },
     pendingTranslations: {},

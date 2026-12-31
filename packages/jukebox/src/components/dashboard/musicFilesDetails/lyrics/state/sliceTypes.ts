@@ -1,6 +1,7 @@
 import type { FuriganaWord } from "@lyricova/components/gql/schema";
 import type { LyricsJSON } from "lyrics-kit";
 import type { ComparedPart } from "../furigana/romajiMatching";
+import type { Issue } from "../diagnostics";
 
 export type Format = "lrc" | "lrcx";
 export type Stamp = { fileId: number; session: number; revision: number };
@@ -15,6 +16,7 @@ export type TimingPatch = {
 };
 
 export interface MainSlice {
+  issues: Issue[];
   stamp: Stamp;
   saved: SavedLyrics;
   pendingTranslations: Record<string, string>;

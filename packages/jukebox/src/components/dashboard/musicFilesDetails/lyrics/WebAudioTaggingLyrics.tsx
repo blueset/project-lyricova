@@ -9,6 +9,7 @@
  */
 import { useNamedState } from "../../../../hooks/useNamedState";
 import { useWebAudio } from "../../../../hooks/useWebAudio";
+import { useAudioHandoff } from "./useEditorTransport";
 import { useAnimationFrame } from "../../../../hooks/useAnimationFrame";
 import type { WebAudioPlayerState } from "../../../../hooks/types";
 import type { MouseEvent, MouseEventHandler } from "react";
@@ -176,6 +177,8 @@ export default function WebAudioTaggingLyrics({ fileId }: Props) {
   );
 
   const listRef = useRef<HTMLUListElement>(null);
+  const player = useWebAudio(`/api/files/${fileId}/file`);
+  useAudioHandoff(player);
 
   const {
     playerStatus,
@@ -186,7 +189,7 @@ export default function WebAudioTaggingLyrics({ fileId }: Props) {
     getProgress,
     getAudibleProgress,
     audioBuffer,
-  } = useWebAudio(`/api/files/${fileId}/file`);
+  } = player;
   const playerStatusRef = useRef<WebAudioPlayerState>(playerStatus);
   playerStatusRef.current = playerStatus;
 
@@ -496,7 +499,10 @@ export default function WebAudioTaggingLyrics({ fileId }: Props) {
           <WebAudioControls
             audioBuffer={audioBuffer ?? undefined}
             seek={seek}
-            play={play}
+            play={() => {
+              play();
+              listRef.current?.focus({ preventScroll: true });
+            }}
             pause={pause}
             setRate={setRate}
             getProgress={getProgress}

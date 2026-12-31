@@ -21,6 +21,7 @@ import type {
 } from "../../../hooks/types";
 import { useWebAnimationController } from "../../../hooks/useWebAnimationController";
 import { readPlaybackSnapshot } from "../../../hooks/useMediaClock";
+import { useMediaHandoff } from "./lyrics/useEditorTransport";
 
 interface LyricsRowRefs {
   /** Synchronize this row's line-local animation with media playback. */
@@ -150,6 +151,7 @@ interface Props {
  */
 export default function LyricsPreview({ lyrics, fileId, className }: Props) {
   const playerRef = useRef<HTMLAudioElement>(null!);
+  useMediaHandoff(playerRef);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const [duration, setDuration] = useState<number | null>(null);

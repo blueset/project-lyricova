@@ -17,3 +17,15 @@ it("ignores a late smart-copy response after typing", async () => {
   );
   expect(useLyricsStore.getState().lrc).toBe("newer");
 });
+
+it("allows plain editing while the other buffer has a parse error", () => {
+  useLyricsStore
+    .getState()
+    .openDocument(2, {
+      lrc: "Keep",
+      lrcx: "[00:01.00]A\n[00:01.00][fu]<a,1,1>",
+    });
+  render(<EditPlainLyrics />);
+  expect(screen.getByRole("textbox")).toHaveValue("Keep");
+  expect(screen.getByText("LRCX with Furigana")).toBeDisabled();
+});

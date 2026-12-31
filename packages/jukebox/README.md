@@ -34,6 +34,28 @@ pip install yt-dlp
 
 See `.env.example`.
 
+## Editing lyrics
+
+Edit changes LRCX; Edit Plain changes the independent LRC sidecar. Save
+shows which files will change and which source playback prefers. Removing a
+single sidecar requires checking **Remove** and confirming the save. An LRC
+shown as an initial fallback is not a second file. Raw source is retained
+until you approve a transformation or change the structured lyrics.
+
+Use **Problems** to locate invalid attachments, expand repeated timestamps,
+normalize an offset, or review a 1 ms adjustment when two singers share a
+start. Select the attachment lines that should move with the second singer.
+Keep a copy of unresolved work in the local recovery draft.
+
+In either Web Audio tagging tab, focus the lyric area for shortcuts. In
+Inline Tagging use arrows to move, Space to add a dot while paused and
+Shift+Space to add a release endpoint. Ctrl/Command+Enter toggles playback.
+While playing, Space records a tap; releasing it records a paired endpoint.
+Backspace undoes a gesture with optional replay. Delete clears a selected
+tap without replay. Ctrl/Command+Left/Right in Inline (Left/Right in coarse
+tagging) skips five listening seconds, or 2.5 seconds of audio at half speed.
+Paused **Split here** and **Merge with next** preview changes before applying.
+
 ## Generated furigana
 
 Two engines read the lyrics. ja-furigana decides, and MeCab gives a second
@@ -57,6 +79,11 @@ Songs are checked for changes whenever furigana is generated, so new
 annotations count immediately. Furigana that is already saved never changes.
 
 ### Checking it in the editor
+
+**Refresh lyrics only** in the source loader, Translation or Furigana fetches
+the linked song before trying its original version. It refreshes the provider
+copy shared by these panels, not the edited files or song associations.
+“Unknown” means no successful fetch time is available in this session.
 
 Colours show which words need a look. Hover over one to see why.
 

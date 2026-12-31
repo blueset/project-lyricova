@@ -331,6 +331,14 @@ export function useWebAudio(mediaUrl: string) {
   );
 
   return {
+    restorePaused(seconds: number, rate: number) {
+      if (!audioBuffer || playerStatusRef.current.state !== "paused") return;
+      setPlayerStatus({
+        state: "paused",
+        progress: Math.max(0, Math.min(seconds, audioBuffer.duration)),
+        rate: Math.max(0.5, Math.min(rate, 2)),
+      });
+    },
     sampleEvent,
     jumpByListeningSeconds,
     transportEpoch,

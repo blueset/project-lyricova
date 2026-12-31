@@ -1,7 +1,15 @@
 import { expect, it } from "vitest";
 import { useLyricsStore } from "./editorState";
 
+import { lyricsAnalysis } from "@/frontendUtils/lyricsCheck";
+import { Lyrics } from "lyrics-kit/core";
 const state = useLyricsStore.getState;
+it("gives the same spelling advice for repeated analysis", () => {
+  const text = new Lyrics("[00:01.000]一绪");
+  expect(
+    Array.from({ length: 3 }, () => lyricsAnalysis(text).hasSimplifiedJapanese),
+  ).toEqual([true, true, true]);
+});
 
 it("keeps the original buffer when visiting Inline without a timing edit", () => {
   const raw =

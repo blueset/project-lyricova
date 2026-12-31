@@ -1,5 +1,6 @@
 import { METADATA_MINOR, METADATA_ROLE } from "lyrics-kit/core";
-import { memo, useCallback } from "react";
+import { memo, useCallback, useRef } from "react";
+import { useMediaHandoff } from "./useEditorTransport";
 import { Button } from "@lyricova/components/components/ui/button";
 import {
   ToggleGroup,
@@ -161,6 +162,8 @@ interface Props {
 }
 
 export default function Roles({ fileId }: Props) {
+  const playerRef = useRef<HTMLAudioElement>(null);
+  useMediaHandoff(playerRef);
   const role = useLyricsStore((s) => s.role);
   const selected = useLyricsStore(
     useShallow((s) =>
@@ -184,7 +187,12 @@ export default function Roles({ fileId }: Props) {
       <div
         className="sticky top-0.5 left-0 z-10" // Adjusted top slightly
       >
-        <audio className="w-full" src={`/api/files/${fileId}/file`} controls />
+        <audio
+          ref={playerRef}
+          className="w-full"
+          src={`/api/files/${fileId}/file`}
+          controls
+        />
         {selected.length > 0 && (
           <div className="flex items-center gap-2">
             {selected.length} selected · Role{" "}
