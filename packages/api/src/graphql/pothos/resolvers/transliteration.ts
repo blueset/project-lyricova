@@ -1,9 +1,16 @@
 import { builder } from "../builder.js";
-import { TransliterationResultRef } from "../types/Transliteration.js";
+import {
+  FuriganaFixRef,
+  TransliterationResultRef,
+} from "../types/Transliteration.js";
 import { FuriganaMappingRef } from "../types/refs.js";
 import { db } from "../../../drizzle/client.js";
 import { FuriganaMappings } from "../../../drizzle/schema.js";
-import { convertMonoruby } from "../../../utils/monoruby.js";
+import {
+  listFuriganaFixes,
+  listFuriganaWords,
+  setFuriganaFix,
+} from "../../../utils/furigana/library.js";
 
 const FuriganaLabelInput = builder.inputType("FuriganaLabel", {
   description: "Furigana/romaji to words in a lyrics line.",
@@ -52,28 +59,36 @@ builder.queryField("transliterate", (t) =>
 builder.queryField("furiganaMappings", (t) =>
   t.field({
     type: [FuriganaMappingRef],
-    resolve: async () => db.query.FuriganaMappings.findMany(),
+    authScopes: { admin: true },
+    description:
+      "Words in generated furigana, with how their readings are divided.",
+    resolve: () => listFuriganaWords(),
   }),
 );
 
-builder.queryField("computeFuriganaMappings", (t) =>
+builder.queryField("furiganaFixes", (t) =>
   t.field({
-    type: [FuriganaMappingRef],
-    args: { mapping: t.arg({ type: [FuriganaMappingInputRef] }) },
-    resolve: (_root, { mapping }) =>
-      mapping
-        .map(({ text, furigana }) => {
-          const [textGroups, furiganaGroups] = convertMonoruby(text, furigana);
-          if (textGroups.length === 1 && furiganaGroups.length === 1)
-            return null;
-          return {
-            text,
-            furigana,
-            segmentedText: textGroups.join(","),
-            segmentedFurigana: furiganaGroups.join(","),
-          };
-        })
-        .filter((a): a is NonNullable<typeof a> => !!a),
+    type: [FuriganaFixRef],
+    authScopes: { admin: true },
+    description: "Corrections to generated furigana learned from saved lyrics.",
+    resolve: () => listFuriganaFixes(),
+  }),
+);
+
+builder.mutationField("setFuriganaFix", (t) =>
+  t.boolean({
+    authScopes: { admin: true },
+    description: "Turn a learned furigana correction on or off.",
+    args: {
+      text: t.arg.string(),
+      engineReading: t.arg.string(),
+      reading: t.arg.string(),
+      enabled: t.arg.boolean(),
+    },
+    resolve: async (_root, fix) => {
+      await setFuriganaFix(fix);
+      return true;
+    },
   }),
 );
 
@@ -106,21 +121,17 @@ builder.mutationField("updateFuriganaMappings", (t) =>
       if (errors) {
         throw new Error(errors);
       }
-      for (const mapping of mappings) {
+      for (const { text, furigana, ...split } of mappings) {
+        const segmentedText = split.segmentedText ?? null;
+        const saved = {
+          segmentedText,
+          segmentedFurigana: split.segmentedFurigana ?? null,
+          source: segmentedText ? ("manual" as const) : ("automatic" as const),
+        };
         await db
           .insert(FuriganaMappings)
-          .values({
-            text: mapping.text,
-            furigana: mapping.furigana,
-            segmentedText: mapping.segmentedText ?? null,
-            segmentedFurigana: mapping.segmentedFurigana ?? null,
-          })
-          .onDuplicateKeyUpdate({
-            set: {
-              segmentedText: mapping.segmentedText ?? null,
-              segmentedFurigana: mapping.segmentedFurigana ?? null,
-            },
-          });
+          .values({ text, furigana, ...saved })
+          .onDuplicateKeyUpdate({ set: saved });
       }
       return true;
     },

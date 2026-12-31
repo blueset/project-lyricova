@@ -2,10 +2,12 @@ import { pinyin } from "pinyin";
 import Segment from "novel-segment";
 import MeCab from "mecab-async";
 import _ from "lodash";
+import pLimit from "p-limit";
 import { kanaToHira } from "./kanaUtils.js";
-import { and, eq } from "drizzle-orm";
-import { db } from "../drizzle/client.js";
-import { FuriganaMappings } from "../drizzle/schema.js";
+import { combineRuns } from "./furigana/combineRuns.js";
+import { readWithJaFurigana } from "./furigana/jaFurigana.js";
+import type { RubyRun } from "./furigana/learnedFurigana.js";
+import { withoutPlainRuby, type RubyPair } from "./furigana/rubySplit.js";
 import { jaModel, Parser } from "budoux";
 
 interface FuriganaLabel {
@@ -19,25 +21,27 @@ const jaOnly =
   /(\p{Script=Hira}|\p{Script=Kana}|[゛゜゠ーｰ���〱〲〳〴〵゛゜゠・ー･ｰ����㍻㍼㍽㍾㍿増楽薬霊塡犠渓著雑祖猟槇祉栄畳福込帰朗鉱獣砕呉響碑捗僧繊粋瀬繁層厳隠変頬剰拠剤斎専琢廃匂巣転黒社舗蔵伝歩鋳餠愼験抜読猪廊郞曽仮駅譲欄酔桟済気斉囲択経乗満穀難錬嘆戻醸虜寛銭様歳毎奨艶帯侮挙逸署器両釈節墨挿従権憎嬢都倹豊戦庁謁卑歓駆観揺徴悪徳壌団暑営娯弾渇恵祝縁枠勤隣対漢謹検卽摂類視発緖壊拡粛掲涙穏総圏拝沢贈圧浄顔仏図陥歴亀壱梅眞煮闘髪円扱塩騒懐覚敏軽峠戸頼荘黙晩諸継蛍遅逓祥練喩応悩姫険齢撃聴覧痩値鉄禍塀続勉臭鶏辺縄悔絵郷捜懲者鬪海児実薫亜渚歯駄渋弐広姉巻剣証塁単顕価禎祐突穂暦払栃訳渉県労麺糸焼勲神舎縦賓髄丼暁桜滝脳稲勧鎭祈売])/u;
 /** Test the string if has Han characters */
 const isHan = /\p{Script=Han}/u;
+/** Text that is read as written, apart from how its sounds are drawn out */
+const isKanaOnly = /^[\p{Script=Hira}\p{Script=Kana}ー\p{P}\p{S}\s]*$/u;
+/** Japanese text that isn't read as it is written */
+const needsReading = (text: string) =>
+  (jaOnly.test(text) || isHan.test(text)) && !isKanaOnly.test(text);
 
 interface MecabParsedResult {
   kanji: string;
   reading: string;
-  alphaForwardLogRate: number;
   isLineBreak: boolean;
   partOfSpeech: string;
 }
 
 const mecab = new MeCab<MecabParsedResult>();
 mecab.command =
-  'mecab --node-format="%M\u200C%f[7]\u200C%pA\u200C%f[0],%f[1],%f[2],%f[3],%f[4],%f[5]\n" --unk-format="%M\u200C%M\u200C%pA\u200C%f[0],%f[1],%f[2],%f[3],%f[4],%f[5]\n" --marginal';
+  'mecab --node-format="%M\u200C%f[7]\u200C%f[0],%f[1],%f[2],%f[3],%f[4],%f[5]\n" --unk-format="%M\u200C%M\u200C%f[0],%f[1],%f[2],%f[3],%f[4],%f[5]\n"';
 mecab.parser = function (data): MecabParsedResult {
-  const [kanji, reading, alphaForwardLogRateStr, partOfSpeech] =
-    data[0].split("\u200C");
+  const [kanji, reading, partOfSpeech] = data[0].split("\u200C");
   return {
     kanji,
     reading,
-    alphaForwardLogRate: parseFloat(alphaForwardLogRateStr),
     isLineBreak: reading === undefined,
     partOfSpeech,
   };
@@ -108,9 +112,11 @@ export interface SegmentedTransliterationOptions extends TransliterateOptions {
    */
   furigana?: FuriganaLabel[][];
   /**
-   * Monoruby lookup function from dictionary.
+   * Correct the reading of each run of kanji and divide it between them.
+   * Used by `karaoke`; without it, every run keeps the reading it was found
+   * with.
    */
-  convertMonoruby?: (text: string, furigana: string) => [string[], string[]];
+  resolveRuby?: (runs: RubyRun[]) => Promise<RubyPair[][]>;
 }
 
 /**
@@ -121,11 +127,19 @@ function furiganaSeparator(
   mixed: string,
   kana: string,
 ): (string | [string, string])[] {
-  const [_, pre, post] = mixed.match(/^(\s*).+?(\s*)$/)!;
+  const [, pre, post] = mixed.match(/^(\s*).+?(\s*)$/)!;
   kana = `${pre}${kana}${post}`;
   // 正規表現文 /(\p{sc=Hiragana}+)うさ(\p{sc=Hiragana}+)るさ/u のようなものを作る
+  // Readings usually leave out punctuation, but then nothing tells where the
+  // reading of the kanji before it ends and that of kanji after it starts.
   const pattern = new RegExp(
-    kanaToHira(mixed).replace(/(\p{sc=Han}+)/gu, "(\\p{sc=Hiragana}+)"),
+    kanaToHira(mixed)
+      .replace(
+        /(?<=\p{sc=Han})([\p{P}\p{S}\s]+)(?=\p{sc=Han})|[\p{P}\p{S}\s]+/gu,
+        (marks, isBetweenKanji) =>
+          `(?:${_.escapeRegExp(marks)})${isBetweenKanji ? "" : "?"}`,
+      )
+      .replace(/\p{sc=Han}+/gu, "([\\p{sc=Hiragana}ー]+)"),
     "u",
   );
 
@@ -151,70 +165,122 @@ function furiganaSeparator(
   });
 }
 
-type FuriganaDatabaseCache = Record<
-  string,
-  Record<string, ([string, string] | string)[]>
->;
-/** Apply per-char furigana based on database info. */
-async function applyFuriganaMapping(
-  v: string | [string, string],
-  cache?: FuriganaDatabaseCache,
-  convertMonoruby?: (text: string, furigana: string) => [string[], string[]],
-): Promise<(string | [string, string])[]> {
-  if (typeof v === "string" || v[0].length < 2) {
-    return [v];
-  }
-  const [text, furigana] = v;
-  if (cache?.[text]?.[furigana]) {
-    return cache[text][furigana];
-  }
-  const whereMapping = and(
-    eq(FuriganaMappings.text, text),
-    eq(FuriganaMappings.furigana, furigana),
-  );
-  let mapping = await db.query.FuriganaMappings.findFirst({
-    where: whereMapping,
+/** Plain text, or text with a reading. */
+type RubyItem = string | { text: string; reading: string };
+
+/** Separate a word's kanji, each with its reading, from its kana. */
+function wordToRuby(kanji: string, reading: string | undefined): RubyItem[] {
+  if (!needsReading(kanji)) return [kanji];
+  const hira = kanaToHira(reading || kanji);
+  if (hira === kanji) return [kanji];
+  return furiganaSeparator(kanji, hira).flatMap((part) => {
+    if (typeof part === "string") return part;
+    const [text, partReading] = part;
+    const [, before, word, after] = /^(\s*)(.*?)(\s*)$/su.exec(text)!;
+    return [before, { text: word, reading: partReading.trim() }, after];
   });
-  let created = false;
-  if (!mapping) {
-    await db.insert(FuriganaMappings).values({ text, furigana });
-    mapping = await db.query.FuriganaMappings.findFirst({
-      where: whereMapping,
-    });
-    created = true;
-  }
-  let segmentedText = mapping?.segmentedText ?? null;
-  let segmentedFurigana = mapping?.segmentedFurigana ?? null;
-  if (convertMonoruby && (created || !segmentedText || !segmentedFurigana)) {
-    const [textGroups, furiganaGroups] = convertMonoruby(text, furigana);
-    if (textGroups.length > 1 && furiganaGroups.length > 1) {
-      segmentedText = textGroups.join(",");
-      segmentedFurigana = furiganaGroups.join(",");
-      await db
-        .update(FuriganaMappings)
-        .set({ segmentedText, segmentedFurigana })
-        .where(whereMapping);
-      created = false;
+}
+
+const textOf = (items: RubyItem[]) =>
+  items.map((item) => (typeof item === "string" ? item : item.text)).join("");
+
+/** The parts of a line that have a reading. */
+function rubyRunsOf(items: RubyItem[]): (RubyRun & { start: number })[] {
+  const line = textOf(items);
+  let end = 0;
+  return items.flatMap((item) => {
+    const start = end;
+    end += textOf([item]).length;
+    if (typeof item === "string") return [];
+    const [next = "\n"] = line.slice(end);
+    return { start, ...item, next };
+  });
+}
+
+function splitIntoLines(words: MecabParsedResult[]): MecabParsedResult[][] {
+  const lines: MecabParsedResult[][] = [[]];
+  for (const word of words) {
+    if (word.isLineBreak) {
+      lines.push([]);
+    } else {
+      word.kanji = word.kanji.replace(/\\!/g, "!");
+      lines[lines.length - 1].push(word);
     }
   }
-  if (created || !segmentedText || !segmentedFurigana) {
-    return [v];
+  return lines;
+}
+
+// Text for MeCab is a command-line argument, which Linux limits to 128 KiB. What
+// it returns is limited to 1 MiB, and takes up to 100 bytes for each character.
+const MAX_BATCH_LENGTH = 8_000;
+/** MeCab splits lines that take more than 8 KiB. */
+const MAX_LINE_LENGTH = 2_500;
+/** Shared by all requests, so that many don't start more programs. */
+const mecabLimit = pLimit(4);
+
+function batchForMecab(lines: string[]): string[][] {
+  const batches: string[][] = [];
+  let length = Infinity;
+  for (const text of lines) {
+    const line = text.length > MAX_LINE_LENGTH ? "" : text;
+    length += line.length + 1;
+    if (length > MAX_BATCH_LENGTH) {
+      batches.push([]);
+      length = line.length + 1;
+    }
+    batches.at(-1)!.push(line);
   }
-  const segTexts = segmentedText.split(","),
-    segFurigana = segmentedFurigana.split(",");
-  if (segTexts.length !== segFurigana.length) {
-    return [v];
-  }
-  const result = segTexts.map<[string, string] | string>((text, idx) =>
-    kanaToHira(text) === segFurigana[idx] || !segFurigana[idx]
-      ? text
-      : [text, segFurigana[idx]],
-  );
-  if (cache) {
-    cache[text] = cache[text] ?? {};
-    cache[text][furigana] = result;
-  }
-  return result;
+  return batches;
+}
+
+/** Lines that MeCab can't take, or does not return as written, are null. */
+async function readWithMecab(lines: string[]) {
+  // These would end the text early, or change what is returned for it.
+  const texts = lines.map((line) => line.replaceAll(/[\0\t\\]/g, " "));
+  const batches = await mecabLimit.map(batchForMecab(texts), async (batch) => {
+    const words = await new Promise<MecabParsedResult[]>((resolve, reject) =>
+      mecab.parseFormat(batch.join("\n"), (error, result) =>
+        error ? reject(error) : resolve(result),
+      ),
+    );
+    const parsed = splitIntoLines(words);
+    return batch.map((_line, i) =>
+      (parsed[i] ?? []).flatMap(({ kanji, reading }) =>
+        wordToRuby(kanji, reading),
+      ),
+    );
+  });
+  return batches.flat().map((items, i) => {
+    // Only some kinds of space at the end of a line are returned.
+    const isAsWritten = textOf(items).trimEnd() === texts[i].trimEnd();
+    return isAsWritten ? rubyRunsOf(items) : null;
+  });
+}
+
+/**
+ * Find the words with kanji in each line, and how to read them. ja-furigana
+ * decides, and MeCab gives a second opinion, or reads what the first can't.
+ */
+export async function findRubyRuns(
+  lines: string[],
+): Promise<(RubyRun & { start: number })[][]> {
+  const unread = lines.filter(needsReading);
+  if (!unread.length) return lines.map(() => []);
+  const [mainLines, secondLines] = await Promise.all([
+    readWithJaFurigana(unread),
+    readWithMecab(unread),
+  ]);
+  const runs = unread.map((line, i) => {
+    const items = mainLines[i]?.flatMap(({ text, reading }) =>
+      reading === undefined ? text : wordToRuby(text, reading),
+    );
+    const main = items && rubyRunsOf(items);
+    const second = secondLines[i];
+    if (main && second) return combineRuns(line, main, second);
+    return main ?? second ?? [];
+  });
+  const next = runs.values();
+  return lines.map((line) => (needsReading(line) ? next.next().value! : []));
 }
 
 /**
@@ -231,13 +297,14 @@ async function applyFuriganaMapping(
  *    grouping is returned as-is.
  * 2. Otherwise, inline furigana notation (e.g. `漢字(かんじ)`) is extracted and
  *    replaced with private-use-area tokens, then MeCab parses the text into
- *    morphemes with readings. Results vary by `type`:
+ *    morphemes with readings (for `karaoke`, see below). Results vary by `type`:
  *    - `plain` — one `[kanji, reading]` pair per MeCab word.
  *    - `typing` — words are accumulated into pending pairs and then re-segmented
  *      with BudouX for natural phrase boundaries.
- *    - `karaoke` — per-character furigana is separated via regex matching
- *      (`furiganaSeparator`), refined by database-backed monoruby mappings
- *      (`applyFuriganaMapping`), and whitespace around ruby items is normalized.
+ *    - `karaoke` — ja-furigana and MeCab read it together (`findRubyRuns`).
+ *      Furigana is separated from kana via regex matching
+ *      (`furiganaSeparator`), then corrected and split per kanji by
+ *      `resolveRuby`.
  *    - `romaji` — always uses MeCab for word boundaries (even when explicit
  *      furigana is present). Inline furigana notation is stripped (not replaced
  *      with PUA tokens) so MeCab sees real text. Per-word reading is resolved
@@ -257,7 +324,7 @@ async function applyFuriganaMapping(
  *
  * @param text Text to transliterate (may contain newlines for multi-line input)
  * @param options Options to adjust language, fragmentation strategy (`type`),
- *   explicit furigana labels, and monoruby lookup
+ *   explicit furigana labels, and `resolveRuby`
  * @returns Array (lines) of arrays (segments) of `[original, transliterated]`
  */
 export async function segmentedTransliteration(
@@ -348,7 +415,7 @@ export async function segmentedTransliteration(
     if (!hasFurigana && type === "romaji") {
       // Strip inline furigana notation, keep kanji+okurigana, record positions
       const inlineRegex =
-        /(\p{Script=Hani}+)[\(（]([\p{Script=Kana}ー]+|[\p{Script=Hira}ー]+)[\)）](\p{Script=Hira}*)/gu;
+        /(?<!\p{Script=Hani})(\p{Script=Hani}+)[\(（]([\p{Script=Kana}ー]+|[\p{Script=Hira}ー]+)[\)）](\p{Script=Hira}*)/gu;
       let cleaned = "";
       let lastIndex = 0;
       let match: RegExpExecArray | null;
@@ -374,7 +441,7 @@ export async function segmentedTransliteration(
     } else if (!hasFurigana) {
       let nextToken = 0xe000;
       text = text.replace(
-        /(\p{Script=Hani}+)[\(（]([\p{Script=Kana}ー]+|[\p{Script=Hira}ー]+)[\)）](\p{Script=Hira}*)/gu,
+        /(?<!\p{Script=Hani})(\p{Script=Hani}+)[\(（]([\p{Script=Kana}ー]+|[\p{Script=Hira}ー]+)[\)）](\p{Script=Hira}*)/gu,
         (match, p1, p2, p3): string => {
           const answer = String.fromCharCode(nextToken);
           tokenMapping[answer] = [p1, p2, p3];
@@ -383,21 +450,50 @@ export async function segmentedTransliteration(
         },
       );
     }
-    const words = mecab.parseSyncFormat(text);
-    const lines = words.reduce<MecabParsedResult[][]>(
-      (prev, curr) => {
-        if (curr.isLineBreak) {
-          prev.push([]);
-        } else {
-          curr.kanji = curr.kanji.replace(/\\!/g, "!");
-          prev[prev.length - 1].push(curr);
-        }
-        return prev;
-      },
-      [[]],
-    );
+    if (type === "karaoke") {
+      const textLines = text.split("\n");
+      const runs = await findRubyRuns(textLines);
+      const resolved = (await options?.resolveRuby?.(runs.flat()))?.values();
 
-    const furiganaMappingCache: FuriganaDatabaseCache = {};
+      return textLines.map((line, i) => {
+        const pairs: RubyPair[] = [];
+        let position = 0;
+        const addPlain = (end: number) => {
+          for (const char of line.slice(position, end)) {
+            if (char in tokenMapping) {
+              // Expand inline furigana
+              const [kanji, kana, okuri] = tokenMapping[char];
+              pairs.push([kanji, kana], [okuri, okuri]);
+            } else {
+              pairs.push([char, char]);
+            }
+          }
+        };
+        for (const { start, text: word, reading } of runs[i]) {
+          addPlain(start);
+          const ruby = resolved?.next().value ?? [[word, reading]];
+          pairs.push(...withoutPlainRuby(ruby));
+          position = start + word.length;
+        }
+        addPlain(line.length);
+
+        return pairs.reduce<[string, string][]>((prev, [base, ruby]) => {
+          // Join adjacent plain text.
+          const last = prev.at(-1);
+          if (base !== ruby) {
+            prev.push([base, ruby]);
+          } else if (last && last[0] === last[1]) {
+            last[0] += base;
+            last[1] += base;
+          } else if (base) {
+            prev.push([base, base]);
+          }
+          return prev;
+        }, []);
+      });
+    }
+
+    const lines = splitIntoLines(mecab.parseSyncFormat(text));
 
     // Per-line character offset tracking for explicit furigana in romaji mode
     const lineCharOffsets: number[] = [];
@@ -609,100 +705,6 @@ export async function segmentedTransliteration(
               result.push(pending);
             }
             return groupTypingPhrases(result);
-          case "karaoke":
-            return (
-              await Promise.all(
-                words.map(async (x) => {
-                  const result: (string | [string, string])[] = [];
-                  if (/[\uE000-\uF8FF]/.test(x.kanji)) {
-                    // Expand inline furigana
-                    [...x.kanji].forEach((v) => {
-                      if (v in tokenMapping) {
-                        const [kanji, kana, okuri] = tokenMapping[v];
-                        result.push([kanji, kana]);
-                        result.push(okuri);
-                      } else {
-                        console.error(
-                          `key ${v.charCodeAt(0)} is not found in the mapping.`,
-                        );
-                      }
-                    });
-                  } else if (jaOnly.test(x.kanji) || isHan.test(x.kanji)) {
-                    const hira = kanaToHira(x.reading || x.kanji);
-                    if (hira === x.kanji) {
-                      result.push(x.kanji);
-                    } else {
-                      const separatedFuriganas = furiganaSeparator(
-                        x.kanji,
-                        hira,
-                      );
-                      for (const frgn of separatedFuriganas) {
-                        (
-                          await applyFuriganaMapping(
-                            frgn,
-                            furiganaMappingCache,
-                            options?.convertMonoruby,
-                          )
-                        ).forEach((v) => result.push(v));
-                      }
-                    }
-                  } else {
-                    result.push(x.kanji);
-                  }
-                  return result;
-                  // For each word from MeCab, a list of str or str pair is built
-                  // pair is for substitution, single string is for plain text
-                }),
-              )
-            )
-              .reduce<[string, string][]>((prev, curr) => {
-                // join adjacent plain blocks together and convert to the
-                // substitution format.
-                curr.forEach((v) => {
-                  if (typeof v === "string") {
-                    if (
-                      prev.length > 0 &&
-                      prev[prev.length - 1][0] === prev[prev.length - 1][1]
-                    ) {
-                      prev[prev.length - 1][0] += v;
-                      prev[prev.length - 1][1] += v;
-                    } else {
-                      prev.push([v, v]);
-                    }
-                  } else {
-                    prev.push(v);
-                  }
-                });
-                return prev;
-              }, [])
-              .reduce<[string, string][]>((prev, [text, ruby]) => {
-                // Normalize whitespaces around a ruby item.
-                const [_t, textL, textC, textR] =
-                  text.match(/^(\s*)(.*?)(\s*)$/u)!;
-                const [_r, rubyL, rubyC, rubyR] =
-                  ruby.match(/^(\s*)(.*?)(\s*)$/u)!;
-                if (textL.length > 0 || rubyL.length > 0) {
-                  const spaceL: [string, string] = [textL, rubyL];
-                  if (textL.length === 0) spaceL[0] = rubyL;
-                  else if (rubyL.length === 0) spaceL[1] = textL;
-                  if (
-                    prev.length > 0 &&
-                    prev[prev.length - 1][0] === prev[prev.length - 1][1]
-                  ) {
-                    prev[prev.length - 1][0] += spaceL[0];
-                    prev[prev.length - 1][1] += spaceL[1];
-                  } else {
-                    prev.push(spaceL);
-                  }
-                }
-                prev.push([textC, rubyC]);
-                if (textR.length > 0 || rubyR.length > 0) {
-                  if (textR.length === 0) prev.push([rubyR, rubyR]);
-                  else if (rubyR.length === 0) prev.push([textR, textR]);
-                  else prev.push([textR, rubyR]);
-                }
-                return prev;
-              }, []);
           case "plain":
           default:
             return words.map((x) => {

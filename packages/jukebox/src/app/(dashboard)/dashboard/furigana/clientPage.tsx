@@ -36,9 +36,16 @@ import { ProgressButton } from "@lyricova/components/components/ui/progress-butt
 import { Edit, Eye, EyeOff, Database, Save, Sparkles, X } from "lucide-react";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { toast } from "sonner";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@lyricova/components/components/ui/tabs";
 import { Textarea } from "@lyricova/components/components/ui/textarea";
 import { Input } from "@lyricova/components/components/ui/input";
 import { useStreamResult } from "@/hooks/useStreamResult";
+import { ReadingFixes } from "./readingFixes";
 
 const GET_FURIGANA_MAPPING_QUERY = graphql(`
   query FuriganaMappings {
@@ -47,15 +54,6 @@ const GET_FURIGANA_MAPPING_QUERY = graphql(`
       furigana
       segmentedText
       segmentedFurigana
-    }
-  }
-`);
-
-const COMPUTE_FURIGANA_MAPPINGS_QUERY = graphql(`
-  query ComputeFuriganaMappings($mapping: [FuriganaMappingInput!]!) {
-    computeFuriganaMappings(mapping: $mapping) {
-      segmentedFurigana
-      segmentedText
     }
   }
 `);
@@ -353,33 +351,6 @@ export default function FuriganaManager() {
     [apolloClient, refetch],
   );
 
-  const handlePredictMapping = useCallback(async () => {
-    try {
-      const result = await apolloClient.query({
-        query: COMPUTE_FURIGANA_MAPPINGS_QUERY,
-        variables: {
-          mapping: rows
-            .filter((row) => row.status === "incomplete")
-            .map((row) => ({
-              text: row.text,
-              furigana: row.furigana,
-            })),
-        },
-      });
-
-      if (result.data) {
-        setBulkUpdateInput(
-          result.data.computeFuriganaMappings
-            .map((i) => `${i.segmentedText};${i.segmentedFurigana}`)
-            .join("\n"),
-        );
-      }
-    } catch (err) {
-      console.error(err);
-      toast.error(err instanceof Error ? err.message : String(err));
-    }
-  }, [apolloClient, rows]);
-
   const manualBatchInput = useMemo(
     () =>
       incompleteMappings
@@ -647,7 +618,7 @@ export default function FuriganaManager() {
                   <Sparkles />
                   Generate with LLM
                 </ProgressButton>
-                {isLLMRunning ? (
+                {isLLMRunning && (
                   <Button
                     variant="outline"
                     size="icon"
@@ -655,11 +626,6 @@ export default function FuriganaManager() {
                     onClick={handleCancelLLMMapping}
                   >
                     <X />
-                  </Button>
-                ) : (
-                  <Button variant="outline" onClick={handlePredictMapping}>
-                    <Database />
-                    Dictionary
                   </Button>
                 )}
               </div>
@@ -723,7 +689,6 @@ export default function FuriganaManager() {
     rows.length,
     isDialogOpen,
     setIsDialogOpen,
-    handlePredictMapping,
     manualBatchInput,
     bulkUpdateInput,
     setBulkUpdateInput,
@@ -768,12 +733,21 @@ export default function FuriganaManager() {
       <NavHeader
         breadcrumbs={[
           { label: "Dashboard", href: "/dashboard" },
-          {
-            label: `Furigana (${rows.length})`,
-          },
+          { label: "Furigana" },
         ]}
       />
-      <div className="h-full mx-4 flex flex-col gap-4 mb-2">{content}</div>
+      <Tabs defaultValue="splits" className="h-full mx-4 mb-2">
+        <TabsList>
+          <TabsTrigger value="splits">Kanji splits ({rows.length})</TabsTrigger>
+          <TabsTrigger value="fixes">Reading fixes</TabsTrigger>
+        </TabsList>
+        <TabsContent value="splits" className="flex flex-col gap-4">
+          {content}
+        </TabsContent>
+        <TabsContent value="fixes" className="flex flex-col gap-4">
+          <ReadingFixes />
+        </TabsContent>
+      </Tabs>
     </>
   );
 }

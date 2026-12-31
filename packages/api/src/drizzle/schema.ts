@@ -581,6 +581,22 @@ export const FuriganaMappings = mysqlTable(
     furigana: varchar("furigana", { length: 128 }).notNull(),
     segmentedText: varchar("segmentedText", { length: 128 }),
     segmentedFurigana: varchar("segmentedFurigana", { length: 128 }),
+    /** Automatic splits are worked out when needed, and not saved. */
+    source: mysqlEnum("source", ["automatic", "manual"])
+      .notNull()
+      .default("automatic"),
   },
   (t) => [primaryKey({ columns: [t.text, t.furigana] })],
+);
+
+/** Learned reading fixes that were turned on or off by hand. */
+export const FuriganaFixes = mysqlTable(
+  "FuriganaFixes",
+  {
+    text: varchar("text", { length: 128 }).notNull(),
+    engineReading: varchar("engineReading", { length: 128 }).notNull(),
+    reading: varchar("reading", { length: 128 }).notNull(),
+    enabled: boolean("enabled").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.text, t.engineReading, t.reading] })],
 );

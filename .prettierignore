@@ -12,6 +12,7 @@
 packages/components/src/gql
 packages/api/openapi.json
 packages/api/src/openapi/schema.ts
+packages/api/src/utils/furigana/jmdictFurigana.json
 packages/api/schema.graphql
 packages/api/drizzle/migrations
 

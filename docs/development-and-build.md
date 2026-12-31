@@ -61,8 +61,9 @@ git-ignored), so some changes require a regeneration step before types line up.
 - System `tar` for the API documentation viewer and the glyph build.
 - HarfBuzz `hb-subset` on `PATH` for the API's per-song CJK fonts and
   the glyph browser fixture (`libharfbuzz-bin` on Debian/Ubuntu). The
-  runtime and devcontainer include it. `FONT_SUBSET_CACHE_DIR` overrides
-  the default `$XDG_CACHE_HOME/lyricova/font-subsets` (under `~/.cache`
+  runtime and devcontainer include it. Subsetting requires a writable system
+  temporary directory for the private Unicode input file.
+  `FONT_SUBSET_CACHE_DIR` overrides the default `$XDG_CACHE_HOME/lyricova/font-subsets` (under `~/.cache`
   by default). Compose uses the `font_subsets` volume. The cache is
   disposable and is populated on demand, not by the library scan.
 - Cover art and embedded lyric edits use Mutagen from the same Python environment as
@@ -333,6 +334,10 @@ Know these so you don't hunt for "missing" files or commit generated output:
 | `packages/glyph-renderer/pkg/**`     | `npm run build:wasm` (`wasm-pack`)        | **No** (git-ignored)              |
 | `packages/glyph-renderer/build/**`   | `npm run build:ts` (`tsc`)                | **No** (git-ignored)              |
 | `packages/glyph-renderer/target/**`  | `cargo` (Rust intermediates)              | **No** (git-ignored)              |
+
+`packages/api/src/utils/furigana/jmdictFurigana.json` is generated but
+committed. See [Generated furigana](../packages/jukebox/README.md#generated-furigana)
+to update it.
 
 The API build emits `openapi.json` from local `@openapi` comments without
 starting the server or fetching external references. Package it alongside
@@ -634,6 +639,9 @@ the legacy loader. Check `npm ls esbuild --all` after regenerating the lock:
   `lyricova-schema.sql`) and are used through raw `sql` `MATCH … AGAINST`.
 - **`SIMPLE_ENUM_ARRAY`** columns (e.g. `ArtistOf*.roles`/`categories`) are stored
   as `VARCHAR`; (de)serialize with the helpers in `src/drizzle/enumArray`.
+- **Tables keyed by kana** (`FuriganaMappings`, `FuriganaFixes`) use the
+  `utf8mb4_0900_bin` collation, because the default one treats か and が as equal.
+  Drizzle can't express it: add it to the generated `CREATE TABLE` by hand.
 - If the column change is **exposed over GraphQL**, also do the API-schema flow in
   [§5.3](#53-graphql--api-schema-changes-resolver--type--field) (update the Pothos
   object type, re-emit, re-run codegen).
@@ -695,7 +703,8 @@ the build `RUN`; local/Compose builds without it continue with Turbo's local
 cache. See [Container publishing](./container-publishing.md).
 
 Its `host-build` target is the **prebuilt-artifact** runtime: OS deps only
-(MeCab, `yt-dlp`, Deno, FFmpeg), with the repo bind-mounted at `/app`.
+(MeCab, ja-furigana, `yt-dlp`, Deno, FFmpeg), with the repo bind-mounted at
+`/app`.
 The mount must include `node_modules` for the lockfile-managed `concurrently`
 supervisor and the artifacts you built on the **host** first:
 
@@ -827,6 +836,9 @@ Tests that assert exact name readings and similarity scores therefore supply
 fixed MeCab token fixtures. Common-word romanization and end-to-end name
 classification still exercise the installed dictionary, without requiring
 NEologD-specific name readings.
+
+No test needs ja-furigana. Furigana tests replace it, so that they give the same
+results where it is installed. The container smoke test runs the real program.
 
 ---
 

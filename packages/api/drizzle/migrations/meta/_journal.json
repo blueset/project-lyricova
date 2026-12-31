@@ -36,6 +36,13 @@
       "when": 1785965319210,
       "tag": "0004_collation-utf8mb4-0900-ai-ci",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1798589705046,
+      "tag": "0005_furigana-fixes",
+      "breakpoints": true
     }
   ]
 }
