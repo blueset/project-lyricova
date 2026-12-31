@@ -4,520 +4,392 @@
  * RhythmicaLyrics by MIZUSHIKI, released under custom permissive license.
  * http://suwa.pupu.jp/RhythmicaLyrics.html
  */
-
-import type React from "react";
-import { useCallback, useEffect, useRef, memo } from "react";
-import type { WebAudioPlayerState } from "../../../../../hooks/types";
-import { useNamedState } from "../../../../../hooks/useNamedState";
-import { useWebAudio } from "../../../../../hooks/useWebAudio";
-import DismissibleAlert from "../../../DismissibleAlert";
-import { InlineTaggingLineMemo } from "./InlineTaggingLine";
-import { DOTS, TAGS } from "lyrics-kit/core";
-import { populateDots } from "./InlineTaggingDots";
-import { WebAudioControls } from "../WebAudioControls";
-import { populateDotsEn } from "./InlineTaggingEnSyllables";
-import { AlertDescription } from "@lyricova/components/components/ui/alert";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
+import { toast } from "sonner";
 import { Button } from "@lyricova/components/components/ui/button";
+import { Skeleton } from "@lyricova/components/components/ui/skeleton";
+import { useWebAudio } from "@/hooks/useWebAudio";
+import { useAnimationFrame } from "@/hooks/useAnimationFrame";
+import { synchronizeGsapTimeline } from "@/hooks/useTrackwiseTimelineControl";
+import { WebAudioControls } from "../WebAudioControls";
 import { useLyricsStore } from "../state/editorState";
 import { useLyricOperation } from "../useLyricOperation";
-import { toast } from "sonner";
-import { useShallow } from "zustand/shallow";
-import { Skeleton } from "@lyricova/components/components/ui/skeleton";
-import { Kbd } from "@lyricova/components/components/ui/kbd";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@lyricova/components/components/ui/tooltip";
-import { Toggle } from "@lyricova/components/components/ui/toggle";
-import { CheckSquare } from "lucide-react";
+import { offsetOf } from "../lyricTime";
+import { InlineTaggingLineMemo } from "./InlineTaggingLine";
+import { populateDots } from "./InlineTaggingDots";
+import { populateDotsEn } from "./InlineTaggingEnSyllables";
 import { YohaneAlign } from "./YohaneAlign";
 import { CustomAlign } from "./CustomAlign";
-import { useAnimationFrame } from "../../../../../hooks/useAnimationFrame";
-import { synchronizeGsapTimeline } from "../../../../../hooks/useTrackwiseTimelineControl";
+import { moveSlot, type Position } from "./slots";
 
-function Instructions() {
-  return (
-    <DismissibleAlert variant="info" className="grow">
-      <AlertDescription>
-        <p>
-          <Kbd>↑</Kbd>
-          <Kbd>↓</Kbd>
-          <Kbd>←</Kbd>
-          <Kbd>→</Kbd> Navigate; <Kbd>␣</Kbd> Tag; <Kbd>⌫</Kbd> Remove;
-          <Kbd>⌘</Kbd>/<Kbd>Ctrl</Kbd>+(<Kbd>↑</Kbd>
-          <Kbd>J</Kbd>/<Kbd>↓</Kbd>
-          <Kbd>K</Kbd>: speed; <Kbd>R</Kbd>: reset speed; <Kbd>⮠</Kbd>:
-          play/pause, <Kbd>←</Kbd>/<Kbd>→</Kbd>: +/-5 seconds).
-        </p>
-      </AlertDescription>
-    </DismissibleAlert>
-  );
-}
-const InstructionsMemo = memo(Instructions);
+const state = useLyricsStore.getState;
+type Player = ReturnType<typeof useWebAudio>;
 
-interface CurrentLineState {
-  indices: number[];
-  start: number;
-  end: number;
-  borderIndex: number;
-}
-
-interface Props {
-  fileId: number;
-}
-
-/**
- * Render inline lyrics tagging and synchronize its per-line GSAP timelines.
- *
- * Playback changes update every mounted timeline from one Web Audio snapshot,
- * and all timelines are killed when the editor unmounts.
- */
-export default function InlineTagging({ fileId }: Props) {
-  const {
-    playerStatus,
-    play,
-    pause,
-    seek,
-    setRate,
-    getProgress,
-    getAudibleProgress,
-    audioBuffer,
-  } = useWebAudio(`/api/files/${fileId}/file`);
-  const playerStatusRef = useRef<WebAudioPlayerState>(playerStatus);
-  playerStatusRef.current = playerStatus;
-
-  const { linesCount, autoApplyIdentical, setAutoApplyIdentical } =
-    useLyricsStore(
-      useShallow((state) => ({
-        linesCount: state.lyrics?.lines.length ?? 0,
-        autoApplyIdentical: state.inlineTagging.autoApplyIdentical,
-        setAutoApplyIdentical: state.inlineTagging.setAutoApplyIdentical,
-      })),
-    );
-
-  useEffect(() => {
-    useLyricsStore.getState().inlineTagging.populateDotsAndMarks();
-  }, []);
-
-  const [playbackProgress, setPlaybackProgress] = useNamedState(
-    0,
-    "playbackProgress",
-  );
-  const section = playerStatus.state === "playing" ? "tag" : "mark";
-
-  const taggingAreaRef = useRef<HTMLDivElement>(null);
-
-  // Switching between mark and tag mode
-  useEffect(() => {
-    if (section === "tag") {
-      const {
-        lyrics,
-        inlineTagging: { cursorPosition, setDotCursorPosition },
-      } = useLyricsStore.getState();
-      if (!lyrics) {
-        setDotCursorPosition([0, 0, 0]);
-        return;
-      }
-      let [lineIdx, charIdx] = cursorPosition;
-      let lineDots = lyrics?.lines?.[lineIdx]?.attachments?.[DOTS]?.values;
-      while (
-        lineDots?.length &&
-        lineIdx < lyrics.lines.length &&
-        charIdx < lineDots?.length
-      ) {
-        if (lineDots?.[charIdx]) {
-          setDotCursorPosition([lineIdx, charIdx, 0]);
-          return;
-        } else if (lineDots && charIdx === lineDots.length - 1) {
-          lineIdx++;
-          charIdx = 0;
-        } else {
-          charIdx++;
-        }
-        lineDots = lyrics?.lines?.[lineIdx]?.attachments?.[DOTS]?.values;
-      }
-      if (
-        !lyrics?.lines.length ||
-        charIdx >= (lineDots?.length ?? 0) ||
-        lineIdx >= lyrics.lines.length
-      ) {
-        setDotCursorPosition([0, 0, 0]);
-      }
-    } else if (section === "mark") {
-      const {
-        inlineTagging: { dotCursorPosition, setCursorPosition },
-      } = useLyricsStore.getState();
-      setCursorPosition([dotCursorPosition[0], dotCursorPosition[1]]);
-    }
-  }, [section]);
-
-  // Register arrow key press events
-  useEffect(() => {
-    const handleCursorKeyPress = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (section === "mark") {
-        if (event.key === "ArrowUp") {
-          event.preventDefault();
-          event.stopPropagation();
-          useLyricsStore.getState().inlineTagging.moveCursorUp();
-        } else if (event.key === "ArrowDown") {
-          event.preventDefault();
-          event.stopPropagation();
-          useLyricsStore.getState().inlineTagging.moveCursorDown();
-        } else if (event.key === "ArrowLeft") {
-          event.preventDefault();
-          event.stopPropagation();
-          useLyricsStore.getState().inlineTagging.moveCursorLeft();
-        } else if (event.key === "ArrowRight") {
-          event.preventDefault();
-          event.stopPropagation();
-          useLyricsStore.getState().inlineTagging.moveCursorRight();
-        }
-      } else if (section === "tag") {
-        if (event.key === "ArrowUp") {
-          event.preventDefault();
-          event.stopPropagation();
-          useLyricsStore.getState().inlineTagging.moveDotCursorUp();
-        } else if (event.key === "ArrowDown") {
-          event.preventDefault();
-          event.stopPropagation();
-          useLyricsStore.getState().inlineTagging.moveDotCursorDown();
-        } else if (event.key === "ArrowLeft") {
-          event.preventDefault();
-          event.stopPropagation();
-          useLyricsStore.getState().inlineTagging.moveDotCursorLeft();
-        } else if (event.key === "ArrowRight") {
-          event.preventDefault();
-          event.stopPropagation();
-          useLyricsStore.getState().inlineTagging.moveDotCursorRight();
-        }
-      }
-    };
-
-    window.addEventListener("keydown", handleCursorKeyPress);
-    return () => {
-      window.removeEventListener("keydown", handleCursorKeyPress);
-    };
-  }, [section]);
-
-  // Register space and backspace key press events
-  useEffect(() => {
-    if (section === "mark") {
-      const handleLabelKeyDown = (event: KeyboardEvent) => {
-        if (event.metaKey || event.ctrlKey || event.altKey) return;
-        if (event.key === " ") {
-          event.preventDefault();
-          event.stopPropagation();
-          if (!event.repeat) {
-            useLyricsStore.getState().inlineTagging.setDot();
-          } else {
-            useLyricsStore.getState().inlineTagging.setHoldDot();
-          }
-        } else if (event.key === "Backspace") {
-          event.preventDefault();
-          event.stopPropagation();
-          useLyricsStore.getState().inlineTagging.dropDot();
-        }
-      };
-
-      window.addEventListener("keydown", handleLabelKeyDown);
-      return () => {
-        window.removeEventListener("keydown", handleLabelKeyDown);
-      };
-    } else if (section === "tag") {
-      const handleLabelKeyDown = (event: KeyboardEvent) => {
-        if (event.metaKey || event.ctrlKey || event.altKey || event.repeat)
-          return;
-        if (event.key === " ") {
-          event.preventDefault();
-          event.stopPropagation();
-          useLyricsStore
-            .getState()
-            .inlineTagging.setMark(getAudibleProgress(event.timeStamp));
-          useLyricsStore.getState().inlineTagging.moveDotCursorRight();
-        } else if (event.key === "Backspace") {
-          event.preventDefault();
-          event.stopPropagation();
-          useLyricsStore.getState().inlineTagging.dropMark(seek);
-        }
-      };
-
-      const handleLabelKeyUp = (event: KeyboardEvent) => {
-        if (event.metaKey || event.ctrlKey || event.altKey) return;
-        if (event.key === " ") {
-          event.preventDefault();
-          event.stopPropagation();
-          const {
-            lyrics,
-            inlineTagging: {
-              dotCursorPosition: [row, col],
-              setMark,
-              moveDotCursorRight,
-            },
-          } = useLyricsStore.getState();
-          if (lyrics?.lines[row]?.attachments?.[DOTS]?.values?.[col] === -1) {
-            setMark(getAudibleProgress(event.timeStamp));
-            moveDotCursorRight();
-          }
-        }
-      };
-
-      window.addEventListener("keydown", handleLabelKeyDown);
-      window.addEventListener("keyup", handleLabelKeyUp);
-
-      return () => {
-        window.removeEventListener("keydown", handleLabelKeyDown);
-        window.removeEventListener("keyup", handleLabelKeyUp);
-      };
-    }
-  }, [getAudibleProgress, section, seek]);
-
-  const timelinesRef = useRef<(gsap.core.Timeline | undefined)[]>([]);
-
-  // Update time tags
-  const onFrame = useCallback(() => {
-    const playerStatus = playerStatusRef.current;
-    const {
-      inlineTagging: { currentLine, setCurrentLine },
-      lyrics,
-    } = useLyricsStore.getState();
-    const lines = lyrics?.lines;
-    if (!lines) return;
-    const startPerLine = lines.map((t) => {
-      const tf = t.attachments?.[TAGS]?.values.flat();
-      if (tf?.length) {
-        return { start: Math.min(...tf), end: Math.max(...tf) };
-      }
-      return null;
-    });
-
-    const time = getAudibleProgress();
-    setPlaybackProgress(time);
-
-    if (
-      ((time < currentLine.start || time > currentLine.end) &&
-        startPerLine.length > 0) ||
-      playerStatus.state === "paused"
-    ) {
-      const record = startPerLine.reduce<CurrentLineState>(
-        (p, c, i) => {
-          if (c) {
-            if (c.start <= time && time < c.end) {
-              p.indices.push(i);
-            }
-            if (c.start <= time) p.start = Math.max(p.start, c.start);
-            if (c.end <= time) {
-              p.start = Math.max(p.start, c.end);
-              p.borderIndex = Math.max(p.borderIndex, i);
-            }
-            if (time < c.start) {
-              p.end = Math.min(p.end, c.start);
-            }
-            if (time < c.end) {
-              p.end = Math.min(p.end, c.end);
-            }
-          }
-          return p;
-        },
-        {
-          indices: [],
-          start: -Infinity,
-          end: Infinity,
-          borderIndex: -Infinity,
-        },
-      );
-      setCurrentLine(record);
-    }
-  }, [getAudibleProgress, setPlaybackProgress]);
-
+function Feedback({
+  player,
+  surface,
+  timelines,
+}: {
+  player: Player;
+  surface: RefObject<HTMLDivElement | null>;
+  timelines: RefObject<(gsap.core.Timeline | undefined)[]>;
+}) {
+  const { playerStatus, audioBuffer, getAudibleProgress } = player;
+  const [progress, setProgress] = useState(0);
+  const last = useRef<{
+    doc: ReturnType<typeof state>["lyrics"];
+    frame: number;
+  } | null>(null);
   useAnimationFrame(
-    onFrame,
+    (frame) => {
+      const { lyrics, inlineTagging } = state();
+      if (!lyrics) return;
+      if (
+        playerStatus.state === "playing" &&
+        last.current &&
+        frame - last.current.frame < 1000 / 30
+      )
+        return;
+      const time = getAudibleProgress();
+      setProgress(time);
+      const t = time + offsetOf(lyrics) / 1000;
+      const current = inlineTagging.currentLine;
+      const dirty = last.current?.doc !== lyrics;
+      last.current = { doc: lyrics, frame };
+      if (!dirty && t >= current.start && t < current.end) return;
+      const range = {
+        start: -Infinity,
+        end: Infinity,
+        borderIndex: -1,
+        indices: [] as number[],
+      };
+      lyrics.lines.forEach((line, index) => {
+        const marks = line.attachments.tags?.values;
+        if (!marks) return;
+        let start = Infinity,
+          end = -Infinity;
+        for (const col of marks)
+          for (const n of col) {
+            start = Math.min(n, start);
+            end = Math.max(n, end);
+          }
+        if (start === Infinity) return;
+        if (start <= t && t < end) range.indices.push(index);
+        if (end <= t) range.borderIndex = index;
+        for (const boundary of [start, end]) {
+          if (boundary <= t) range.start = Math.max(range.start, boundary);
+          else range.end = Math.min(range.end, boundary);
+        }
+      });
+      inlineTagging.setCurrentLine(range);
+    },
     playerStatus.state === "playing",
     playerStatus.state === "paused" ? playerStatus.progress : undefined,
   );
-
   useEffect(() => {
     const snapshot = {
-      currentTime: getAudibleProgress(),
-      duration: audioBuffer?.duration ?? Number.NaN,
+      currentTime: getAudibleProgress() + offsetOf(state().lyrics) / 1000,
+      duration: audioBuffer?.duration ?? NaN,
       playbackRate: playerStatus.rate,
       state: playerStatus.state,
     };
-    timelinesRef.current.forEach((timeline) => {
-      if (timeline) synchronizeGsapTimeline(timeline, snapshot);
+    timelines.current.forEach((tl) => {
+      if (tl) synchronizeGsapTimeline(tl, snapshot);
     });
-  }, [audioBuffer?.duration, getAudibleProgress, playerStatus]);
-
-  useEffect(() => {
-    return () => {
-      timelinesRef.current.forEach((timeline) => timeline?.kill());
-    };
-  }, []);
-
-  // Register playback control listener
-  useEffect(() => {
-    const listener = (ev: KeyboardEvent): void => {
-      if (ev.defaultPrevented) return;
-      const { code, key } = ev;
-      const codeOrKey = code || key;
-
-      if (ev.metaKey === true || ev.ctrlKey === true) {
-        if (["ArrowUp", "KeyJ", "Up", "J", "j"].includes(codeOrKey)) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          if (!audioBuffer) return;
-          const rate = playerStatusRef.current.rate;
-          const newRate = rate + 0.05;
-          setRate(newRate);
-        } else if (
-          ["ArrowDown", "KeyK", "Down", "K", "k"].includes(codeOrKey)
-        ) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          if (!audioBuffer) return;
-          const rate = playerStatusRef.current.rate;
-          const newRate = rate - 0.05;
-          setRate(newRate);
-        } else if (codeOrKey === "Enter") {
-          ev.preventDefault();
-          ev.stopPropagation();
-          if (!audioBuffer) return;
-          if (playerStatusRef.current.state === "paused") {
-            play();
-            taggingAreaRef.current?.focus();
-          } else pause();
-        } else if (code === "KeyR" || key === "R" || key === "r") {
-          ev.preventDefault();
-          ev.stopPropagation();
-          setRate(1);
-        } else if (codeOrKey === "ArrowLeft" || codeOrKey === "Left") {
-          ev.preventDefault();
-          ev.stopPropagation();
-          if (!audioBuffer) return;
-          const time = getProgress();
-          seek(time - 5);
-        } else if (codeOrKey === "ArrowRight" || codeOrKey === "Right") {
-          ev.preventDefault();
-          ev.stopPropagation();
-          if (!audioBuffer) return;
-          const time = getProgress();
-          seek(time + 5);
-        }
-        return;
-      }
-    };
-
-    document.addEventListener("keydown", listener);
-
-    return (): void => {
-      document.removeEventListener("keydown", listener);
-    };
-  }, [audioBuffer, getProgress, pause, play, seek, setRate]);
-
-  const preventSpaceScrollerCallback = useCallback(
-    (event: React.KeyboardEvent<HTMLDivElement>) => {
-      if (event.key === " ") {
-        event.preventDefault();
-      }
-    },
-    [],
+  }, [playerStatus, audioBuffer, getAudibleProgress, timelines]);
+  if (!audioBuffer) return <Skeleton className="h-8 w-full" />;
+  return (
+    <div className="flex items-center">
+      <WebAudioControls
+        {...player}
+        audioBuffer={audioBuffer}
+        playbackProgress={progress}
+        play={() => {
+          player.play();
+          surface.current?.focus();
+        }}
+      />
+      {player.ended && <span role="status">Ended</span>}
+    </div>
   );
+}
 
-  const handlePopulateMarksJa = useCallback(() => {
-    const {
-      lyrics,
-      inlineTagging: { setDots },
-    } = useLyricsStore.getState();
-    const lines = lyrics?.lines;
-    if (!lines) return;
-    const dots = populateDots(lines);
-    setDots(dots);
-  }, []);
-
+const PatternButtons = memo(function PatternButtons({
+  fileId,
+}: {
+  fileId: number;
+}) {
+  const auto = useLyricsStore((s) => s.inlineTagging.autoApplyIdentical);
   const { begin } = useLyricOperation();
-  const handlePopulateMarksEn = useCallback(async () => {
-    const {
-      lyrics,
-      inlineTagging: { setDots },
-    } = useLyricsStore.getState();
-    const lines = lyrics?.lines;
+  async function populate(english: boolean) {
+    const lines = state().lyrics?.lines;
     if (!lines) return;
     const job = begin();
     try {
-      const dots = await populateDotsEn(lines);
-      if (job.current()) setDots(dots);
+      const dots = english ? await populateDotsEn(lines) : populateDots(lines);
+      if (job.current()) state().inlineTagging.setDots(dots);
       else if (!job.signal.aborted)
         toast.error("Lyrics changed while generating marks.");
-    } catch (e) {
-      if (!job.signal.aborted) toast.error(`Could not generate marks: ${e}`);
+    } catch (error) {
+      if (!job.signal.aborted)
+        toast.error(`Could not generate marks: ${error}`);
     }
-  }, [begin]);
-
+  }
   return (
-    <div className="flex h-full flex-col" ref={taggingAreaRef}>
-      <div className="sticky top-0 left-0 z-10 bg-background/80 py-4 space-y-2 backdrop-blur-sm">
-        <div className="flex items-center gap-2">
-          <Button variant="outline" onClick={handlePopulateMarksJa} size="sm">
-            Marks&nbsp;(ja)
-          </Button>
-          <Button variant="outline" onClick={handlePopulateMarksEn} size="sm">
-            Marks&nbsp;(en)
-          </Button>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <div>
-                <Toggle
-                  variant="default"
-                  pressed={autoApplyIdentical}
-                  onPressedChange={setAutoApplyIdentical}
-                  size="sm"
-                >
-                  <CheckSquare />{" "}
-                  <span className="hidden md:inline">Auto apply</span>
-                </Toggle>
-              </div>
-            </TooltipTrigger>
-            <TooltipContent>Auto-apply dots to identical lines</TooltipContent>
-          </Tooltip>
-          <YohaneAlign fileId={fileId} />
-          <CustomAlign fileId={fileId} />
-          <InstructionsMemo />
-        </div>
-        <div className="flex items-center">
-          {audioBuffer ? (
-            <WebAudioControls
-              audioBuffer={audioBuffer}
-              seek={seek}
-              play={play}
-              pause={pause}
-              setRate={setRate}
-              getProgress={getProgress}
-              playerStatus={playerStatus}
-              playbackProgress={playbackProgress}
-            />
-          ) : (
-            <Skeleton className="h-8 w-full" />
+    <>
+      <Button size="sm" variant="outline" onClick={() => populate(false)}>
+        Marks (ja)
+      </Button>
+      <Button size="sm" variant="outline" onClick={() => populate(true)}>
+        Marks (en)
+      </Button>
+      <label>
+        <input
+          type="checkbox"
+          checked={auto}
+          onChange={(e) =>
+            state().inlineTagging.setAutoApplyIdentical(e.target.checked)
+          }
+        />{" "}
+        Auto apply to identical lines
+      </label>
+      <YohaneAlign fileId={fileId} />
+      <CustomAlign fileId={fileId} />
+    </>
+  );
+});
+
+function CaptureStatus() {
+  const completed = useLyricsStore(
+    (s) =>
+      s.inlineTagging.dotCursorPosition[0] === (s.lyrics?.lines.length ?? 0),
+  );
+  const hasDots = useLyricsStore(
+    (s) =>
+      completed &&
+      s.lyrics?.lines.some((l) => l.attachments.dots?.values.some(Boolean)),
+  );
+  return completed ? (
+    <span role="status">{hasDots ? "Complete" : "No more marks"}</span>
+  ) : null;
+}
+
+export default function InlineTagging({ fileId }: { fileId: number }) {
+  const player = useWebAudio(`/api/files/${fileId}/file`);
+  const { playerStatus, getAudibleProgress, transportEpoch } = player;
+  const playing = playerStatus.state === "playing";
+  const surface = useRef<HTMLDivElement>(null);
+  const statusRef = useRef(playerStatus);
+  statusRef.current = playerStatus;
+  const timelines = useRef<(gsap.core.Timeline | undefined)[]>([]);
+  const count = useLyricsStore((s) => s.lyrics?.lines.length ?? 0);
+  const session = useLyricsStore((s) => s.stamp.session);
+  const [replay, setReplay] = useState(true);
+  const [calibrated, setCalibrated] = useState(false);
+  const [reaction, setReaction] = useState(200);
+  const [estimated, setEstimated] = useState(false);
+  const armed = useRef<Position | null>(null);
+  const fileProgress = useCallback(
+    () => getAudibleProgress() + offsetOf(state().lyrics) / 1000,
+    [getAudibleProgress],
+  );
+  useEffect(() => {
+    state().inlineTagging.populateDotsAndMarks();
+  }, [session]);
+  useEffect(() => {
+    armed.current = null;
+    const edit = state().inlineTagging;
+    if (playing) {
+      const pos = moveSlot(
+        state().lyrics?.lines ?? [],
+        edit.dotCursorPosition,
+        "resolve",
+      );
+      if (pos !== edit.dotCursorPosition) edit.setDotCursorPosition(pos);
+    } else {
+      const [r, c] = edit.dotCursorPosition;
+      if (r < count)
+        useLyricsStore.setState((s) => {
+          s.inlineTagging.cursorPosition = [r, c];
+        });
+      state().flushPendingEdits();
+    }
+    const disarm = () => {
+      armed.current = null;
+    };
+    window.addEventListener("blur", disarm);
+    return () => window.removeEventListener("blur", disarm);
+  }, [playing, session, count, transportEpoch]);
+
+  function capture(event: KeyboardEvent, edge: "down" | "up") {
+    const sample = player.sampleEvent(
+      event.timeStamp,
+      calibrated ? reaction : 0,
+    );
+    if (!sample) {
+      toast.error("No playback time available.");
+      return;
+    }
+    setEstimated(sample.estimated);
+    const edit = state().inlineTagging;
+    const before = edit.dotCursorPosition;
+    edit.recordEdge(Math.max(0, sample.seconds - (calibrated ? 0 : 0.2)), edge);
+    const next = state().inlineTagging.dotCursorPosition;
+    const [row, col] = next;
+    armed.current =
+      edge === "down" &&
+      before !== next &&
+      before[0] === row &&
+      state().lyrics?.lines[row]?.attachments.dots?.values[col] === -1
+        ? next
+        : null;
+  }
+  function handleKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (
+      event.target !== event.currentTarget ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.altKey
+    )
+      return;
+    const { key } = event;
+    const edit = state().inlineTagging;
+    if (event.type === "keyup") {
+      if (key !== " ") return;
+      const record = playing && armed.current === edit.dotCursorPosition;
+      armed.current = null;
+      if (record) {
+        event.preventDefault();
+        capture(event, "up");
+      }
+      return;
+    }
+    if (event.metaKey || event.ctrlKey) {
+      const rate = playerStatus.rate;
+      const controls: Record<string, () => void> = {
+        ArrowLeft: () => player.jumpByListeningSeconds(-5),
+        ArrowRight: () => player.jumpByListeningSeconds(5),
+        ArrowUp: () => player.setRate(rate + 0.05),
+        ArrowDown: () => player.setRate(rate - 0.05),
+        j: () => player.setRate(rate + 0.05),
+        k: () => player.setRate(rate - 0.05),
+        r: () => player.setRate(1),
+        Enter: () => (playing ? player.pause() : player.play()),
+      };
+      if (Object.hasOwn(controls, key)) {
+        event.preventDefault();
+        controls[key]();
+      }
+      return;
+    }
+    if (key === " " || key === "Backspace" || key === "Delete") {
+      event.preventDefault();
+      if (event.repeat) return;
+      armed.current = null;
+      if (key === " ") {
+        if (playing) capture(event, "down");
+        else if (event.shiftKey) edit.setHoldDot();
+        else edit.setDot();
+      } else if (!playing) edit.dropDot();
+      else if (key === "Delete") edit.clearTap();
+      else edit.dropMark(replay ? player.seek : undefined, playerStatus.rate);
+      return;
+    }
+    const arrows: Record<string, () => void> = {
+      ArrowLeft: playing ? edit.moveDotCursorLeft : edit.moveCursorLeft,
+      ArrowRight: playing ? edit.moveDotCursorRight : edit.moveCursorRight,
+      ArrowUp: playing ? edit.moveDotCursorUp : edit.moveCursorUp,
+      ArrowDown: playing ? edit.moveDotCursorDown : edit.moveCursorDown,
+    };
+    if (Object.hasOwn(arrows, key)) {
+      event.preventDefault();
+      armed.current = null;
+      arrows[key]();
+    }
+  }
+  return (
+    <div className="flex h-full flex-col">
+      <div className="sticky top-0 z-10 space-y-2 bg-background py-2 text-sm">
+        <div className="flex flex-wrap items-center gap-3">
+          <PatternButtons fileId={fileId} />
+          <label>
+            <input
+              type="checkbox"
+              checked={replay}
+              onChange={(e) => setReplay(e.target.checked)}
+            />{" "}
+            Replay on undo
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={calibrated}
+              onChange={(e) => setCalibrated(e.target.checked)}
+            />{" "}
+            Real-time correction
+          </label>
+          {calibrated && (
+            <label>
+              <input
+                className="w-16 border"
+                type="number"
+                min={0}
+                max={1000}
+                value={reaction}
+                onChange={(e) =>
+                  setReaction(
+                    Math.min(1000, Math.max(0, Number(e.target.value))),
+                  )
+                }
+              />{" "}
+              ms
+            </label>
           )}
+          {estimated && <span>Estimated timing</span>}
+          {playing && <CaptureStatus />}
         </div>
+        <p>
+          Arrows: move · Space:{" "}
+          {playing ? "record" : "add dot · Shift+Space: release"} · Backspace:{" "}
+          {playing ? "undo · Delete: clear tap" : "remove dot"} · Ctrl/⌘ +
+          Enter: play/pause · ←/→: ±5 listening seconds · ↑/↓: speed · R: reset
+        </p>
+        <Feedback player={player} timelines={timelines} surface={surface} />
       </div>
       <div
         className="h-0 flex-grow overflow-auto px-4"
-        onKeyDown={preventSpaceScrollerCallback}
+        ref={surface}
+        tabIndex={0}
+        role="region"
+        aria-label="Inline tagging"
+        onBlur={() => {
+          armed.current = null;
+        }}
+        onClick={(e) => {
+          if (!(e.target as Element).closest("button"))
+            surface.current?.focus({ preventScroll: true });
+        }}
+        onKeyDown={handleKey}
+        onKeyUp={handleKey}
       >
-        {Array(linesCount)
-          .fill(null)
-          .map((_, idx) => (
-            <InlineTaggingLineMemo
-              key={idx}
-              index={idx}
-              timelinesRef={timelinesRef}
-              playerStatusRef={playerStatusRef}
-              getProgress={getAudibleProgress}
-              section={section}
-            />
-          ))}
+        {Array.from({ length: count }, (_, index) => (
+          <InlineTaggingLineMemo
+            key={index}
+            index={index}
+            timelinesRef={timelines}
+            playerStatusRef={statusRef}
+            getProgress={fileProgress}
+            section={playing ? "tag" : "mark"}
+          />
+        ))}
       </div>
     </div>
   );

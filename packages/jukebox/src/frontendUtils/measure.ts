@@ -1,3 +1,4 @@
+import { TextIndexMap } from "./textIndexMap";
 /**
  * Measure the dimension of an element given its HTML code.
  *
@@ -46,6 +47,32 @@ function* recursivelyFindTextNode(el: Node): Generator<Node> {
       }
     }
   }
+}
+
+/** Keys are UTF-16 boundaries, even for ruby, surrogate pairs or combining text. */
+export function measureBoundaryWidths(
+  el: HTMLElement,
+  text: string,
+): Map<number, number> {
+  const range = document.createRange();
+  range.setStartBefore(el);
+  const widths = new Map<number, number>([[0, 0]]);
+  const graphemes = new TextIndexMap(text).graphemeRanges;
+  let position = 0,
+    index = 0;
+  for (const node of recursivelyFindTextNode(el)) {
+    const length = node.textContent?.length ?? 0;
+    while (
+      index < graphemes.length &&
+      graphemes[index].utf16[1] <= position + length
+    ) {
+      const end = graphemes[index++].utf16[1];
+      range.setEnd(node, end - position);
+      widths.set(end, range.getBoundingClientRect().width);
+    }
+    position += length;
+  }
+  return widths;
 }
 
 /**

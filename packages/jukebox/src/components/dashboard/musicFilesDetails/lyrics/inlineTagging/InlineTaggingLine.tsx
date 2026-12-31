@@ -1,7 +1,9 @@
 import { DOTS, FURIGANA, TAGS } from "lyrics-kit/core";
 import type { RefObject } from "react";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { measureTextWidths } from "../../../../../frontendUtils/measure";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { measureBoundaryWidths } from "../../../../../frontendUtils/measure";
+import { TextIndexMap } from "@/frontendUtils/textIndexMap";
+import { moveSlot } from "./slots";
 import type { WebAudioPlayerState } from "../../../../../hooks/types";
 import gsap from "gsap";
 import { synchronizeGsapTimeline } from "../../../../../hooks/useTrackwiseTimelineControl";
@@ -111,7 +113,7 @@ function InlineTaggingLine({
           : undefined,
       relativeProgress:
         state.inlineTagging.currentLine.indices.includes(index) ||
-          state.inlineTagging.currentLine.borderIndex === index
+        state.inlineTagging.currentLine.borderIndex === index
           ? 0
           : state.inlineTagging.currentLine.borderIndex >= index
             ? -1
@@ -121,24 +123,62 @@ function InlineTaggingLine({
   const centerRowRef = useRef<HTMLDivElement>(null);
   const [coords, setCoords] = useState<number[]>([]);
 
-  const [isValid, setIsValid] = useState(true);
+  const graphemes = useMemo(
+    () => new TextIndexMap(lineContent).graphemeRanges,
+    [lineContent],
+  );
+  const isValid = useMemo(
+    () =>
+      tags
+        ?.flat()
+        .every(
+          (x, i, arr) => Number.isFinite(x) && (i === 0 || x >= arr[i - 1]),
+        ) ?? true,
+    [tags],
+  );
 
   const onUpdateCursor = useCallback(
     (cursorIdx: number) => {
       const { setCursorPosition, setDotCursorPosition } =
         useLyricsStore.getState().inlineTagging;
-      setCursorPosition([index, cursorIdx]);
-      setDotCursorPosition([index, cursorIdx, 0]);
+      if (section === "mark") setCursorPosition([index, cursorIdx]);
+      else
+        setDotCursorPosition(
+          moveSlot(
+            useLyricsStore.getState().lyrics?.lines ?? [],
+            [index, cursorIdx, 0],
+            "resolve",
+          ),
+        );
     },
-    [index],
+    [index, section],
   );
 
   useEffect(() => {
     const centerRow = centerRowRef.current;
     if (centerRow && lineContent) {
-      requestAnimationFrame(() => {
-        setCoords(measureTextWidths(centerRow));
-      });
+      let frame = 0;
+      const measure = () => {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => {
+          const widths = measureBoundaryWidths(centerRow, lineContent);
+          setCoords(
+            Array.from(
+              { length: lineContent.length },
+              (_, i) => widths.get(i + 1) ?? 0,
+            ),
+          );
+        });
+      };
+      const observer = new ResizeObserver(measure);
+      observer.observe(centerRow);
+      document.fonts?.addEventListener("loadingdone", measure);
+      measure();
+      return () => {
+        cancelAnimationFrame(frame);
+        observer.disconnect();
+        document.fonts?.removeEventListener("loadingdone", measure);
+      };
     }
   }, [lineContent]);
   useEffect(() => {
@@ -153,16 +193,13 @@ function InlineTaggingLine({
     if (!centerRowRef.current) return;
     const centerRow = centerRowRef.current;
     if (relativeProgress === 0) {
-      setIsValid(true);
       if (timelinesRef.current?.[index]) {
         timelinesRef.current[index].kill();
       }
-      const tags =
-        useLyricsStore.getState().lyrics?.lines[index]?.attachments?.[TAGS]
-          ?.values ?? [];
-      const startingTags = tags.map((x) => x?.[0] ?? null);
-      if (startingTags.every((x) => !x)) {
-        timelinesRef.current = [];
+      const startingTags = (tags ?? []).map((x) => x?.[0] ?? null);
+      if (startingTags.every((x) => x === null)) {
+        timelinesRef.current[index] = undefined;
+        centerRow.style.backgroundSize = "0px 100%";
         return;
       }
       const tl = gsap.timeline({ paused: true });
@@ -203,10 +240,11 @@ function InlineTaggingLine({
         playbackRate: playerStatusRef.current.rate,
         state: playerStatusRef.current.state,
       });
-      timelinesRef.current[index] = tl;
+      const timelines = timelinesRef.current;
+      timelines[index] = tl;
       return () => {
-        if (timelinesRef.current[index] === tl) {
-          timelinesRef.current[index] = undefined;
+        if (timelines[index] === tl) {
+          timelines[index] = undefined;
         }
         tl.kill();
       };
@@ -217,15 +255,7 @@ function InlineTaggingLine({
         timelinesRef.current[index] = undefined;
       }
     } else if (relativeProgress === -1) {
-      const tags =
-        useLyricsStore.getState().lyrics?.lines[index]?.attachments?.[TAGS]
-          ?.values ?? [];
       centerRow.style.backgroundSize = `${coords[coords.length - 1]}px 100%`;
-      const flatternTags = tags.flat().filter(Boolean);
-      const areTagsIncreasing = flatternTags.every((x, idx, arr) =>
-        idx === 0 ? true : x > arr[idx - 1],
-      );
-      setIsValid(areTagsIncreasing);
       if (timelinesRef.current?.[index]) {
         timelinesRef.current[index].kill();
         timelinesRef.current[index] = undefined;
@@ -238,6 +268,7 @@ function InlineTaggingLine({
     playerStatusRef,
     getProgress,
     coords,
+    tags,
   ]);
 
   return (
@@ -273,13 +304,13 @@ function InlineTaggingLine({
         }}
         dir="auto"
       >
-        {[...lineContent].map((i, idx) => (
+        {graphemes.map(({ text, utf16: [idx] }) => (
           <span
             key={idx}
             onClick={() => onUpdateCursor?.(idx)}
             data-row-index={index}
           >
-            {i}
+            {text}
           </span>
         ))}
         <span
@@ -294,7 +325,7 @@ function InlineTaggingLine({
       {/* Dots/Labels */}
       <div className="relative h-[1em] font-markers text-[0.4rem] leading-none">
         {dots?.map((x, idx) =>
-          x ? (
+          x && Number.isInteger(x) && x >= -1 && x <= 8 ? (
             <span
               key={idx}
               className="absolute"
@@ -304,9 +335,9 @@ function InlineTaggingLine({
                 <span
                   className={cn(
                     hasDotCursor &&
-                    dotCursorIndex1 === idx &&
-                    dotCursorIndex2 === 0 &&
-                    "text-error-foreground",
+                      dotCursorIndex1 === idx &&
+                      dotCursorIndex2 === 0 &&
+                      "text-error-foreground",
                   )}
                 >
                   □
@@ -319,9 +350,9 @@ function InlineTaggingLine({
                       key={i}
                       className={cn(
                         hasDotCursor &&
-                        dotCursorIndex1 === idx &&
-                        dotCursorIndex2 === i &&
-                        "text-error-foreground",
+                          dotCursorIndex1 === idx &&
+                          dotCursorIndex2 === i &&
+                          "text-error-foreground",
                       )}
                     >
                       {i === 0 ? "◣" : "❚"}
@@ -334,8 +365,9 @@ function InlineTaggingLine({
         {hasCursor && (
           <span
             style={{
-              transform: `translateX(calc(${coords[(cursorIndex ?? 0) - 1] ?? 0
-                }px - 1em))`,
+              transform: `translateX(calc(${
+                coords[(cursorIndex ?? 0) - 1] ?? 0
+              }px - 1em))`,
             }}
             className="absolute z-10 scale-y-200 text-info-foreground origin-top-right"
           >
@@ -345,17 +377,14 @@ function InlineTaggingLine({
       </div>
       {/* Tags Indicator */}
       <div className="relative h-[1em] font-markers text-[0.4rem] leading-none text-success-foreground">
-        {[0, ...coords]
-          .filter((x, idx) => (tags?.[idx]?.length ?? 0) > 0)
-          .map((x, idx) => (
-            <span
-              key={idx}
-              className="absolute"
-              style={{ left: x, width: (coords[idx] ?? x) - x }}
-            >
-              ◣
-            </span>
-          ))}
+        {[0, ...coords].map(
+          (x, idx) =>
+            (tags?.[idx]?.length ?? 0) > 0 && (
+              <span key={idx} className="absolute" style={{ left: x }}>
+                ◣
+              </span>
+            ),
+        )}
       </div>
       <ApplyMarksToAllButtonMemo index={index} />
     </div>

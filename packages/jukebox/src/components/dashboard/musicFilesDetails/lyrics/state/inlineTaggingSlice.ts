@@ -1,571 +1,305 @@
-import type { LyricsJSON } from "lyrics-kit";
 import type { StateCreator } from "zustand";
-import type {
-  InlineTaggingCurrentLineState,
-  InlineTaggingSlice,
-  LyricsState,
-} from "./sliceTypes";
-import { DOTS, TAGS, TIME_TAG } from "lyrics-kit/core";
-import { syncMarkedLine } from "../lyricTime";
+import { toast } from "sonner";
+import type { LyricsLineJSON } from "lyrics-kit/core";
+import { TextIndexMap } from "@/frontendUtils/textIndexMap";
+import { moveSlot, type Position } from "../inlineTagging/slots";
+import {
+  fileMs,
+  mediaSeconds,
+  offsetOf,
+  syncMarkedLine,
+  toMs,
+} from "../lyricTime";
+import type { InlineTaggingSlice, LyricsState } from "./sliceTypes";
 
-/** Apply -200ms offset to all keypresses to compensate reflection time. */
-const KEY_PRESS_OFFSET_SEC = -0.2;
-
-const BLANK_LINE: InlineTaggingCurrentLineState = {
-  indices: [],
-  start: Infinity,
-  end: -Infinity,
-  borderIndex: -Infinity,
-};
+function importMarks(line: LyricsLineJSON) {
+  const a = line.attachments;
+  const tags = a.tt?.tags;
+  if (!tags?.length) return;
+  const size = line.content.length + 1;
+  const dots = Array<number>(size).fill(0);
+  const marks = Array.from({ length: size }, (): number[] => []);
+  for (const [i, tag] of tags.entries()) {
+    if (!marks[tag.index]) continue;
+    dots[tag.index] =
+      i === tags.length - 1 && tag.index === line.content.length ? -1 : 1;
+    marks[tag.index].push(
+      ((Number.isFinite(line.position) ? toMs(line.position) : 0) +
+        toMs(tag.timeTag)) /
+        1000,
+    );
+  }
+  if (!a.dots?.values.some(Boolean))
+    a.dots = { type: "number_array", values: dots };
+  if (!a.tags?.values.some((col) => col.length))
+    a.tags = { type: "number_2d_array", values: marks };
+}
 
 export const createInlineTaggingSlice: StateCreator<
   LyricsState,
   [["zustand/immer", never], ["zustand/devtools", never]],
   [],
   InlineTaggingSlice
-> = (set, get, _api) => {
-  // Helper to get the dots array for a given row
-  function getRowDots(
-    lines: LyricsJSON["lines"] | undefined,
-    row: number,
-  ): number[] | undefined {
-    return lines?.[row]?.attachments?.[DOTS]?.values;
+> = (set, get) => {
+  let preferred: number | undefined;
+  let previous: LyricsState["lyrics"];
+  const history: { at: Position; before: LyricsLineJSON; anchor: number }[] =
+    [];
+  const lines = () => get().lyrics?.lines ?? [];
+  function relocate(position: Position) {
+    history.length = 0;
+    set((s) => {
+      s.inlineTagging.dotCursorPosition = position;
+    });
   }
-
+  function navigate(dir: "up" | "down" | "left" | "right") {
+    const from = get().inlineTagging.dotCursorPosition;
+    preferred =
+      dir === "up" || dir === "down" ? (preferred ?? from[1]) : undefined;
+    relocate(moveSlot(lines(), from, dir, preferred));
+  }
+  function moveText(dr: number, dc: number) {
+    const rows = lines();
+    let [r, c] = get().inlineTagging.cursorPosition;
+    if (!rows.length) return;
+    r = Math.min(rows.length - 1, Math.max(0, r + dr));
+    const map = new TextIndexMap(rows[r].content);
+    const boundary = map.inspectUtf16(Math.min(c, map.utf16Length));
+    const col =
+      boundary.grapheme ??
+      map.utf16ToGrapheme(boundary.containingGrapheme!.utf16[0]);
+    if (dc < 0 && col === 0 && r > 0) {
+      r--;
+      c = rows[r].content.length;
+    } else if (dc > 0 && col === map.graphemeLength && r + 1 < rows.length) {
+      r++;
+      c = 0;
+    } else
+      c = map.graphemeToUtf16(
+        Math.max(0, Math.min(map.graphemeLength, col + dc)),
+      );
+    get().inlineTagging.setCursorPosition([r, c]);
+  }
+  function pattern(changes: Map<number, number[]>) {
+    let lost = 0;
+    for (const [r, dots] of changes) {
+      lines()[r].attachments.tags?.values.forEach((col, c) => {
+        lost += Math.max(0, col.length - Math.abs(dots[c] ?? 0));
+      });
+    }
+    if (
+      lost &&
+      !window.confirm(
+        `Changing ${changes.size} patterns will remove ${lost} recorded taps. Continue?`,
+      )
+    )
+      return;
+    get().commitEdit("dot pattern", (doc) => {
+      for (const [r, dots] of changes) {
+        const line = doc.lines[r];
+        line.attachments.dots = { type: "number_array", values: [...dots] };
+        const marks = line.attachments.tags?.values;
+        if (marks) {
+          marks.forEach((col, c) => {
+            if (col.length > Math.abs(dots[c] ?? 0))
+              col.splice(Math.abs(dots[c] ?? 0));
+          });
+          syncMarkedLine(line);
+        }
+      }
+    });
+  }
+  function apply(r: number, dots: number[], all: boolean) {
+    const changes = new Map<number, number[]>([[r, dots]]);
+    if (all)
+      lines().forEach((line, i) => {
+        if (line.content === lines()[r].content) changes.set(i, dots);
+      });
+    pattern(changes);
+  }
+  function changeDot(kind: "add" | "remove" | "hold") {
+    const {
+      cursorPosition: [r, c],
+      autoApplyIdentical,
+    } = get().inlineTagging;
+    const line = lines()[r];
+    if (!line) return;
+    const dots = Array.from(
+      { length: line.content.length + 1 },
+      (_, i) => line.attachments.dots?.values[i] ?? 0,
+    );
+    dots[c] =
+      kind === "hold"
+        ? -1
+        : kind === "remove"
+          ? Math.max(0, dots[c] - 1)
+          : Math.max(1, Math.min(8, dots[c] + 1));
+    apply(r, dots, autoApplyIdentical);
+  }
+  function record(seconds: number, edge?: "down" | "up") {
+    const state = get();
+    const at = state.inlineTagging.dotCursorPosition;
+    const [row, column, tap] = at;
+    const line = lines()[row];
+    const count = line?.attachments.dots?.values[column];
+    if (!line || !count || tap >= Math.abs(count) || !Number.isFinite(seconds))
+      return;
+    const taps = line.attachments.tags?.values[column] ?? [];
+    if (tap > taps.length) {
+      relocate([row, column, taps.length]);
+      toast.info("Record the preceding tap first.");
+      return;
+    }
+    const ms = fileMs(seconds, offsetOf(state.lyrics));
+    if (!Number.isFinite(ms) || ms < 0) {
+      toast.error("Invalid lyric time. Check the offset.");
+      return;
+    }
+    if (previous !== state.lyrics) history.length = 0;
+    const next = edge ? moveSlot(lines(), at, "right") : at;
+    if (edge !== "up" || history.at(-1)?.at[0] !== row)
+      history.push({ at, before: line, anchor: seconds });
+    set((s) => {
+      const target = s.lyrics!.lines[row];
+      const tags = (target.attachments.tags ??= {
+        type: "number_2d_array",
+        values: [],
+      });
+      while (tags.values.length <= column) tags.values.push([]);
+      tags.values[column][tap] = ms / 1000;
+      syncMarkedLine(target);
+      s.inlineTagging.dotCursorPosition = next;
+      s.stamp.revision++;
+      s.undoLabel = undefined;
+    });
+    previous = get().lyrics;
+    get().debouncedGenerate();
+  }
+  function remove(selected: boolean, seek?: (time: number) => void, rate = 1) {
+    const state = get();
+    if (previous !== state.lyrics || selected) history.length = 0;
+    const last = history.pop();
+    let pos = last?.at ?? state.inlineTagging.dotCursorPosition;
+    if (!last && !selected) {
+      while (true) {
+        const left = moveSlot(lines(), pos, "left");
+        if (left === pos) return;
+        pos = left;
+        if (lines()[pos[0]].attachments.tags?.values[pos[1]]?.[pos[2]] != null)
+          break;
+      }
+    }
+    const [r, c, t] = pos;
+    const col = lines()[r]?.attachments.tags?.values[c];
+    if (col?.[t] == null) return;
+    if (!last && t !== col.length - 1) {
+      toast.info("Clear later taps in this column first.");
+      return;
+    }
+    const anchor =
+      last?.anchor ?? mediaSeconds(toMs(col[t]), offsetOf(state.lyrics));
+    set((s) => {
+      const doc = s.lyrics!;
+      if (last) {
+        doc.lines[r] = last.before;
+        const old = last.before.attachments.tags;
+        if (old && old.values.length <= c) {
+          doc.lines[r] = {
+            ...last.before,
+            attachments: {
+              ...last.before.attachments,
+              tags: {
+                ...old,
+                values: [
+                  ...old.values,
+                  ...Array.from(
+                    { length: c + 1 - old.values.length },
+                    (): number[] => [],
+                  ),
+                ],
+              },
+            },
+          };
+        }
+      } else {
+        const line = doc.lines[r];
+        line.attachments.tags!.values[c].pop();
+        syncMarkedLine(line);
+      }
+      s.inlineTagging.dotCursorPosition = pos;
+      s.stamp.revision++;
+      s.undoLabel = undefined;
+    });
+    previous = get().lyrics;
+    get().debouncedGenerate();
+    if (seek && Number.isFinite(anchor)) seek(Math.max(0, anchor - 3 * rate));
+  }
   return {
     inlineTagging: {
       cursorPosition: [0, 0],
       dotCursorPosition: [0, 0, 0],
-      currentLine: BLANK_LINE,
       autoApplyIdentical: true,
-      setCursorPosition: (position: [number, number]) =>
-        set(
-          (state) => {
-            state.inlineTagging.cursorPosition = position;
-          },
-          false,
-          "inlineTagging/setCursorPosition",
-        ),
-      setDotCursorPosition: (position: [number, number, number]) =>
-        set(
-          (state) => {
-            state.inlineTagging.dotCursorPosition = position;
-          },
-          false,
-          "inlineTagging/setDotCursorPosition",
-        ),
+      currentLine: {
+        indices: [],
+        start: Infinity,
+        end: -Infinity,
+        borderIndex: -Infinity,
+      },
       setCurrentLine(line) {
-        set(
-          (state) => {
-            state.inlineTagging.currentLine = line;
-          },
-          false,
-          "inlineTagging/setCurrentLine",
-        );
+        set((s) => {
+          s.inlineTagging.currentLine = line;
+        });
       },
-      moveCursorUp() {
-        set(
-          (state) => {
-            const [row, col] = state.inlineTagging.cursorPosition;
-            const lines = state.lyrics?.lines ?? [];
-            const nRow = Math.max(0, row - 1);
-            const rowCols = lines[nRow]?.content?.length ?? 0;
-            state.inlineTagging.cursorPosition = [nRow, Math.min(col, rowCols)];
-          },
-          false,
-          "inlineTagging/moveCursorUp",
-        );
+      setCursorPosition(position) {
+        preferred = undefined;
+        history.length = 0;
+        set((s) => {
+          s.inlineTagging.cursorPosition = position;
+          s.inlineTagging.dotCursorPosition = [...position, 0];
+        });
       },
-      moveCursorDown() {
-        set(
-          (state) => {
-            const [row, col] = state.inlineTagging.cursorPosition;
-            const lines = state.lyrics?.lines ?? [];
-            const nRow = Math.min(lines.length - 1, row + 1);
-            const rowCols = lines[nRow]?.content?.length ?? 0;
-            state.inlineTagging.cursorPosition = [nRow, Math.min(col, rowCols)];
-          },
-          false,
-          "inlineTagging/moveCursorDown",
-        );
-      },
-      moveCursorLeft() {
-        set(
-          (state) => {
-            const [row, col] = state.inlineTagging.cursorPosition;
-            if (col === 0 && row > 0) {
-              const lines = state.lyrics?.lines ?? [];
-              state.inlineTagging.cursorPosition = [
-                row - 1,
-                lines[row - 1]?.content?.length ?? 0,
-              ];
-            } else if (col === 0 && row === 0) {
-              return;
-            } else {
-              state.inlineTagging.cursorPosition = [row, col - 1];
-            }
-          },
-          false,
-          "inlineTagging/moveCursorLeft",
-        );
-      },
-      moveCursorRight() {
-        set(
-          (state) => {
-            const [row, col] = state.inlineTagging.cursorPosition;
-            const lines = state.lyrics?.lines ?? [];
-            const rowCols = lines[row]?.content?.length ?? 0;
-            if (col + 1 > rowCols && row + 1 < lines.length) {
-              state.inlineTagging.cursorPosition = [row + 1, 0];
-            } else if (col + 1 > rowCols && row + 1 >= lines.length) {
-              return;
-            } else {
-              state.inlineTagging.cursorPosition = [row, col + 1];
-            }
-          },
-          false,
-          "inlineTagging/moveCursorRight",
-        );
-      },
-
-      moveDotCursorUp() {
-        set(
-          (state) => {
-            const prev = state.inlineTagging.dotCursorPosition;
-            let row = prev[0];
-            let col = prev[1];
-            const lines = state.lyrics?.lines ?? [];
-            row = Math.max(0, row - 1);
-            const colLen = getRowDots(lines, row)?.length ?? 1;
-            col = Math.min(col, colLen - 1);
-            while ((getRowDots(lines, row)?.[col] ?? 0) === 0) {
-              if (col > 0) {
-                col -= 1;
-              } else if (col === 0 && row > 0) {
-                row -= 1;
-                const len = getRowDots(lines, row)?.length ?? 1;
-                col = len - 1;
-              } else {
-                break;
-              }
-            }
-            if ((getRowDots(lines, row)?.[col] ?? 0) === 0) {
-              return;
-            }
-            state.inlineTagging.dotCursorPosition = [row, col, 0];
-          },
-          false,
-          "inlineTagging/moveDotCursorUp",
-        );
-      },
-      moveDotCursorDown() {
-        set(
-          (state) => {
-            const prev = state.inlineTagging.dotCursorPosition;
-            let row = prev[0];
-            let col = prev[1];
-            const lines = state.lyrics?.lines ?? [];
-            row = Math.min(lines.length - 1, row + 1);
-            const colLen = getRowDots(lines, row)?.length ?? 1;
-            col = Math.min(col, colLen - 1);
-            while ((getRowDots(lines, row)?.[col] ?? 0) === 0) {
-              if (col + 1 < (getRowDots(lines, row)?.length ?? 0)) {
-                col += 1;
-              } else if (
-                col + 1 >= (getRowDots(lines, row)?.length ?? 0) &&
-                row + 1 < lines.length
-              ) {
-                row += 1;
-                col = 0;
-              } else {
-                break;
-              }
-            }
-            if ((getRowDots(lines, row)?.[col] ?? 0) === 0) {
-              return;
-            }
-            state.inlineTagging.dotCursorPosition = [row, col, 0];
-          },
-          false,
-          "inlineTagging/moveDotCursorDown",
-        );
-      },
-      moveDotCursorLeft() {
-        set(
-          (state) => {
-            const prev = state.inlineTagging.dotCursorPosition;
-            let [row, column, dot] = prev;
-            const lines = state.lyrics?.lines ?? [];
-            if (dot > 0) {
-              state.inlineTagging.dotCursorPosition = [row, column, dot - 1];
-              return;
-            }
-            column -= 1;
-            while ((getRowDots(lines, row)?.[column] ?? 0) === 0) {
-              if (column > 0) {
-                column -= 1;
-              } else if (column <= 0 && row > 0) {
-                row -= 1;
-                const len = getRowDots(lines, row)?.length ?? 1;
-                column = len - 1;
-              } else {
-                break;
-              }
-            }
-            if ((getRowDots(lines, row)?.[column] ?? 0) === 0) {
-              return;
-            }
-            dot = Math.max(0, (getRowDots(lines, row)?.[column] ?? 1) - 1);
-            state.inlineTagging.dotCursorPosition = [row, column, dot];
-          },
-          false,
-          "inlineTagging/moveDotCursorLeft",
-        );
-      },
-      moveDotCursorRight() {
-        set(
-          (state) => {
-            const prev = state.inlineTagging.dotCursorPosition;
-            // eslint-disable-next-line prefer-const
-            let [row, column, dot] = prev;
-            const lines = state.lyrics?.lines ?? [];
-            const dotCount = getRowDots(lines, row)?.[column] ?? 0;
-            if (dot + 1 < dotCount) {
-              state.inlineTagging.dotCursorPosition = [row, column, dot + 1];
-              return;
-            }
-            column += 1;
-            while ((getRowDots(lines, row)?.[column] ?? 0) === 0) {
-              const colLen = getRowDots(lines, row)?.length ?? 0;
-              if (column + 1 < colLen) {
-                column += 1;
-              } else if (column + 1 >= colLen && row + 1 < lines.length) {
-                row += 1;
-                column = 0;
-              } else {
-                break;
-              }
-            }
-            if ((getRowDots(lines, row)?.[column] ?? 0) === 0) {
-              return;
-            }
-            state.inlineTagging.dotCursorPosition = [row, column, 0];
-          },
-          false,
-          "inlineTagging/moveDotCursorRight",
-        );
-      },
-      setDot() {
-        set(
-          (state) => {
-            const {
-              cursorPosition: [row, column],
-            } = state.inlineTagging;
-            const line = state.lyrics?.lines[row];
-            if (!line) {
-              return;
-            }
-            if (!line.attachments) {
-              line.attachments = {};
-            }
-            if (!line.attachments[DOTS]) {
-              line.attachments[DOTS] = {
-                type: "number_array",
-                values: [],
-              };
-            }
-            const dots = line.attachments[DOTS].values;
-            if (!Array.isArray(dots)) {
-              line.attachments[DOTS].values = [];
-            }
-            dots[column] = Math.max(1, Math.min(8, (dots[column] ?? 0) + 1));
-          },
-          false,
-          "inlineTagging/setDot",
-        );
-        const state = get();
-        if (state.inlineTagging.autoApplyIdentical) {
-          state.inlineTagging.applyMarksToIdenticalLines(
-            state.inlineTagging.cursorPosition[0],
-          );
-        }
-        state.generate();
-      },
-      setHoldDot: () => {
-        set(
-          (state) => {
-            const {
-              cursorPosition: [row, column],
-            } = state.inlineTagging;
-            const line = state.lyrics?.lines[row];
-            if (!line) {
-              return;
-            }
-            if (!line.attachments) {
-              line.attachments = {};
-            }
-            if (!line.attachments[DOTS]) {
-              line.attachments[DOTS] = {
-                type: "number_array",
-                values: [],
-              };
-            }
-            const dots = line.attachments[DOTS].values;
-            if (!Array.isArray(dots)) {
-              line.attachments[DOTS].values = [];
-            }
-            dots[column] = -1;
-          },
-          false,
-          "inlineTagging/setHoldDot",
-        );
-        const state = get();
-        if (state.inlineTagging.autoApplyIdentical) {
-          state.inlineTagging.applyMarksToIdenticalLines(
-            state.inlineTagging.cursorPosition[0],
-          );
-        }
-        state.generate();
-      },
-      dropDot: () => {
-        set(
-          (state) => {
-            const {
-              cursorPosition: [row, column],
-            } = state.inlineTagging;
-            const line = state.lyrics?.lines[row];
-            if (!line) {
-              return;
-            }
-            if (!line.attachments) {
-              line.attachments = {};
-            }
-            if (!line.attachments[DOTS]) {
-              line.attachments[DOTS] = {
-                type: "number_array",
-                values: [],
-              };
-            }
-            const dots = line.attachments[DOTS].values;
-            if (!Array.isArray(dots)) {
-              line.attachments[DOTS].values = [];
-            }
-            dots[column] = Math.max((dots[column] ?? 1) - 1, 0);
-          },
-          false,
-          "inlineTagging/dropDot",
-        );
-        const state = get();
-        if (state.inlineTagging.autoApplyIdentical) {
-          state.inlineTagging.applyMarksToIdenticalLines(
-            state.inlineTagging.cursorPosition[0],
-          );
-        }
-        state.generate();
-      },
-      setMark(time) {
-        set(
-          (state) => {
-            const {
-              dotCursorPosition: [row, column, dot],
-            } = state.inlineTagging;
-            const line = state.lyrics?.lines[row];
-            if (!line) {
-              return;
-            }
-            if (!line.attachments) {
-              line.attachments = {};
-            }
-            if (!Array.isArray(line.attachments[TAGS]?.values)) {
-              line.attachments[TAGS] = {
-                type: "number_2d_array",
-                values: [],
-              };
-            }
-            const tags = line.attachments[TAGS].values;
-            // LRCX represents skipped characters as empty columns. Immer can
-            // turn sparse array holes into undefined when copying a draft.
-            while (tags.length <= column) tags.push([]);
-            const mark = Math.max(0, time + KEY_PRESS_OFFSET_SEC);
-            tags[column][dot] = mark;
-            if (dot === 0) syncMarkedLine(line);
-          },
-          false,
-          "inlineTagging/setMark",
-        );
-        get().debouncedGenerate();
-      },
-      dropMark(seek) {
-        const {
-          dotCursorPosition: [row, column],
-        } = get().inlineTagging;
-        const line = get().lyrics?.lines[row];
-        if (!line?.attachments?.[TAGS]?.values?.[column]?.length) {
-          get().inlineTagging.moveDotCursorLeft();
-        }
-        set(
-          (state) => {
-            const {
-              dotCursorPosition: [row, column],
-            } = state.inlineTagging;
-            const line = state.lyrics?.lines[row];
-            if (!line) {
-              return;
-            }
-            const tags = line.attachments?.[TAGS]?.values;
-            if (tags?.[column]) tags[column] = [];
-            if (tags) syncMarkedLine(line);
-            state.inlineTagging.dotCursorPosition[2] = 0;
-          },
-          false,
-          "inlineTagging/dropMark",
-        );
-        get().inlineTagging.moveDotCursorLeft();
-        if (seek) {
-          const {
-            inlineTagging: {
-              dotCursorPosition: [newRow, newCol],
-            },
-            lyrics,
-          } = get();
-          const time =
-            lyrics?.lines[newRow]?.attachments?.[TAGS]?.values?.[newCol]?.[0];
-          if (time) {
-            seek(Math.max(0, time - 3));
-          }
-        }
-        get().debouncedGenerate();
-      },
+      setDotCursorPosition: relocate,
+      moveCursorUp: () => moveText(-1, 0),
+      moveCursorDown: () => moveText(1, 0),
+      moveCursorLeft: () => moveText(0, -1),
+      moveCursorRight: () => moveText(0, 1),
+      moveDotCursorUp: () => navigate("up"),
+      moveDotCursorDown: () => navigate("down"),
+      moveDotCursorLeft: () => navigate("left"),
+      moveDotCursorRight: () => navigate("right"),
+      setDot: () => changeDot("add"),
+      setHoldDot: () => changeDot("hold"),
+      dropDot: () => changeDot("remove"),
+      setMark: (time) => record(Math.max(0, time - 0.2)),
+      recordEdge: record,
+      dropMark: (seek, rate) => remove(false, seek, rate),
+      clearTap: () => remove(true),
       populateDotsAndMarks() {
         get().flushPendingEdits();
-        set(
-          (state) => {
-            state.lyrics?.lines.forEach((line) => {
-              if (
-                line.attachments?.[TIME_TAG]?.tags?.length &&
-                (!line.attachments?.[DOTS]?.values?.some((v) => v) ||
-                  !line.attachments?.[TAGS]?.values?.some((v) =>
-                    v?.some((t) => t),
-                  ))
-              ) {
-                const timeTags = line.attachments[TIME_TAG].tags;
-                const contentSize = [...line.content].length;
-                if (!line.attachments) {
-                  line.attachments = {};
-                }
-                if (!line.attachments[DOTS]) {
-                  line.attachments[DOTS] = {
-                    type: "number_array",
-                    values: [],
-                  };
-                }
-                const dotsAttachment = line.attachments[DOTS];
-                if (!dotsAttachment.values.some((v) => v)) {
-                  dotsAttachment.values = new Array(contentSize + 1).fill(0);
-                  timeTags.forEach((tag, idx) => {
-                    const index = Math.min(
-                      Math.max(0, tag.index),
-                      dotsAttachment.values.length,
-                    );
-                    dotsAttachment.values[index] =
-                      idx < timeTags.length - 1 ? 1 : -1;
-                  });
-                }
-                if (!line.attachments[TAGS]) {
-                  line.attachments[TAGS] = {
-                    type: "number_2d_array",
-                    values: [],
-                  };
-                }
-                const tagsAttachment = line.attachments[TAGS];
-                if (!tagsAttachment.values) {
-                  tagsAttachment.values = [];
-                }
-                if (!tagsAttachment.values.some((v) => v?.some((t) => t))) {
-                  tagsAttachment.values = new Array(contentSize + 1)
-                    .fill(0)
-                    .map((): number[] => []);
-                  timeTags.forEach((tag) => {
-                    const index = Math.min(
-                      Math.max(0, tag.index),
-                      tagsAttachment.values.length,
-                    );
-                    const tagValues = tagsAttachment.values[index];
-                    if (!tagValues) return;
-                    tagValues[0] =
-                      (isNaN(line.position) ? 0 : line.position) + tag.timeTag;
-                  });
-                }
-              }
-            });
-          },
-          false,
-          "inlineTagging/populateDotsAndMarks",
-        );
+        set((s) => {
+          s.lyrics?.lines.forEach(importMarks);
+        });
         get().acceptProjection();
       },
-      applyMarksToIdenticalLines(index: number) {
-        set(
-          (state) => {
-            const { lyrics } = state;
-            if (!lyrics) return;
-            const line = lyrics.lines[index];
-            if (!line) return;
-            const dots = line.attachments?.[DOTS];
-
-            for (let i = 0; i < lyrics.lines.length; i++) {
-              const nextLine = lyrics.lines[i];
-              if (
-                nextLine.content === line.content &&
-                (nextLine.attachments?.[DOTS]?.values?.length !==
-                  dots?.values?.length ||
-                  !(
-                    dots?.values?.every(
-                      (v, idx) =>
-                        v === nextLine.attachments?.[DOTS]?.values[idx],
-                    ) ?? false
-                  ))
-              ) {
-                nextLine.attachments[DOTS] = dots;
-              }
-            }
-          },
-          false,
-          "inlineTagging/applyMarksToIdenticalLines",
-        );
-        get().generate();
+      applyMarksToIdenticalLines(index) {
+        const dots = lines()[index]?.attachments.dots?.values;
+        if (!dots?.some(Boolean)) {
+          toast.info("No dots to copy.");
+          return;
+        }
+        apply(index, dots, true);
       },
       setDots(dots) {
-        set(
-          (state) => {
-            const { lyrics } = state;
-            if (!lyrics) return;
-            lyrics.lines.forEach((line, idx) => {
-              if (!line.attachments) {
-                line.attachments = {};
-              }
-              if (!line.attachments[DOTS]) {
-                line.attachments[DOTS] = {
-                  type: "number_array",
-                  values: [],
-                };
-              }
-              line.attachments[DOTS].values = dots[idx];
-            });
-          },
-          false,
-          "inlineTagging/setDots",
-        );
-        get().generate();
+        if (dots.length !== lines().length) {
+          toast.error("The lyric rows changed.");
+          return;
+        }
+        pattern(new Map(dots.map((row, i) => [i, row])));
       },
       setAutoApplyIdentical(value) {
-        set(
-          (state) => {
-            state.inlineTagging.autoApplyIdentical = value;
-          },
-          false,
-          "inlineTagging/setAutoApplyIdentical",
-        );
+        set((s) => {
+          s.inlineTagging.autoApplyIdentical = value;
+        });
       },
     },
   };

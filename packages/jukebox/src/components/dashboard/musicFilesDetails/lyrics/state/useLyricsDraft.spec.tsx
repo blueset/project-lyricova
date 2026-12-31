@@ -126,6 +126,10 @@ describe("useLyricsDraft", () => {
       state.inlineTagging.setDotCursorPosition([0, 3, 0]);
       state.inlineTagging.dropMark();
       state.flushPendingEdits();
+      expect(useLyricsStore.getState().inlineTagging.dotCursorPosition).toEqual(
+        [0, 3, 0],
+      );
+      state.inlineTagging.setDotCursorPosition([0, 0, 0]);
       state.inlineTagging.setMark(0.1);
       state.flushPendingEdits();
       state.inlineTagging.moveDotCursorRight();

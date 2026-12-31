@@ -144,7 +144,9 @@ export interface InlineTaggingSlice {
     setHoldDot: () => void;
     dropDot: () => void;
     setMark: (time: number) => void;
-    dropMark: (seek?: (time: number) => void) => void;
+    recordEdge: (seconds: number, edge: "down" | "up") => void;
+    clearTap: () => void;
+    dropMark: (seek?: (time: number) => void, rate?: number) => void;
     populateDotsAndMarks: () => void;
     applyMarksToIdenticalLines: (index: number) => void;
     setDots: (dots: number[][]) => void;
