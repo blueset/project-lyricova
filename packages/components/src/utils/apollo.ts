@@ -86,5 +86,8 @@ const link = (() => {
 
 export default new ApolloClient({
   link,
-  cache: new InMemoryCache(),
+  // Entry IDs are provider-local; two songs can have the same numeric lyric ID.
+  cache: new InMemoryCache({
+    typePolicies: { VocaDBLyricsEntry: { keyFields: false } },
+  }),
 });

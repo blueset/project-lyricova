@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
+import { useMediaHandoff } from "../useEditorTransport";
 import { toast } from "sonner";
 import { useApolloClient } from "@apollo/client/react";
 import EditFuriganaLine from "./EditFuriganaLine";
 import { FuriganaLineButton } from "./FuriganaLineButton";
 import { CheckSquare, Scissors, Wand2 } from "lucide-react";
 import { FURIGANA_WORDS_QUERY, useFuriganaWords } from "./useFuriganaWords";
-import { useVocaDbRomaji } from "./useVocaDbRomaji";
+import { useVocaDbLyrics } from "../useVocaDbLyrics";
+import { VocaDbLyricsStatus } from "../VocaDbLyricsStatus";
 import { ReadingPicker, type PickerTarget } from "./ReadingPicker";
 import { settleDisputes } from "./wordReadings";
 import { ApplyAllFurigana } from "./ApplyAllFurigana";
@@ -43,6 +45,8 @@ interface Props {
 }
 
 export default function EditFurigana({ fileId, songId }: Props) {
+  const playerRef = useRef<HTMLAudioElement>(null);
+  useMediaHandoff(playerRef);
   const {
     lyricsLineCount,
     lyricsText,
@@ -65,7 +69,10 @@ export default function EditFurigana({ fileId, songId }: Props) {
     })),
   );
   const apolloClient = useApolloClient();
-  const vocaDbRomaji = useVocaDbRomaji(songId ?? 0);
+  const provider = useVocaDbLyrics(songId);
+  const vocaDbRomaji =
+    provider.snapshot?.entries.find((e) => e.translationType === "Romanized")
+      ?.value ?? "";
   useEffect(() => {
     setVocaDbRomaji(vocaDbRomaji);
   }, [vocaDbRomaji, setVocaDbRomaji]);
@@ -199,7 +206,13 @@ export default function EditFurigana({ fileId, songId }: Props) {
   return (
     <div className="gap-4 grid grid-cols-1 sm:grid-cols-12">
       <div className="top-0 left-0 z-10 sticky col-span-full">
-        <audio className="w-full" src={`/api/files/${fileId}/file`} controls />
+        <audio
+          ref={playerRef}
+          className="w-full"
+          src={`/api/files/${fileId}/file`}
+          controls
+        />
+        {!!songId && <VocaDbLyricsStatus {...provider} />}
         {cuts && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
             {cuts.summary} · Lines:{" "}

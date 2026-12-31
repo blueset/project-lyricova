@@ -10,6 +10,10 @@ import type {
 import { LyricsProviderManager, LyricsSearchRequest } from "lyrics-kit/service";
 import type { Lyrics, LyricsMetadata } from "lyrics-kit/core";
 import { GraphQLError } from "graphql";
+import {
+  providerLyrics,
+  type ProviderSnapshot,
+} from "../../../utils/vocaDbLyrics.js";
 import _ from "lodash";
 import { builder } from "../builder.js";
 import { pubsub, TOPIC_LYRICS_KIT_RESULT } from "../pubsub.js";
@@ -88,6 +92,41 @@ VocaDBLyricsEntryRef.implement({
     }),
   }),
 });
+
+const snapshotRef = builder.objectRef<ProviderSnapshot>("VocaDBLyricsSnapshot");
+snapshotRef.implement({
+  fields: (t) => ({
+    requestedId: t.exposeInt("requestedId"),
+    provider: t.exposeString("provider"),
+    sourceId: t.exposeInt("sourceId"),
+    fromOriginal: t.exposeBoolean("fromOriginal"),
+    checkedAt: t.field({
+      type: "Timestamp",
+      nullable: true,
+      resolve: (s) => s.checkedAt,
+    }),
+    entries: t.field({
+      type: [VocaDBLyricsEntryRef],
+      resolve: (s) => s.entries,
+    }),
+  }),
+});
+builder.queryField("vocaDBLyricsSnapshot", (t) =>
+  t.field({
+    type: snapshotRef,
+    authScopes: { admin: true },
+    args: { id: t.arg.int() },
+    resolve: (_, args) => providerLyrics(args.id, false),
+  }),
+);
+builder.mutationField("refreshVocaDBLyrics", (t) =>
+  t.field({
+    type: snapshotRef,
+    authScopes: { admin: true },
+    args: { id: t.arg.int() },
+    resolve: (_, args) => providerLyrics(args.id, true),
+  }),
+);
 
 interface LyricsKitLyricsEntry {
   lyrics: string;

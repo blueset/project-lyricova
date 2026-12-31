@@ -1,5 +1,6 @@
 import { useCallback } from "react";
-import { useQuery } from "@apollo/client/react";
+import { useVocaDbLyrics } from "../useVocaDbLyrics";
+import { VocaDbLyricsStatus } from "../VocaDbLyricsStatus";
 import { Link } from "@lyricova/components";
 import { Button } from "@lyricova/components/components/ui/button";
 import {
@@ -18,20 +19,6 @@ import {
 } from "@lyricova/components/components/ui/tooltip";
 import { toast } from "sonner";
 import { Copy } from "lucide-react";
-import { graphql } from "@lyricova/components/gql";
-
-const VOCADB_LYRICS_QUERY = graphql(`
-  query VocaDbLyricsDialogLyrics($id: Int!) {
-    vocaDBLyrics(id: $id) {
-      id
-      translationType
-      cultureCodes
-      source
-      url
-      value
-    }
-  }
-`);
 
 interface Props {
   isOpen: boolean;
@@ -48,10 +35,7 @@ export default function VocaDBLyricsDialog({
     toggleOpen(false);
   }, [toggleOpen]);
 
-  const query = useQuery(VOCADB_LYRICS_QUERY, {
-    variables: { id: songId ?? 0 },
-    skip: !isOpen || !songId, // Skip query if dialog is not open or songId is missing
-  });
+  const query = useVocaDbLyrics(songId, isOpen);
 
   const copyText = useCallback(
     (text?: string | null) => async () => {
@@ -70,17 +54,17 @@ export default function VocaDBLyricsDialog({
   );
 
   let content = <DialogDescription>Loading...</DialogDescription>;
-  if (query.error) {
+  if (query.error && !query.snapshot) {
     content = (
       <DialogDescription className="text-destructive-foreground">
         Error occurred while loading lyrics: {`${query.error}`}
       </DialogDescription>
     );
-  } else if (query.data) {
-    if (query.data.vocaDBLyrics.length < 1) {
+  } else if (query.snapshot) {
+    if (query.snapshot.entries.length < 1) {
       content = (
         <DialogDescription>
-          No lyrics found form VocaDB.{" "}
+          No lyrics found from the provider.{" "}
           {songId && (
             <Link
               href={`https://vocadb.net/S/${songId}`}
@@ -96,7 +80,7 @@ export default function VocaDBLyricsDialog({
     } else {
       content = (
         <div className="space-y-4 max-h-96 overflow-y-auto pb-0.5">
-          {query.data.vocaDBLyrics.map((v) => (
+          {query.snapshot.entries.map((v) => (
             <div
               key={v.id}
               className="flex items-center justify-between p-2 border rounded"
@@ -152,6 +136,7 @@ export default function VocaDBLyricsDialog({
       <DialogContent className="sm:max-w-[625px] grid-rows-[auto_1fr_auto]">
         <DialogHeader>
           <DialogTitle>Retrieve lyrics from VocaDB</DialogTitle>
+          <VocaDbLyricsStatus {...query} />
         </DialogHeader>
         {content}
         <DialogFooter>

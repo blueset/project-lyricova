@@ -70,10 +70,12 @@ function edit(lines: string[], romanized = "") {
   useQuery.mockReturnValue({
     data: {
       transliterate: { furiganaWords: lines.map(() => [tomorrow]) },
-      vocaDBLyrics: [
-        { translationType: "Original", value: "" },
-        { translationType: "Romanized", value: romanized },
-      ],
+      vocaDBLyricsSnapshot: {
+        entries: [
+          { translationType: "Original", value: "" },
+          { translationType: "Romanized", value: romanized },
+        ],
+      },
     },
   });
   render(<EditFurigana fileId={1} songId={2} />);

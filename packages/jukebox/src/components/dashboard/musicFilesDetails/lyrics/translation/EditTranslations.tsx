@@ -1,37 +1,21 @@
-import { useQuery } from "@apollo/client/react";
+import { useVocaDbLyrics } from "../useVocaDbLyrics";
+import { VocaDbLyricsStatus } from "../VocaDbLyricsStatus";
 import LanguagePicker from "./LanguagePicker";
 import LyricsTools from "./LyricsTools";
 import VocaDBTranslationImport from "./VocaDBTranslationImport";
 import TranslationPreview from "./TranslationPreview";
 import TranslationTextarea from "./TranslationTextarea";
-import { graphql } from "@lyricova/components/gql";
-
-const VOCADB_LYRICS_QUERY = graphql(`
-  query EditTranslationsVocaDbLyrics($id: Int!) {
-    vocaDBLyrics(id: $id) {
-      id
-      translationType
-      cultureCodes
-      source
-      url
-      value
-    }
-  }
-`);
 
 interface Props {
   songId?: number;
 }
 
 export default function EditTranslations({ songId }: Props) {
-  const { data: vocaDBTranslationsData } = useQuery(VOCADB_LYRICS_QUERY, {
-    variables: { id: songId ?? 0 },
-    skip: !songId,
-  });
+  const provider = useVocaDbLyrics(songId);
 
-  const vocaDBTranslations = (
-    vocaDBTranslationsData?.vocaDBLyrics || []
-  ).filter((translation) => translation.translationType === "Translation");
+  const vocaDBTranslations = (provider.snapshot?.entries || []).filter(
+    (translation) => translation.translationType === "Translation",
+  );
 
   return (
     <div className="gap-4 grid grid-cols-1 md:grid-cols-2">
@@ -39,6 +23,7 @@ export default function EditTranslations({ songId }: Props) {
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-4">
             <LanguagePicker />
+            {!!songId && <VocaDbLyricsStatus {...provider} />}
             <div className="flex flex-row">
               <LyricsTools />
             </div>

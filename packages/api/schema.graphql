@@ -529,6 +529,7 @@ type Mutation {
   newSong(data: SongInput!): Song!
   newTag(data: NewTagInput!): Tag!
   pulseEntry(id: Float!): Entry!
+  refreshVocaDBLyrics(id: Int!): VocaDBLyricsSnapshot!
   removeFileFromPlaylist(fileId: Int!, slug: String!): Playlist!
 
   """Remove one lyric sidecar without modifying the audio file."""
@@ -747,6 +748,7 @@ type Query {
   translationAlignment(original: String!, translation: String!): String!
   transliterate(furigana: [[FuriganaLabel!]!]! = [], text: String!): TransliterationResult!
   vocaDBLyrics(id: Int!): [VocaDBLyricsEntry!]!
+  vocaDBLyricsSnapshot(id: Int!): VocaDBLyricsSnapshot!
   youtubeDlGetInfo(url: String!): JSONObject!
 }
 
@@ -956,6 +958,15 @@ type VocaDBLyricsEntry {
 
   """Lyrics content."""
   value: String
+}
+
+type VocaDBLyricsSnapshot {
+  checkedAt: Timestamp
+  entries: [VocaDBLyricsEntry!]!
+  fromOriginal: Boolean!
+  provider: String!
+  requestedId: Int!
+  sourceId: Int!
 }
 
 input YouTubeDlDownloadOptions {
