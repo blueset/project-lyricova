@@ -70,7 +70,7 @@ export interface TranslationSlice {
     textareaValue: string;
     languages: (string | undefined)[];
     setSelectedLanguage: (language?: string) => void;
-    setTextareaValue: (value: string) => void;
+    setTextareaValue: (value: string, confirmed?: boolean) => void;
     renameSelectedLanguage: (newName: string) => void;
     removeLanguageByIndex: (index: number) => void;
     fixQuotes: () => void;
@@ -107,8 +107,8 @@ export interface FuriganaSlice {
 
 export interface RoleSlice {
   role: {
-    selectedLines: number[];
-    setSelectedLines: (lines: number[]) => void;
+    selectedLines: RowId[];
+    setSelectedLines: (lines: RowId[]) => void;
     setRoleByIndex: (index: number | number[], role: number) => void;
     setMinorByIndex: (index: number | number[], minor: boolean) => void;
     setRoleOfSelectedLines: (role: number) => void;

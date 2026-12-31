@@ -53,6 +53,9 @@ function replaceEditorContent(content: LyricsDraftContent): void {
     pendingTiming: [],
     removals: content.removals ?? [],
   });
+  for (const language of Object.keys(content.pendingTranslations ?? {})) {
+    useLyricsStore.getState().translations.setSelectedLanguage(language);
+  }
 }
 
 function currentEditorContent(flush = true): LyricsDraftContent {

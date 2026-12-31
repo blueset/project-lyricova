@@ -11,6 +11,7 @@ import { useLyricsStore } from "./state/editorState";
 import { useShallow } from "zustand/shallow";
 
 const RowItem = memo(function RowItem({ idx }: { idx: number }) {
+  const multiple = useLyricsStore((s) => s.role.selectedLines.length > 1);
   const {
     lineContent,
     lineRole,
@@ -23,10 +24,11 @@ const RowItem = memo(function RowItem({ idx }: { idx: number }) {
     setMinorOfSelectedLines,
   } = useLyricsStore(
     useShallow((state) => ({
-      lineContent: state.lyrics?.lines[idx].content,
-      lineRole: state.lyrics?.lines[idx].attachments[METADATA_ROLE]?.text,
-      lineMinor: state.lyrics?.lines[idx].attachments[METADATA_MINOR]?.text,
-      selected: state.role.selectedLines.includes(idx),
+      lineContent: state.lyrics?.lines[idx]?.content,
+      lineRole: state.lyrics?.lines[idx]?.attachments[METADATA_ROLE]?.text,
+      lineMinor:
+        state.lyrics?.lines[idx]?.attachments[METADATA_MINOR]?.text === "1",
+      selected: state.role.selectedLines.includes(state.rowIds[idx]),
       setSelectedLines: state.role.setSelectedLines,
       setRoleByIndex: state.role.setRoleByIndex,
       setMinorByIndex: state.role.setMinorByIndex,
@@ -42,7 +44,10 @@ const RowItem = memo(function RowItem({ idx }: { idx: number }) {
       );
       const shiftKey = event.shiftKey;
       const ctrlCmdKey = event.ctrlKey || event.metaKey;
-      const prevSelectedLines = useLyricsStore.getState().role.selectedLines;
+      const { rowIds, role } = useLyricsStore.getState();
+      const prevSelectedLines = role.selectedLines
+        .map((id) => rowIds.indexOf(id))
+        .filter((i) => i >= 0);
       let newSelectedLines: number[] = [];
       if (ctrlCmdKey) {
         if (prevSelectedLines.includes(index)) {
@@ -71,36 +76,33 @@ const RowItem = memo(function RowItem({ idx }: { idx: number }) {
       } else {
         newSelectedLines = [index];
       }
-      setSelectedLines(newSelectedLines);
+      setSelectedLines(newSelectedLines.map((i) => rowIds[i]));
     },
     [setSelectedLines],
   );
 
   const handleRoleChangeInternal = useCallback(
     (value: string) => {
-      const selected = useLyricsStore
-        .getState()
-        .role.selectedLines.includes(idx);
+      if (!value) return;
       if (selected) {
         setRoleOfSelectedLines(parseInt(value) || 0);
       } else {
         setRoleByIndex(idx, parseInt(value) || 0);
       }
     },
-    [idx, setRoleByIndex, setRoleOfSelectedLines],
+    [idx, selected, setRoleByIndex, setRoleOfSelectedLines],
   );
 
   const handleMinorChangeInternal = useCallback(() => {
     const pressed =
       useLyricsStore.getState().lyrics?.lines[idx].attachments[METADATA_MINOR]
         ?.text === "1";
-    const selected = useLyricsStore.getState().role.selectedLines.includes(idx);
     if (selected) {
       setMinorOfSelectedLines(!pressed);
     } else {
       setMinorByIndex(idx, !pressed);
     }
-  }, [idx, setMinorOfSelectedLines, setMinorByIndex]);
+  }, [idx, selected, setMinorOfSelectedLines, setMinorByIndex]);
 
   return (
     <div className="relative">
@@ -143,7 +145,8 @@ const RowItem = memo(function RowItem({ idx }: { idx: number }) {
             "py-0 px-2 h-auto",
             lineMinor && "bg-secondary text-secondary-foreground",
           )}
-          pressed={lineMinor === "1"}
+          pressed={lineMinor}
+          disabled={selected && multiple}
           onClick={handleMinorChangeInternal}
         >
           {lineMinor ? "Min" : "Maj"}
@@ -158,6 +161,18 @@ interface Props {
 }
 
 export default function Roles({ fileId }: Props) {
+  const role = useLyricsStore((s) => s.role);
+  const selected = useLyricsStore(
+    useShallow((s) =>
+      s.role.selectedLines.map((id) => s.lyrics?.lines[s.rowIds.indexOf(id)]),
+    ),
+  );
+  const minors = new Set(
+    selected.map((line) => line?.attachments[METADATA_MINOR]?.text === "1"),
+  );
+  const singers = new Set(
+    selected.map((line) => line?.attachments[METADATA_ROLE]?.text ?? "0"),
+  );
   const { linesCount } = useLyricsStore(
     useShallow((state) => ({
       linesCount: state.lyrics?.lines.length ?? 0,
@@ -170,6 +185,32 @@ export default function Roles({ fileId }: Props) {
         className="sticky top-0.5 left-0 z-10" // Adjusted top slightly
       >
         <audio className="w-full" src={`/api/files/${fileId}/file`} controls />
+        {selected.length > 0 && (
+          <div className="flex items-center gap-2">
+            {selected.length} selected · Role{" "}
+            {singers.size > 1 ? "mixed" : [...singers][0]} ·{" "}
+            {minors.size > 1 ? "mixed" : minors.has(true) ? "minor" : "major"}
+            <Button
+              size="sm"
+              onClick={() => role.setMinorOfSelectedLines(false)}
+            >
+              Major
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => role.setMinorOfSelectedLines(true)}
+            >
+              Minor
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => role.setSelectedLines([])}
+            >
+              Clear selection
+            </Button>
+          </div>
+        )}
       </div>
       <div>
         <div className="flex flex-col">

@@ -7,88 +7,43 @@ export const createRoleSlice: StateCreator<
   [["zustand/immer", never], ["zustand/devtools", never]],
   [],
   RoleSlice
-> = (set, get, _api) => {
+> = (set, get) => {
+  function selected() {
+    const { rowIds, role } = get();
+    return role.selectedLines
+      .map((id) => rowIds.indexOf(id))
+      .filter((i) => i >= 0);
+  }
+  function apply(
+    index: number | number[],
+    tag: typeof METADATA_MINOR | typeof METADATA_ROLE,
+    value: number,
+  ) {
+    const indices = Array.isArray(index) ? index : [index];
+    if (!indices.length || !get().lyrics) return;
+    get().commitEdit("singer settings", (doc) => {
+      for (const i of indices) {
+        const line = doc.lines[i];
+        if (!line) continue;
+        if (value)
+          line.attachments[tag] = { type: "plain_text", text: String(value) };
+        else delete line.attachments[tag];
+      }
+    });
+  }
   return {
     role: {
       selectedLines: [],
-      setSelectedLines: (lines: number[]) => {
-        set(
-          (state) => {
-            state.role.selectedLines = lines;
-          },
-          false,
-          "role/setSelectedLines",
-        );
+      setSelectedLines(lines) {
+        set((s) => {
+          s.role.selectedLines = lines;
+        });
       },
-      setRoleByIndex(index, role) {
-        set(
-          (state) => {
-            const { lyrics } = state;
-            if (!lyrics) return;
-            if (!Array.isArray(index)) {
-              index = [index];
-            }
-            index.forEach((index) => {
-              const line = lyrics.lines[index];
-              if (!line) return;
-              if (role) {
-                line.attachments[METADATA_ROLE] = {
-                  type: "plain_text",
-                  text: role.toString(),
-                };
-              } else {
-                delete line.attachments[METADATA_ROLE];
-              }
-            });
-          },
-          false,
-          "role/setRoleByIndex",
-        );
-        get().generate();
-      },
-      setRoleOfSelectedLines: (role: number) => {
-        const state = get();
-
-        const { selectedLines } = state.role;
-        if (selectedLines.length === 0) return;
-        const { lyrics } = state;
-        if (!lyrics) return;
-        state.role.setRoleByIndex(selectedLines, role);
-      },
-      setMinorByIndex(index, minor) {
-        set(
-          (state) => {
-            const { lyrics } = state;
-            if (!lyrics) return;
-            if (!Array.isArray(index)) {
-              index = [index];
-            }
-            index.forEach((index) => {
-              const line = lyrics.lines[index];
-              if (!line) return;
-              if (minor) {
-                line.attachments[METADATA_MINOR] = {
-                  type: "plain_text",
-                  text: "1",
-                };
-              } else {
-                delete line.attachments[METADATA_MINOR];
-              }
-            });
-          },
-          false,
-          "role/setMinorByIndex",
-        );
-        get().generate();
-      },
-      setMinorOfSelectedLines: (minor: boolean) => {
-        const state = get();
-        const { selectedLines } = state.role;
-        if (selectedLines.length === 0) return;
-        const { lyrics } = state;
-        if (!lyrics) return;
-        state.role.setMinorByIndex(selectedLines, minor);
-      },
+      setRoleByIndex: (i, role) => apply(i, METADATA_ROLE, role),
+      setMinorByIndex: (i, minor) => apply(i, METADATA_MINOR, Number(minor)),
+      setRoleOfSelectedLines: (role) => apply(selected(), METADATA_ROLE, role),
+      setMinorOfSelectedLines: (minor) =>
+        apply(selected(), METADATA_MINOR, Number(minor)),
     },
   };
 };

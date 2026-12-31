@@ -5,7 +5,7 @@ import {
   ToggleGroupItem,
 } from "@lyricova/components/components/ui/toggle-group";
 import { PlusIcon, X } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { useLyricsStore } from "../state/editorState";
 import { useShallow } from "zustand/shallow";
 
@@ -28,16 +28,16 @@ export default function LanguagePicker() {
     })),
   );
 
-  const handleLanguageChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      renameSelectedLanguage(event.target.value);
-    },
-    [renameSelectedLanguage],
-  );
+  const [rename, setRename] = useState<string | null>(null);
+  const apply = () => {
+    if (rename !== null) renameSelectedLanguage(rename);
+    setRename(null);
+  };
 
   const handleLanguageSwitch = useCallback(
     (value: string) => {
-      if (value === null) return;
+      if (!value) return;
+      setRename(null);
       const languages = useLyricsStore.getState().translations.languages;
       const languageToSelect = languages[parseInt(value)];
       setSelectedLanguage(languageToSelect);
@@ -48,25 +48,40 @@ export default function LanguagePicker() {
   const handleDeleteLanguage = useCallback(
     (idx: number) => (event: React.MouseEvent<HTMLElement>) => {
       event.stopPropagation();
-      removeLanguageByIndex(idx);
+      if (window.confirm("Remove this translation and its pending text?")) {
+        setRename(null);
+        removeLanguageByIndex(idx);
+      }
     },
     [removeLanguageByIndex],
   );
 
   const handleAddLanguage = useCallback(() => {
-    const languagesCount = languages.length;
-    setSelectedLanguage(`lang-${languagesCount}`);
-  }, [languages.length, setSelectedLanguage]);
+    let n = languages.length;
+    while (languages.includes(`lang-${n}`)) n++;
+    setRename(null);
+    setSelectedLanguage(`lang-${n}`);
+  }, [languages, setSelectedLanguage]);
 
   return (
     <div className="flex flex-wrap items-center gap-4">
       <Input
         type="text"
         placeholder="Language"
-        value={selectedLanguage || ""}
-        onChange={handleLanguageChange}
+        value={rename ?? selectedLanguage ?? ""}
+        onChange={(e) => setRename(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Enter") apply();
+          if (e.key === "Escape") setRename(null);
+        }}
         className="w-24"
       />
+      {rename !== null && (
+        <Button size="sm" onClick={apply}>
+          Apply name
+        </Button>
+      )}
       <span>Translations:</span>
       <div className="flex flex-row">
         <ToggleGroup
