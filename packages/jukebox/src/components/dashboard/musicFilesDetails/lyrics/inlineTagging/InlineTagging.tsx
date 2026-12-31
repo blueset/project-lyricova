@@ -29,6 +29,7 @@ import { populateDotsEn } from "./InlineTaggingEnSyllables";
 import { YohaneAlign } from "./YohaneAlign";
 import { CustomAlign } from "./CustomAlign";
 import { moveSlot, type Position } from "./slots";
+import { createMarkIndex } from "./activeMarks";
 
 const state = useLyricsStore.getState;
 type Player = ReturnType<typeof useWebAudio>;
@@ -44,6 +45,7 @@ function Feedback({
 }) {
   const { playerStatus, audioBuffer, getAudibleProgress } = player;
   const [progress, setProgress] = useState(0);
+  const [index] = useState(createMarkIndex);
   const last = useRef<{
     doc: ReturnType<typeof state>["lyrics"];
     frame: number;
@@ -61,35 +63,20 @@ function Feedback({
       const time = getAudibleProgress();
       setProgress(time);
       const t = time + offsetOf(lyrics) / 1000;
-      const current = inlineTagging.currentLine;
-      const dirty = last.current?.doc !== lyrics;
+      const prior = last.current?.doc;
+      if (prior !== lyrics) {
+        lyrics.lines.forEach((line, i) => {
+          const marks = line.attachments.tags;
+          if (!prior || marks !== prior.lines[i]?.attachments.tags)
+            index.replace(i, marks?.values.flat() ?? []);
+        });
+        for (let i = lyrics.lines.length; i < (prior?.lines.length ?? 0); i++)
+          index.replace(i, []);
+      }
       last.current = { doc: lyrics, frame };
-      if (!dirty && t >= current.start && t < current.end) return;
-      const range = {
-        start: -Infinity,
-        end: Infinity,
-        borderIndex: -1,
-        indices: [] as number[],
-      };
-      lyrics.lines.forEach((line, index) => {
-        const marks = line.attachments.tags?.values;
-        if (!marks) return;
-        let start = Infinity,
-          end = -Infinity;
-        for (const col of marks)
-          for (const n of col) {
-            start = Math.min(n, start);
-            end = Math.max(n, end);
-          }
-        if (start === Infinity) return;
-        if (start <= t && t < end) range.indices.push(index);
-        if (end <= t) range.borderIndex = index;
-        for (const boundary of [start, end]) {
-          if (boundary <= t) range.start = Math.max(range.start, boundary);
-          else range.end = Math.min(range.end, boundary);
-        }
-      });
-      inlineTagging.setCurrentLine(range);
+      const range = index.at(t);
+      if (range !== inlineTagging.currentLine)
+        inlineTagging.setCurrentLine(range);
     },
     playerStatus.state === "playing",
     playerStatus.state === "paused" ? playerStatus.progress : undefined,

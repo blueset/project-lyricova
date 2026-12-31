@@ -168,12 +168,20 @@ export const createInlineTaggingSlice: StateCreator<
       while (tags.values.length <= column) tags.values.push([]);
       tags.values[column][tap] = ms / 1000;
       syncMarkedLine(target);
+      if (edge)
+        s.pendingTiming.push({
+          seq: s.stamp.revision + 1,
+          row,
+          column,
+          tap,
+          fileMs: ms,
+        });
       s.inlineTagging.dotCursorPosition = next;
       s.stamp.revision++;
       s.undoLabel = undefined;
     });
     previous = get().lyrics;
-    get().debouncedGenerate();
+    if (!edge) get().debouncedGenerate();
   }
   function remove(selected: boolean, seek?: (time: number) => void, rate = 1) {
     const state = get();
@@ -231,7 +239,7 @@ export const createInlineTaggingSlice: StateCreator<
       s.undoLabel = undefined;
     });
     previous = get().lyrics;
-    get().debouncedGenerate();
+    get().generate();
     if (seek && Number.isFinite(anchor)) seek(Math.max(0, anchor - 3 * rate));
   }
   return {

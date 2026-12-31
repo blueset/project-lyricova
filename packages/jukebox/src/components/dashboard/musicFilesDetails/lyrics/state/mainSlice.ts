@@ -32,6 +32,7 @@ export const createMainSlice: StateCreator<
           state.stamp.revision++;
           state.undoLabel = undefined;
           state.lrcx = lrcx;
+          state.pendingTiming = [];
         },
         false,
         "setLrcx",
@@ -117,7 +118,8 @@ export const createMainSlice: StateCreator<
         if (!lyrics) return;
 
         const lrcx = Lyrics.fromJSON(lyrics).toString();
-        state.stamp.revision++;
+        if (!state.pendingTiming.length) state.stamp.revision++;
+        state.pendingTiming = [];
         state.undoLabel = undefined;
         state.lrcx = lrcx;
       },
@@ -208,6 +210,7 @@ export const createMainSlice: StateCreator<
     flushPendingEdits() {
       debouncedParse.flush();
       debouncedGenerate.flush();
+      if (get().pendingTiming.length) generateImpl();
     },
     debouncedParse,
     debouncedGenerate,

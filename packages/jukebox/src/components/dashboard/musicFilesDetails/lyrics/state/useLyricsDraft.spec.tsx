@@ -38,6 +38,29 @@ describe("useLyricsDraft", () => {
     localStorage.clear();
   });
 
+  it("checkpoints continuous capture without regenerating on each tap", () => {
+    const { result } = renderDraft();
+    const state = useLyricsStore.getState;
+    act(() => {
+      state().setLrcx(
+        "A".repeat(30) + "\n[dots]" + Array(30).fill(1).join(","),
+      );
+      state().parse();
+      for (let i = 0; i < 22; i++) {
+        state().inlineTagging.recordEdge(i / 10, "down");
+        vi.advanceTimersByTime(100);
+      }
+    });
+    expect(
+      loadLyricsDraft(localStorage, 12)?.pendingTiming?.length,
+    ).toBeGreaterThanOrEqual(19);
+    expect(state().lrcx).not.toContain("[tags]");
+    act(() => result.current.flushDraft());
+    expect(loadLyricsDraft(localStorage, 12)?.lrcx).toContain(
+      "[tags]0,100,200,300",
+    );
+  });
+
   it("autosaves after the configured debounce", () => {
     renderDraft();
 

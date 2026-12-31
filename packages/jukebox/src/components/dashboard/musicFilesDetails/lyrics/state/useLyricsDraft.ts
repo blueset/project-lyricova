@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useLyricsStore } from "./editorState";
 import type { Stamp, SavedLyrics } from "./sliceTypes";
+import { syncMarkedLine } from "../lyricTime";
 import {
   isLyricsContentEqual,
   isLyricsDraftStale,
@@ -25,15 +26,37 @@ function replaceEditorContent(content: LyricsDraftContent): void {
   setLrc(content.lrc);
   setLrcx(content.lrcx);
   parse();
+  if (content.pendingTiming?.length) {
+    const state = useLyricsStore.getState();
+    state.inlineTagging.populateDotsAndMarks();
+    state.commitEdit("recovered timing", (doc) => {
+      for (const patch of content.pendingTiming ?? []) {
+        const line = doc.lines[patch.row];
+        if (!line || patch.column > line.content.length)
+          throw new Error("Timing draft does not match the lyric text.");
+        const tags = (line.attachments.tags ??= {
+          type: "number_2d_array",
+          values: [],
+        });
+        while (tags.values.length <= patch.column) tags.values.push([]);
+        const col = tags.values[patch.column];
+        if (patch.tap > col.length)
+          throw new Error("Timing draft has an incomplete tap.");
+        if (patch.fileMs === null) col.splice(patch.tap, 1);
+        else col[patch.tap] = patch.fileMs / 1000;
+        syncMarkedLine(line);
+      }
+    });
+  }
   useLyricsStore.setState({
     pendingTranslations: content.pendingTranslations ?? {},
-    pendingTiming: content.pendingTiming ?? [],
+    pendingTiming: [],
     removals: content.removals ?? [],
   });
 }
 
-function currentEditorContent(): LyricsDraftContent {
-  useLyricsStore.getState().flushPendingEdits();
+function currentEditorContent(flush = true): LyricsDraftContent {
+  if (flush) useLyricsStore.getState().flushPendingEdits();
   const {
     lrc,
     lrcx,
@@ -86,7 +109,9 @@ export function useLyricsDraft({
       baseline.current = next;
       useLyricsStore.setState({
         saved,
-        removals: state.removals.filter((f) => written[f] !== null),
+        removals: state.removals.some((f) => written[f] === null)
+          ? state.removals.filter((f) => written[f] !== null)
+          : state.removals,
       });
       if (
         (state.isCurrent(stamp) && written.lrcx === null) ||
@@ -127,22 +152,25 @@ export function useLyricsDraft({
     }
   }, []);
 
-  const persistCurrentContent = useCallback(() => {
-    if (!activeRef.current) return;
-    persistingRef.current = true;
-    try {
-      persistLyricsDraft(
-        window.localStorage,
-        fileId,
-        currentEditorContent(),
-        baseline.current,
-      );
-    } catch (error) {
-      reportStorageError("save", error);
-    } finally {
-      persistingRef.current = false;
-    }
-  }, [fileId, reportStorageError]);
+  const persistCurrentContent = useCallback(
+    (flush = true) => {
+      if (!activeRef.current) return;
+      persistingRef.current = true;
+      try {
+        persistLyricsDraft(
+          window.localStorage,
+          fileId,
+          currentEditorContent(flush),
+          baseline.current,
+        );
+      } catch (error) {
+        reportStorageError("save", error);
+      } finally {
+        persistingRef.current = false;
+      }
+    },
+    [fileId, reportStorageError],
+  );
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== undefined) {
@@ -217,12 +245,15 @@ export function useLyricsDraft({
           state.pendingTiming,
           state.removals,
         ] as const,
-      () => {
+      (values) => {
         if (!activeRef.current || persistingRef.current) return;
+        if (values[3].length && timerRef.current !== undefined) return;
         clearTimer();
         timerRef.current = setTimeout(() => {
           timerRef.current = undefined;
-          persistCurrentContent();
+          persistCurrentContent(
+            !useLyricsStore.getState().pendingTiming.length,
+          );
         }, LYRICS_DRAFT_AUTOSAVE_DELAY);
       },
       { equalityFn: (a, b) => a.every((item, i) => item === b[i]) },
@@ -242,7 +273,12 @@ export function useLyricsDraft({
 
   const recoverDraft = useCallback(() => {
     if (!recoveryDraft) return;
-    replaceEditorContent(recoveryDraft);
+    try {
+      replaceEditorContent(recoveryDraft);
+    } catch (error) {
+      toast.error(`Cannot restore draft: ${error}`);
+      return;
+    }
     setRecoveryDraft(null);
     activeRef.current = true;
     setIsReady(true);
