@@ -9,7 +9,8 @@ import { useVocaDbRomaji } from "./useVocaDbRomaji";
 import { ReadingPicker, type PickerTarget } from "./ReadingPicker";
 import { settleDisputes } from "./wordReadings";
 import { ApplyAllFurigana } from "./ApplyAllFurigana";
-import { applyFuriganaMappingsToLine } from "./applyFuriganaMappings";
+import { planRubySplit, validLabels } from "./planRubySplit";
+import type { RangeAttributeLabelJSON } from "lyrics-kit/core";
 import { Button } from "@lyricova/components/components/ui/button";
 import { Toggle } from "@lyricova/components/components/ui/toggle";
 import {
@@ -79,6 +80,11 @@ export default function EditFurigana({ fileId, songId }: Props) {
   }, []);
 
   const { begin } = useLyricOperation();
+  const [cuts, setCuts] = useState<{
+    job: ReturnType<typeof begin>;
+    rows: Map<number, RangeAttributeLabelJSON[]>;
+    summary: string;
+  } | null>(null);
   const updateFurigana = useCallback(
     (job: ReturnType<typeof begin>, furigana: [string, string][][]) => {
       if (job.signal.aborted) return;
@@ -145,27 +151,88 @@ export default function EditFurigana({ fileId, songId }: Props) {
       });
       const data = result.data;
       if (data) {
-        updateFurigana(
-          job,
-          lines.map((line, index) =>
-            applyFuriganaMappingsToLine(
-              line.content,
-              line.attachments?.[FURIGANA]?.attachment ?? [],
+        if (job.signal.aborted) return;
+        if (!job.current()) {
+          toast.error("The lyrics changed in the meantime. Please try again.");
+          return;
+        }
+        const rows = new Map<number, RangeAttributeLabelJSON[]>();
+        const totals = { ready: 0, ambiguous: 0, indivisible: 0, invalid: 0 };
+        const { romajiMatching } = useLyricsStore.getState().furigana;
+        lines.forEach((line, index) => {
+          const labels = line.attachments[FURIGANA]?.attachment ?? [];
+          if (!validLabels(line.content, labels)) {
+            totals.invalid += labels.length;
+            return;
+          }
+          const info = {
+            content: line.content,
+            labels,
+            words: words[index] ?? [],
+            comparison: romajiMatching[index] ?? [],
+          };
+          const next = labels.flatMap((label) => {
+            const split = planRubySplit(
+              info,
+              label,
               data.transliterate.karaoke[index] ?? [],
-            ),
-          ),
-        );
+            );
+            totals[split.status]++;
+            return split.labels;
+          });
+          if (next.length > labels.length) rows.set(index, next);
+        });
+        setCuts({
+          job,
+          rows,
+          summary: Object.entries(totals)
+            .map(([kind, n]) => `${n} ${kind}`)
+            .join(" · "),
+        });
       }
     } catch (e) {
       console.error(`Error occurred while applying furigana mappings: ${e}`, e);
       toast.error(`Error occurred while applying furigana mappings: ${e}`);
     }
-  }, [begin, apolloClient, updateFurigana]);
+  }, [begin, apolloClient, words]);
 
   return (
     <div className="gap-4 grid grid-cols-1 sm:grid-cols-12">
       <div className="top-0 left-0 z-10 sticky col-span-full">
         <audio className="w-full" src={`/api/files/${fileId}/file`} controls />
+        {cuts && (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            {cuts.summary} · Lines:{" "}
+            {[...cuts.rows.keys()].map((i) => i + 1).join(", ") || "none"}
+            <Button
+              disabled={!cuts.rows.size}
+              size="sm"
+              onClick={() => {
+                if (!cuts.job.current()) {
+                  toast.error("Lyrics changed. Review the cuts again.");
+                  setCuts(null);
+                  return;
+                }
+                const state = useLyricsStore.getState();
+                state.commitEdit("Monoruby", (doc) => {
+                  cuts.rows.forEach((attachment, index) => {
+                    doc.lines[index].attachments[FURIGANA] = {
+                      type: "range",
+                      attachment,
+                    };
+                  });
+                });
+                state.furigana.refreshRomajiMatching();
+                setCuts(null);
+              }}
+            >
+              Apply cuts
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setCuts(null)}>
+              Cancel
+            </Button>
+          </div>
+        )}
       </div>
       <div className="top-18 left-0 z-10 sticky col-span-full sm:col-span-5 bg-background/50 backdrop-blur-lg h-fit">
         <div className="flex flex-wrap items-center">

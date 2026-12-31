@@ -9,6 +9,8 @@ import {
 } from "../furigana/applyFuriganaMappings";
 import { codeToFuriganaGroups } from "../furigana/furiganaCode";
 import { matchRomaji } from "../furigana/romajiMatching";
+import { validLabels } from "../furigana/planRubySplit";
+import { toast } from "sonner";
 
 export const createFuriganaSlice: StateCreator<
   LyricsState,
@@ -177,93 +179,75 @@ export const createFuriganaSlice: StateCreator<
         get().furigana.refreshRomajiMatching();
       },
       applyPatternToAllLines(baseText, furiganaText) {
-        set(
-          (state) => {
-            const lines = state.lyrics?.lines ?? [];
-            if (!baseText || !furiganaText || !lines.length) return;
-            const groups = codeToFuriganaGroups(baseText, furiganaText);
+        let conflicts = 0;
+        get().commitEdit("Apply all readings", (doc) => {
+          const lines = doc.lines;
+          if (!baseText || !furiganaText || !lines.length) return;
+          const groups = codeToFuriganaGroups(baseText, furiganaText);
 
-            lines.forEach((line) => {
-              const matches: number[] = [];
-              let matchIdx = line.content.indexOf(baseText);
-              while (matchIdx !== -1) {
-                matches.push(matchIdx);
-                matchIdx = line.content.indexOf(baseText, matchIdx + 1);
-              }
-              if (matches.length < 1) return line;
-              let furiganaAttribute =
-                line?.attachments?.[FURIGANA]?.attachment || [];
+          lines.forEach((line) => {
+            const matches: number[] = [];
+            let matchIdx = line.content.indexOf(baseText);
+            while (matchIdx !== -1) {
+              const end = matchIdx + baseText.length;
+              if (
+                line.attachments[FURIGANA]?.attachment.some(
+                  ({ range: [l, r] }) =>
+                    l < end && r > matchIdx && (l < matchIdx || r > end),
+                )
+              )
+                conflicts++;
+              else matches.push(matchIdx);
+              matchIdx = line.content.indexOf(baseText, end);
+            }
+            if (matches.length < 1) return line;
+            let furiganaAttribute =
+              line?.attachments?.[FURIGANA]?.attachment || [];
 
-              // Filter and adjust existing ranges
-              furiganaAttribute = furiganaAttribute.filter((label) => {
-                const [labelStart, labelEnd] = label.range;
+            furiganaAttribute = furiganaAttribute.filter(
+              ({ range: [l, r] }) =>
+                !matches.some(
+                  (start) => start <= l && start + baseText.length >= r,
+                ),
+            );
 
-                // Check against all match ranges
-                for (const matchStart of matches) {
-                  const matchEnd = matchStart + baseText.length;
-                  // Full overlap - remove the label
-                  if (matchStart <= labelStart && matchEnd >= labelEnd) {
-                    return false;
-                  }
-
-                  // Partial overlap from left - adjust start
-                  if (
-                    matchStart <= labelStart &&
-                    matchEnd > labelStart &&
-                    matchEnd < labelEnd
-                  ) {
-                    label.range[0] = matchEnd;
-                    return true;
-                  }
-
-                  // Partial overlap from right - adjust end
-                  if (
-                    matchStart > labelStart &&
-                    matchStart < labelEnd &&
-                    matchEnd >= labelEnd
-                  ) {
-                    label.range[1] = matchStart;
-                    return true;
-                  }
+            // Add new furigana ranges for each match
+            matches.forEach((start) => {
+              let pos = start;
+              groups.forEach((group) => {
+                if (Array.isArray(group)) {
+                  furiganaAttribute.push({
+                    content: group[1],
+                    range: [pos, pos + group[0].length],
+                  });
+                  pos += group[0].length;
+                } else {
+                  pos += group.length;
                 }
-                return true;
               });
-
-              // Add new furigana ranges for each match
-              matches.forEach((start) => {
-                let pos = start;
-                groups.forEach((group) => {
-                  if (Array.isArray(group)) {
-                    furiganaAttribute.push({
-                      content: group[1],
-                      range: [pos, pos + group[0].length],
-                    });
-                    pos += group[0].length;
-                  } else {
-                    pos += group.length;
-                  }
-                });
-              });
-
-              if (furiganaAttribute.length > 0) {
-                furiganaAttribute.sort((a, b) => {
-                  const [aStart] = a.range;
-                  const [bStart] = b.range;
-                  return aStart - bStart;
-                });
-                line.attachments[FURIGANA] = {
-                  type: "range",
-                  attachment: furiganaAttribute,
-                };
-              } else {
-                delete line.attachments[FURIGANA];
-              }
             });
-          },
-          false,
-          "furigana/applyPatternToAllLines",
-        );
-        get().generate();
+
+            if (!validLabels(line.content, furiganaAttribute)) {
+              conflicts++;
+              return;
+            }
+            if (furiganaAttribute.length > 0) {
+              furiganaAttribute.sort((a, b) => {
+                const [aStart] = a.range;
+                const [bStart] = b.range;
+                return aStart - bStart;
+              });
+              line.attachments[FURIGANA] = {
+                type: "range",
+                attachment: furiganaAttribute,
+              };
+            } else {
+              delete line.attachments[FURIGANA];
+            }
+          });
+        });
+        if (conflicts)
+          toast.warning(`Skipped ${conflicts} conflicting readings.`);
         get().furigana.refreshRomajiMatching();
       },
     },

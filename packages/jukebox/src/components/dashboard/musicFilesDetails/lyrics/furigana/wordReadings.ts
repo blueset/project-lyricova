@@ -242,12 +242,15 @@ export function settleDisputes(
       if (!word.readings.some(({ disputed }) => disputed)) continue;
       const range = rangeOf(word);
       const heard = romajiIn(line, range);
-      const known =
-        heard &&
-        word.readings.find(
-          ({ segments }) =>
-            soundOf(readingOf(segments)) === soundOf(readingOf(heard)),
-        );
+      if (!heard) continue;
+      const target = readingOf(heard);
+      const exact = word.readings.find(({ segments }) =>
+        isSameReading(readingOf(segments), target),
+      );
+      const similar = word.readings.filter(
+        ({ segments }) => soundOf(readingOf(segments)) === soundOf(target),
+      );
+      const known = exact ?? (similar.length === 1 ? similar[0] : undefined);
       if (known) {
         const segments = known.segments as [string, string][];
         labels = replaceLabels(labels, range, segments);

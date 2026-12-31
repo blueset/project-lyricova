@@ -4,6 +4,13 @@ import { useLyricsStore } from "./editorState";
 
 const { getState } = useLyricsStore;
 
+it("does not nest an Apply All reading inside an existing group", () => {
+  const raw = "[00:01.000]大丈夫\n[00:01.000][fu]<だいじょうぶ,0,3>";
+  getState().openDocument(1, { lrc: null, lrcx: raw });
+  getState().furigana.applyPatternToAllLines("丈", "じょう");
+  expect(getState().lrcx).toBe(raw);
+});
+
 /** 明日は twice, read あした, while the romaji says asu. */
 beforeEach(() => {
   getState().setLrcx(

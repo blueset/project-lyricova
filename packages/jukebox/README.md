@@ -90,6 +90,12 @@ furigana says, and the one in green is what the romaji says. Lines that the
 romaji doesn't have get no row. This only points out differences, as VocaDB can
 be wrong too.
 
+**Monoruby** previews possible cuts using both generated readings and the
+alternatives offered by the reading picker. Only an unambiguous partition
+matching the existing reading is applied. The base text and original kana
+spelling are preserved. **Apply all** skips matches that cut across an existing
+ruby; edit those groups explicitly first.
+
 ### Updating the dictionaries
 
 To update the bundled dictionary, set the release and checksum in

@@ -12,6 +12,22 @@ import {
 type Label = FuriganaLine["labels"][number];
 type Word = FuriganaLine["words"][number];
 
+it("uses exact kana before an approximate long vowel match", () => {
+  const word: Word = {
+    leftIndex: 0,
+    rightIndex: 2,
+    readings: ["せろん", "せいろん"].map((r) => ({
+      segments: [["世論", r]],
+      disputed: true,
+      songs: 0,
+      share: 0,
+    })),
+  };
+  expect(settleDisputes([[["世論", "よろん"]]], [[word]], "seiron")).toEqual([
+    [["世論", "せいろん"]],
+  ]);
+});
+
 const label = (content: string, ...range: [number, number]): Label => ({
   content,
   range,

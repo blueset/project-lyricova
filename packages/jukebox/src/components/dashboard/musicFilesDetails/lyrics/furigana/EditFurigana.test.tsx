@@ -84,6 +84,20 @@ const furiganaOf = (line: number) =>
     ({ content, range }) => [content, ...range],
   );
 
+it("cuts the authored reading using the picker instead of the generated default", async () => {
+  edit(["明日<みょうにち,0,2>"]);
+  query.mockResolvedValue({
+    data: { transliterate: { karaoke: [[["明日", "あした"]]] } },
+  });
+  await userEvent.click(screen.getByText("Monoruby"));
+  await userEvent.click(await screen.findByText("Apply cuts"));
+  expect(furiganaOf(0)).toEqual([
+    ["みょう", 0, 1],
+    ["にち", 1, 2],
+  ]);
+  expect(getState().lyrics?.lines[0].content).toBe("明日");
+});
+
 /** The words in the list, or in the line that is being edited. */
 const words = (text: string) => screen.getAllByText(text, { selector: "ruby" });
 const picker = () => screen.queryByRole("dialog");

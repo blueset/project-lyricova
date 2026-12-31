@@ -97,6 +97,11 @@ export function ApplyAllFurigana() {
     "furiganaText",
   );
   const [isOpen, setIsOpen] = useState(false);
+  const affected = useLyricsStore((s) =>
+    isOpen && baseText
+      ? s.lyrics?.lines.filter((l) => l.content.includes(baseText)).length
+      : 0,
+  );
 
   const furiganaGroups = useMemo(() => {
     return codeToFuriganaGroups(baseText, furiganaText);
@@ -172,7 +177,7 @@ export function ApplyAllFurigana() {
           />
         </div>
         <Button size="sm" onClick={handleApply}>
-          Apply
+          Apply to {affected ?? 0} lines
         </Button>
       </PopoverContent>
     </Popover>
