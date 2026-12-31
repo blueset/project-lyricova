@@ -68,11 +68,41 @@ it.each([
     );
     render(<Button fileId={1} />);
     await userEvent.click(screen.getByRole("button"));
+    const apply = await screen.findByRole("button", {
+      name: "Apply alignment",
+    });
+    expect(
+      useLyricsStore.getState().lyrics?.lines[0].attachments[TAGS],
+    ).toBeUndefined();
+    await userEvent.click(apply);
     await waitFor(() => expect(toast.success).toHaveBeenCalledOnce());
     expect(
       useLyricsStore.getState().lyrics?.lines[0].attachments[TAGS]?.values,
     ).toEqual([[1], [1.5]]);
     expect(toast.error).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  { Button: YohaneAlign, result: dialogue + "ka" },
+  {
+    Button: CustomAlign,
+    result: {
+      alignedTokens: [[["か", 1, 1.5]]],
+      segmentResults: { line_tokens: [["か"]] },
+    },
+  },
+])(
+  "keeps mismatched $Button.name results out of the editor",
+  async ({ Button, result }) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      stream(`data: ${JSON.stringify({ type: "result", result })}\n\n`),
+    );
+    const original = useLyricsStore.getState().lyrics;
+    render(<Button fileId={1} />);
+    await userEvent.click(screen.getByRole("button"));
+    expect(useLyricsStore.getState().lyrics).toBe(original);
+    expect(toast.success).not.toHaveBeenCalled();
   },
 );
 

@@ -50,19 +50,16 @@ function applyAlignment(lyrics: LyricsJSON, result: unknown) {
     (tokens) => {
       const line = [];
       for (const token of tokens) {
-        if (!fullTokens.length) break;
-        while (fullTokens.length && fullTokens[0][0] !== token) {
-          console.warn("Token mismatch", token, fullTokens[0], tokens);
-          fullTokens.shift();
-        }
         const match = fullTokens.shift();
-        if (!match) throw new Error("Invalid alignment tokens.");
+        if (!match || match[0] !== token || match[1] < 0 || match[2] < match[1])
+          throw new Error("Invalid alignment tokens.");
         line.push(match);
       }
       return line;
     },
   );
 
+  if (fullTokens.length) throw new Error("Unexpected alignment tokens.");
   const lines = lineTokens.map((l) => {
     const segments = l.map((v) => {
       return {
@@ -142,8 +139,8 @@ function applyAlignment(lyrics: LyricsJSON, result: unknown) {
         });
     }
 
-    if (!isFinite(charQueueStart)) {
-      console.warn("No characters found in line", lyricsLine.content);
+    if (!isFinite(charQueueStart) || charQueue.length !== segments.length) {
+      lyricsLinePtr++;
       return;
     }
 
@@ -191,14 +188,8 @@ function applyAlignment(lyrics: LyricsJSON, result: unknown) {
       }
 
       if (head.char !== hira) {
-        console.warn(
-          "Character mismatch",
-          head.char,
-          hira,
-          lyricsLine.content,
-          JSON.stringify(segments),
-        );
-        continue;
+        lyricsLinePtr++;
+        return;
       }
       accumulatedTime = end;
       if (

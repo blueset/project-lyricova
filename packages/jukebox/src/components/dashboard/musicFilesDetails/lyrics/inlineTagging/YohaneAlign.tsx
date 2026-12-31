@@ -121,8 +121,8 @@ function assToInlineTags(lyrics: LyricsJSON, ass: unknown) {
         });
     }
 
-    if (!isFinite(charQueueStart)) {
-      console.warn("No characters found in line", lyricsLine.content);
+    if (!isFinite(charQueueStart) || charQueue.length !== segments.length) {
+      lyricsLinePtr++;
       return;
     }
 
@@ -170,14 +170,8 @@ function assToInlineTags(lyrics: LyricsJSON, ass: unknown) {
       }
 
       if (head.char !== hira) {
-        console.warn(
-          "Character mismatch",
-          head.char,
-          hira,
-          lyricsLine.content,
-          segments,
-        );
-        continue;
+        lyricsLinePtr++;
+        return;
       }
       accumulatedTime += length / 100;
       if (
