@@ -95,6 +95,13 @@ for (const mode of ["on", "off", "stalled"]) {
     await expect(page.getByRole("slider")).toBeEnabled();
     await page.evaluate((mode) => {
       const raf = window.requestAnimationFrame.bind(window);
+      document.addEventListener(
+        "resume-feedback",
+        () => {
+          window.requestAnimationFrame = raf;
+        },
+        { once: true },
+      );
       if (mode === "off") window.requestAnimationFrame = () => 0;
       if (mode === "stalled")
         window.requestAnimationFrame = (callback) =>
@@ -119,11 +126,35 @@ for (const mode of ["on", "off", "stalled"]) {
         el.dispatchEvent(key);
       }
     });
-    await page.keyboard.press("Control+Enter");
-    await page.getByRole("tab", { name: "Edit", exact: true }).focus();
-    await page.keyboard.press("Enter");
-    await expect(page.locator("#lyrics-source")).toHaveValue(
-      /\[tags\]2000,2500,3000/,
+    const recorded = await page.evaluate(() =>
+      Reflect.get(window, "editorEdges"),
     );
+    expect(recorded).toEqual([
+      [0, 0, 0, "keydown", 2000],
+      [0, 1, 0, "keydown", 2500],
+      [0, 2, 0, "keyup", 3000],
+    ]);
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("resume-feedback")),
+    );
+    if (mode === "on") {
+      await page.keyboard.press("Backspace");
+      await page.reload();
+      await page.getByRole("button", { name: "Recover draft" }).click();
+      await page.getByRole("tab", { name: "Edit", exact: true }).click();
+      await expect(page.locator("#lyrics-source")).toHaveValue(
+        /\[tags\]2000,*\n/,
+      );
+      await expect(page.locator("#lyrics-source")).not.toHaveValue(/2500|3000/);
+    } else {
+      await page.keyboard.press("Control+Enter");
+      await page.getByRole("tab", { name: "Edit", exact: true }).focus();
+      await page.keyboard.press("Enter");
+      await expect(page.locator("#lyrics-source")).toHaveValue(
+        /\[tags\]2000,2500,3000/,
+      );
+    }
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Reopen" })).toBeVisible();
   });
 }

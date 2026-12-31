@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { useNamedState } from "../../../hooks/useNamedState";
 import LyricsPreview from "./LyricsPreview";
 import { Lyrics } from "lyrics-kit/core";
@@ -53,7 +54,15 @@ import {
   useEditorTransport,
 } from "./lyrics/useEditorTransport";
 import { inspectSource, validateOutput } from "./lyrics/diagnostics";
-import type { SavedLyrics } from "./lyrics/state/sliceTypes";
+import type { SavedLyrics, Format } from "./lyrics/state/sliceTypes";
+
+const VERIFY_SIDECAR = graphql(`
+  query VerifyLyricSidecar($fileId: Int!, $ext: String!) {
+    musicFile(id: $fileId) {
+      lyricsText(ext: $ext)
+    }
+  }
+`);
 
 const REMOVE_SIDECAR = graphql(`
   mutation RemoveLyricSidecar($fileId: Int!, $format: LyricFormat!) {
@@ -93,9 +102,7 @@ function PreviewPanel({
   );
   const error = result.issues.find((i) => i.severity === "error");
   if (!result.model || error)
-    return (
-      <p>{error?.message ?? "Cannot preview this source."}</p>
-    );
+    return <p>{error?.message ?? "Cannot preview this source."}</p>;
   return vtt ? (
     <LyricsPreviewPanel fileId={fileId} source={result.model} />
   ) : (
@@ -145,6 +152,11 @@ export default function LyricsEditDialog({
   const [saveError, setSaveError] = useNamedState("", "saveError");
 
   const apolloClient = useApolloClient();
+  const uncertain = useRef<{
+    session: number;
+    format: Format;
+    text: string | null;
+  } | null>(null);
 
   const [submitting, toggleSubmitting] = useNamedState(false, "submitting");
   const [confirmDiscard, setConfirmDiscard] = useNamedState(
@@ -203,8 +215,10 @@ export default function LyricsEditDialog({
       const { stamp, lyrics } = snapshot;
       if (Object.keys(snapshot.pendingTranslations).length)
         throw new Error("Resolve unmatched translation rows before saving.");
+      const prior =
+        uncertain.current?.session === session ? uncertain.current : null;
       const pending = fileChanges(snapshot)
-        .filter((c) => c.action !== "keep")
+        .filter((c) => c.action !== "keep" || prior?.format === c.format)
         .sort(
           (a, b) =>
             Number(a.action === "remove") - Number(b.action === "remove"),
@@ -234,23 +248,52 @@ export default function LyricsEditDialog({
       try {
         for (const { format, text } of pending) {
           if (state().stamp.session !== session) return;
-          const confirmed =
-            text === null
-              ? (
-                  await apolloClient.mutate({
-                    mutation: REMOVE_SIDECAR,
-                    variables: {
-                      fileId,
-                      format: format === "lrc" ? "LRC" : "LRCX",
-                    },
-                  })
-                ).data?.removeLyricSidecar
-              : (
-                  await apolloClient.mutate({
-                    mutation: WRITE_LYRICS_MUTATION,
-                    variables: { fileId, lyrics: text, ext: format },
-                  })
-                ).data?.writeLyrics;
+          if (prior?.format === format) {
+            const result = await apolloClient.query({
+              query: VERIFY_SIDECAR,
+              fetchPolicy: "no-cache",
+              variables: { fileId, ext: format },
+            });
+            if (state().stamp.session !== session) return;
+            const actual = result.data?.musicFile?.lyricsText;
+            if (actual === undefined)
+              throw new Error("Unable to verify the previous write.");
+            if (actual === text) {
+              uncertain.current = null;
+              written[format] = text;
+              continue;
+            }
+            if (actual !== prior.text && actual !== snapshot.saved[format])
+              throw new Error(
+                `${format.toUpperCase()} changed outside the editor. Review the stored file before retrying.`,
+              );
+            uncertain.current = null;
+          }
+          let confirmed;
+          try {
+            confirmed =
+              text === null
+                ? (
+                    await apolloClient.mutate({
+                      mutation: REMOVE_SIDECAR,
+                      variables: {
+                        fileId,
+                        format: format === "lrc" ? "LRC" : "LRCX",
+                      },
+                    })
+                  ).data?.removeLyricSidecar
+                : (
+                    await apolloClient.mutate({
+                      mutation: WRITE_LYRICS_MUTATION,
+                      variables: { fileId, lyrics: text, ext: format },
+                    })
+                  ).data?.writeLyrics;
+          } catch (error) {
+            if (!CombinedGraphQLErrors.is(error))
+              uncertain.current = { session, format, text };
+            throw error;
+          }
+          if (confirmed == null) uncertain.current = { session, format, text };
           if (confirmed !== true)
             throw new Error(
               `Could not confirm ${format.toUpperCase()} write. Retry the remaining changes.`,

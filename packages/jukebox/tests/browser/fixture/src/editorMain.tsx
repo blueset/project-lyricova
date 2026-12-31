@@ -8,6 +8,7 @@ import {
 } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
 import LyricsEditDialog from "../../../../src/components/dashboard/musicFilesDetails/LyricsEditDialog";
+import { useLyricsStore } from "../../../../src/components/dashboard/musicFilesDetails/lyrics/state/editorState";
 
 const feedback = new URLSearchParams(location.search).get("feedback");
 const files = {
@@ -35,6 +36,26 @@ const client = new ApolloClient({
 });
 
 if (feedback) {
+  const edges: [number, number, number, string, number][] = [];
+  Object.assign(window, { editorEdges: edges });
+  const observe = (event: KeyboardEvent) => {
+    if (event.key !== " ") return;
+    const state = useLyricsStore.getState();
+    const [row, column, tap] = state.inlineTagging.dotCursorPosition;
+    const before = state.lyrics?.lines[row];
+    document.addEventListener(
+      event.type,
+      () => {
+        const after = useLyricsStore.getState().lyrics?.lines[row];
+        const time = after?.attachments.tags?.values[column]?.[tap];
+        if (after !== before && time != null)
+          edges.push([row, column, tap, event.type, Math.round(time * 1000)]);
+      },
+      { once: true },
+    );
+  };
+  document.addEventListener("keydown", observe, true);
+  document.addEventListener("keyup", observe, true);
   class Clock {
     currentTime = 0;
     createGain() {

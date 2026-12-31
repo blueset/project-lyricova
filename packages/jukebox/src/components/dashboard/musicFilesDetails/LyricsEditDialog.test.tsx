@@ -12,14 +12,16 @@ import { useLyricsStore } from "./lyrics/state/editorState";
 import { loadLyricsDraft } from "./lyrics/state/lyricsDraft";
 
 const mutate = vi.hoisted(() => vi.fn());
+const query = vi.hoisted(() => vi.fn());
 vi.mock("@apollo/client/react", () => ({
-  useApolloClient: () => ({ mutate }),
+  useApolloClient: () => ({ mutate, query }),
   useQuery: () => ({}),
 }));
 vi.mock("./lyrics/WebVTTPreview", () => ({ default: () => null }));
 afterEach(() => {
   cleanup();
   mutate.mockReset();
+  query.mockReset();
   localStorage.clear();
 });
 function setup(initialLrcx?: string) {
@@ -95,6 +97,42 @@ it("does not acknowledge a previous visit to the same file", async () => {
   await act(async () => pending.resolve({ data: { writeLyrics: true } }));
   expect(close).not.toHaveBeenCalled();
   expect(state().lrc).toBe("newer A");
+});
+it("checks the file after an unknown result before retrying a write", async () => {
+  const { close } = setup();
+  mutate.mockRejectedValueOnce(new Error("Connection lost"));
+  act(() => state().setLrc("submitted"));
+  save();
+  await screen.findByRole("alert");
+  query.mockResolvedValueOnce({
+    data: { musicFile: { lyricsText: "submitted" } },
+  });
+  save();
+  await waitFor(() => expect(close).toHaveBeenCalledWith(false));
+  expect(mutate).toHaveBeenCalledTimes(1);
+  expect(query).toHaveBeenCalledWith(
+    expect.objectContaining({
+      fetchPolicy: "no-cache",
+      variables: { fileId: 12, ext: "lrc" },
+    }),
+  );
+});
+it("does not overwrite an external change after a lost response", async () => {
+  const { close } = setup();
+  mutate.mockRejectedValueOnce(new Error("Connection lost"));
+  act(() => state().setLrc("submitted"));
+  save();
+  await screen.findByRole("alert");
+  query.mockResolvedValueOnce({
+    data: { musicFile: { lyricsText: "another version" } },
+  });
+  save();
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent(/changed/),
+  );
+  expect(close).not.toHaveBeenCalled();
+  expect(state().lrc).toBe("submitted");
+  expect(mutate).toHaveBeenCalledTimes(1);
 });
 it("retries the failed format only", async () => {
   const { close } = setup("Rich");
