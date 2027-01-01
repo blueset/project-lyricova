@@ -1,5 +1,11 @@
 import { getJson, getText, HttpError } from "../../../utils/httpFetch.js";
 import { parseHmikuPage, parseHmikuSearch } from "../../../utils/hmiku.js";
+import {
+  fetchVocaloidLyrics,
+  searchVocaloidLyrics,
+  type VocaloidLyricsEntry,
+  type VocaloidLyricsSearchResult,
+} from "../../../utils/vocaloidLyricsWiki.js";
 import { eq } from "drizzle-orm";
 import { db } from "../../../drizzle/client.js";
 import { Songs } from "../../../drizzle/schema.js";
@@ -267,6 +273,60 @@ builder.queryField("hmikuLyrics", (t) =>
         )?.[1] ?? title;
       return { id, name: title, furigana, lyrics };
     },
+  }),
+);
+
+const vocaloidLyricsKind = builder.enumType("VocaloidLyricsKind", {
+  values: {
+    ORIGINAL: { value: "original" },
+    ROMANIZATION: { value: "romanization" },
+    TRANSLATION: { value: "translation" },
+    UNKNOWN: { value: "unknown" },
+  },
+});
+
+const vocaloidLyricsSearchResult = builder
+  .objectRef<VocaloidLyricsSearchResult>("VocaloidLyricsWikiSearchResult")
+  .implement({
+    fields: (t) => ({
+      id: t.exposeInt("id"),
+      title: t.exposeString("title"),
+      url: t.exposeString("url"),
+    }),
+  });
+
+const vocaloidLyricsEntry = builder
+  .objectRef<VocaloidLyricsEntry>("VocaloidLyricsWikiEntry")
+  .implement({
+    fields: (t) => ({
+      kind: t.field({
+        type: vocaloidLyricsKind,
+        resolve: (entry) => entry.kind,
+      }),
+      label: t.exposeString("label"),
+      version: t.exposeString("version", { nullable: true }),
+      text: t.exposeString("text"),
+      credits: t.exposeStringList("credits"),
+      terms: t.exposeStringList("terms"),
+    }),
+  });
+
+builder.queryField("vocaloidLyricsWikiSearch", (t) =>
+  t.field({
+    type: [vocaloidLyricsSearchResult],
+    authScopes: { admin: true },
+    args: { keyword: t.arg.string() },
+    resolve: (_root, { keyword }) => searchVocaloidLyrics(keyword),
+  }),
+);
+
+builder.queryField("vocaloidLyricsWikiArticle", (t) =>
+  t.field({
+    type: [vocaloidLyricsEntry],
+    nullable: { list: true, items: false },
+    authScopes: { admin: true },
+    args: { id: t.arg.int() },
+    resolve: (_root, { id }) => fetchVocaloidLyrics(id),
   }),
 );
 

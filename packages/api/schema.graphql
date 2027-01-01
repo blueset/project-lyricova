@@ -749,6 +749,8 @@ type Query {
   transliterate(furigana: [[FuriganaLabel!]!]! = [], text: String!): TransliterationResult!
   vocaDBLyrics(id: Int!): [VocaDBLyricsEntry!]!
   vocaDBLyricsSnapshot(id: Int!): VocaDBLyricsSnapshot!
+  vocaloidLyricsWikiArticle(id: Int!): [VocaloidLyricsWikiEntry!]
+  vocaloidLyricsWikiSearch(keyword: String!): [VocaloidLyricsWikiSearchResult!]!
   youtubeDlGetInfo(url: String!): JSONObject!
 }
 
@@ -967,6 +969,28 @@ type VocaDBLyricsSnapshot {
   provider: String!
   requestedId: Int!
   sourceId: Int!
+}
+
+enum VocaloidLyricsKind {
+  ORIGINAL
+  ROMANIZATION
+  TRANSLATION
+  UNKNOWN
+}
+
+type VocaloidLyricsWikiEntry {
+  credits: [String!]!
+  kind: VocaloidLyricsKind!
+  label: String!
+  terms: [String!]!
+  text: String!
+  version: String
+}
+
+type VocaloidLyricsWikiSearchResult {
+  id: Int!
+  title: String!
+  url: String!
 }
 
 input YouTubeDlDownloadOptions {

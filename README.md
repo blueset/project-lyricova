@@ -31,6 +31,15 @@ in VocaDB.net.</small>
 - `lyrics-kit`: Fetch and parse lyrics from various sources.
 - `glyph-renderer`: A Rust/wasm crate that renders lyrics in a canvas with glyphs and effects.
 
+### Looking up lyrics in Jukebox
+
+In the dashboard lyrics editor, choose **Search Vocaloid Lyrics Wiki** under
+**Load plain text**. Open a song result and copy the original, romanization,
+or translation you want. Alternate song versions are listed separately.
+The credit and terms icons show the wiki's notices when available; check the
+linked source article before reusing the text. Copying does not edit or save
+the track's lyrics.
+
 ## Install
 
 - Database

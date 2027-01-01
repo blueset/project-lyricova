@@ -5,7 +5,7 @@ import type { ChangeEvent } from "react";
 import { useCallback } from "react";
 import { useNamedState } from "../../../../../hooks/useNamedState";
 import VocaDBLyricsDialog from "./VocaDBLyricsDialog";
-import HMikuWikiSearchDialog from "./HMikuWikiSearchDialog";
+import VocaloidLyricsWikiDialog from "./VocaloidLyricsWikiDialog";
 import DiffEditorDialog from "./diffEditor/DiffEditorDialog";
 import { useShallow } from "zustand/shallow";
 import { useLyricsStore } from "../state/editorState";
@@ -42,9 +42,9 @@ export default function EditLyrics({ songId, title }: Props) {
     false,
     "showVocaDBDialog",
   );
-  const [showHMikuWikiDialog, toggleHMikuWikiDialog] = useNamedState(
+  const [showVocaloidWikiDialog, toggleVocaloidWikiDialog] = useNamedState(
     false,
-    "showHMikuWikiDialog",
+    "showVocaloidWikiDialog",
   );
   const [showDiffDialog, toggleDiffDialog] = useNamedState(
     false,
@@ -70,10 +70,10 @@ export default function EditLyrics({ songId, title }: Props) {
               </Button>
               <Button
                 variant="outline"
-                onClick={() => toggleHMikuWikiDialog(true)}
+                onClick={() => toggleVocaloidWikiDialog(true)}
                 type="button"
               >
-                Search from 初音ミク@wiki
+                Search Vocaloid Lyrics Wiki
               </Button>
             </ButtonGroup>
           </div>
@@ -137,11 +137,13 @@ export default function EditLyrics({ songId, title }: Props) {
         toggleOpen={toggleVocaDBDialog}
         songId={songId}
       />
-      <HMikuWikiSearchDialog
-        isOpen={showHMikuWikiDialog}
-        toggleOpen={toggleHMikuWikiDialog}
-        keyword={title}
-      />
+      {showVocaloidWikiDialog && (
+        <VocaloidLyricsWikiDialog
+          isOpen={showVocaloidWikiDialog}
+          toggleOpen={toggleVocaloidWikiDialog}
+          keyword={title}
+        />
+      )}
       <DiffEditorDialog isOpen={showDiffDialog} toggleOpen={toggleDiffDialog} />
       {dialog}
     </>
